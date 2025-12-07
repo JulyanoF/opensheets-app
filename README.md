@@ -206,7 +206,7 @@ Esta é a **melhor opção para desenvolvedores** que vão modificar o código.
 
 #### Pré-requisitos
 
-- Node.js 22+ instalado
+- Node.js 22+ instalado (se usar nvm, execute `nvm install` ou `nvm use`)
 - pnpm instalado (ou npm/yarn)
 - Docker e Docker Compose instalados
 
@@ -215,8 +215,8 @@ Esta é a **melhor opção para desenvolvedores** que vão modificar o código.
 1. **Clone o repositório**
 
    ```bash
-   git clone https://github.com/felipegcoutinho/opensheets.git
-   cd opensheets
+   git clone https://github.com/felipegcoutinho/opensheets-app.git
+   cd opensheets-app
    ```
 
 2. **Instale as dependências**
@@ -251,19 +251,27 @@ Esta é a **melhor opção para desenvolvedores** que vão modificar o código.
 
    Isso sobe **apenas o banco de dados** em container. A aplicação roda localmente.
 
-5. **Execute as migrations**
+5. **Ative as extensões necessárias no PostgreSQL**
+
+   ```bash
+   pnpm db:enableExtensions
+   ```
+
+   Ou você pode importar o script diretamente no banco de dados: `scripts/postgres/init.sql`
+
+6. **Execute as migrations**
 
    ```bash
    pnpm db:push
    ```
 
-6. **Inicie o servidor de desenvolvimento**
+7. **Inicie o servidor de desenvolvimento**
 
    ```bash
    pnpm dev
    ```
 
-7. **Acesse a aplicação**
+8. **Acesse a aplicação**
    ```
    http://localhost:3000
    ```
@@ -291,8 +299,8 @@ Ideal para quem quer apenas **usar a aplicação** sem mexer no código.
 1. **Clone o repositório**
 
    ```bash
-   git clone https://github.com/felipegcoutinho/opensheets.git
-   cd opensheets
+   git clone https://github.com/felipegcoutinho/opensheets-app.git
+   cd opensheets-app
    ```
 
 2. **Configure as variáveis de ambiente**
@@ -803,7 +811,7 @@ Contribuições são muito bem-vindas!
 1. **Fork** o projeto
 2. **Clone** seu fork
    ```bash
-   git clone https://github.com/seu-usuario/opensheets.git
+   git clone https://github.com/seu-usuario/opensheets-app.git
    ```
 3. **Crie uma branch** para sua feature
    ```bash
@@ -847,7 +855,7 @@ Este projeto é open source e está disponível sob a [Licença MIT](LICENSE).
 
 **Desenvolvido por:** Felipe Coutinho
 **GitHub:** [@felipegcoutinho](https://github.com/felipegcoutinho)
-**Repositório:** [opensheets](https://github.com/felipegcoutinho/opensheets)
+**Repositório:** [opensheets](https://github.com/felipegcoutinho/opensheets-app)
 
 ---
 
