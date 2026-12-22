@@ -1,6 +1,11 @@
 import { OpenAPIHono, z } from "@hono/zod-openapi";
 import { aiDiagnosisTransactionsLimit } from "@openmonetis/domain/ai-data-sharing";
 import { selectBankSyncAccountId } from "@openmonetis/domain/bank-sync";
+import {
+  type CategoryType,
+  otherCategoryNameForType,
+  selectBankEntryCategory,
+} from "@openmonetis/domain/categories";
 import { addMonthsToPeriod } from "@openmonetis/domain/transactions";
 import { ok } from "@openmonetis/shared/api";
 import { ListTransactionsQuerySchema } from "@openmonetis/validators/transactions";
@@ -232,7 +237,8 @@ const billsService = createBillsService(
   debtsService,
 );
 const billsRoute = createBillsRoute(billsService);
-const categoriesRoute = createCategoriesRoute(createCategoriesService(categoriesRepository));
+const categoriesService = createCategoriesService(categoriesRepository);
+const categoriesRoute = createCategoriesRoute(categoriesService);
 const categoryTrendsRoute = createCategoryTrendsRoute(
   createCategoryTrendsService(categoryTrendsRepository),
 );
@@ -441,6 +447,28 @@ async function resolveBankAccountId(
   );
   return created.id;
 }
+// Entry created from a bank movement needs a category of its type; a
+// migrated account may have none (e.g. no income category), which used to
+// fail the confirmation with "Category not found". Create the default
+// "other" category on first use instead.
+async function resolveBankEntryCategoryId(userId: string, type: CategoryType) {
+  const existing = selectBankEntryCategory(await categoriesRepository.listByUser(userId), type);
+  if (existing) return existing.id;
+  const baseName = otherCategoryNameForType(type);
+  for (const name of [baseName, `${baseName} (banco)`]) {
+    try {
+      const created = await categoriesService.create(
+        { name, type, icon: "more-horizontal" },
+        userId,
+      );
+      return created.id;
+    } catch {
+      const retry = selectBankEntryCategory(await categoriesRepository.listByUser(userId), type);
+      if (retry) return retry.id;
+    }
+  }
+  throw new Error("Não foi possível preparar a categoria deste lançamento.");
+}
 const bankSyncRoute = createBankSyncRoute(
   createBankSyncService(
     bankSyncRepository,
@@ -537,13 +565,7 @@ const bankSyncRoute = createBankSyncRoute(
           const personId = (await peopleRepository.findAdminByUserId(userId))?.id;
           if (!personId) throw new Error("Person not found for named bank entry");
           const type = candidate.kind === "income" ? "income" : "expense";
-          const categories = await categoriesRepository.listByUser(userId);
-          const category =
-            categories.find(
-              (entry) =>
-                entry.type === type &&
-                entry.name === (type === "income" ? "Outras receitas" : "Outras despesas"),
-            ) ?? categories.find((entry) => entry.type === type && !entry.isSystem);
+          const categoryId = await resolveBankEntryCategoryId(userId, type);
           const description = candidate.statementDescription ?? "";
           // Created já baixado with the real amount: createTransaction records
           // settledAmount itself, so settling again would throw
@@ -567,7 +589,7 @@ const bankSyncRoute = createBankSyncRoute(
             isSettled: true,
             personId,
             accountId,
-            categoryId: category?.id,
+            categoryId,
             note: description
               ? `Como veio no extrato: ${description}`
               : "Lançamento criado pelo extrato do banco",
@@ -594,6 +616,7 @@ const bankSyncRoute = createBankSyncRoute(
             isSettled: true,
             personId,
             accountId,
+            categoryId: await resolveBankEntryCategoryId(userId, "income"),
             note:
               candidate.scheduleSlot.kind === "thirteenth"
                 ? "13º vinculado pelo extrato do banco"

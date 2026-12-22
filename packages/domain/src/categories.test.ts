@@ -4,6 +4,7 @@ import {
   assertCategoryHierarchy,
   type CategoryHierarchyNode,
   expandCategoryIds,
+  selectBankEntryCategory,
 } from "./categories";
 
 const categories: CategoryHierarchyNode[] = [
@@ -51,4 +52,23 @@ test("hierarchy rejects self-reference, moving a group under its child and chang
     () => assertCategoryHierarchy({ id: "home", type: "income", parentId: null, categories }),
     { code: "category_has_children" },
   );
+});
+
+test("bank entry category prefers the other category of the movement type", () => {
+  const rows = [
+    { id: "a", name: "Salário", type: "income" as const, isSystem: false, parentId: null },
+    { id: "b", name: "Outras receitas", type: "income" as const, isSystem: false, parentId: null },
+    { id: "c", name: "Outras despesas", type: "expense" as const, isSystem: false, parentId: null },
+  ];
+  assert.equal(selectBankEntryCategory(rows, "income")?.id, "b");
+  assert.equal(selectBankEntryCategory(rows, "expense")?.id, "c");
+});
+
+test("bank entry category is null when the account has none of the type, so caller creates it", () => {
+  const rows = [
+    { id: "a", name: "Mercado", type: "expense" as const, isSystem: false, parentId: null },
+    { id: "b", name: "Repasses", type: "income" as const, isSystem: true, parentId: null },
+  ];
+  assert.equal(selectBankEntryCategory(rows, "income"), null);
+  assert.equal(selectBankEntryCategory(rows, "expense")?.id, "a");
 });

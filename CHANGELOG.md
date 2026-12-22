@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Cadastrar nome novo para movimentação aguardando confirmação (e receita criada por dia
+  de pagamento) não falha mais com "Category not found" em conta sem categoria daquele
+  tipo, como contas migradas sem categoria de receita: a categoria padrão "Outras
+  receitas"/"Outras despesas" é criada automaticamente no primeiro uso.
+
 - Banco de origem dos pagamentos aguardando confirmação: movimentações antigas que
   gravaram o nome do agregador como origem são tratadas como origem faltante e recebem
   a instituição real retroativamente ao abrir a sincronização, em todos os pendentes

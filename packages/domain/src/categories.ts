@@ -177,6 +177,32 @@ const defaultCategoryDefinitions: Array<{
   },
 ];
 
+export function otherCategoryNameForType(type: CategoryType) {
+  return type === "income" ? otherIncomeCategoryName : otherExpenseCategoryName;
+}
+
+/**
+ * Category for an entry created from a bank movement (named by the user or
+ * from an income schedule). Migrated accounts may have no category of the
+ * movement type at all, so this returns null and the caller creates the
+ * default "other" category instead of failing the confirmation.
+ */
+export function selectBankEntryCategory<
+  T extends { name: string; type: CategoryType; isSystem: boolean; parentId?: string | null },
+>(categories: readonly T[], type: CategoryType): T | null {
+  const usable = categories.filter((category) => category.type === type && !category.isSystem);
+  const otherName = otherCategoryNameForType(type).toLowerCase();
+  return (
+    usable.find(
+      (category) => !category.parentId && category.name.trim().toLowerCase() === otherName,
+    ) ??
+    usable.find((category) => category.name.trim().toLowerCase() === otherName) ??
+    usable.find((category) => !category.parentId) ??
+    usable[0] ??
+    null
+  );
+}
+
 export function createDefaultCategoryDrafts(userId: string): CategoryCreateDraft[] {
   return defaultCategoryDefinitions.map((category) => ({
     ...category,
