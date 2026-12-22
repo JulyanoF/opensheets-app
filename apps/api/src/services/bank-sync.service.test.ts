@@ -6,7 +6,7 @@ import {
   createBankSyncService,
 } from "./bank-sync.service";
 
-function setup() {
+function setup(options: { failSettleFor?: string } = {}) {
   const matches: BankSyncMatchRecord[] = [];
   let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
   const settled: string[] = [];
@@ -104,6 +104,7 @@ function setup() {
         ];
       },
       async settle(_userId, candidate) {
+        if (candidate.id === options.failSettleFor) throw new Error("Invalid settlement");
         settled.push(candidate.id);
       },
     },
@@ -192,6 +193,20 @@ describe("bank sync service", () => {
     // Sync still works after migration (gateway receives decrypted values).
     const again = await service.sync("user-1");
     assert.equal(again.read, 3);
+  });
+
+  it("one refused settlement becomes pending instead of aborting the reading", async () => {
+    const { service, settled } = setup({ failSettleFor: "rule-1:2026-12-20" });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.read, 3);
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 2);
+    assert.deepEqual(settled, []);
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 2);
   });
 
   it("does not settle the same bank debit twice", async () => {

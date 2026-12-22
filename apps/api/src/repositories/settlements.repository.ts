@@ -85,7 +85,14 @@ export async function settlePersistedTransactions(input: {
     }
     for (const row of rows) {
       if (!input.isSettled && row.isSettled !== true) continue;
-      if (input.isSettled && row.isSettled === true)
+      // A bill baixado before the bank was connected has no real amount yet:
+      // confirming again with the bank amount amends that settlement instead
+      // of failing (bank-sync December/November re-read).
+      if (
+        input.isSettled &&
+        row.isSettled === true &&
+        !(row.settledAmount == null && input.amount !== undefined)
+      )
         throw new SettlementError("SETTLEMENT_ALREADY_CONFIRMED");
       const [lastConfirm] = !input.isSettled
         ? await tx
@@ -309,7 +316,11 @@ export async function settleRecurringTransaction(input: {
           eq(occurrences.purchaseDate, input.purchaseDate),
         ),
       );
-    if (input.isSettled && previous?.isSettled)
+    if (
+      input.isSettled &&
+      previous?.isSettled &&
+      !(previous.settledAmount == null && input.amount !== undefined)
+    )
       throw new SettlementError("SETTLEMENT_ALREADY_CONFIRMED");
     if (input.isSettled && rule.type === "transfer") {
       if (!rule.sourceAccountId || !input.assertTransferBalance)

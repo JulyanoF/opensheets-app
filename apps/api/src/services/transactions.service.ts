@@ -271,11 +271,31 @@ const recentEstablishmentsLookbackMonths = 2;
 const recentEstablishmentsLimit = 100;
 const spreadsheetRowIdPrefix = "spreadsheet-row:";
 
+const settlementErrorMessages: Record<string, string> = {
+  SETTLEMENT_ALREADY_CONFIRMED: "Este lançamento já foi baixado. Atualize a lista.",
+  SETTLEMENT_UNSUPPORTED: "Use o fluxo de pagamento correspondente a este lançamento.",
+  SETTLEMENT_ACCOUNT_NOT_FOUND: "Escolha uma conta ativa para registrar a baixa.",
+  SETTLEMENT_AMOUNT_REQUIRES_SINGLE: "Baixe um lançamento por vez para informar o valor pago.",
+  SETTLEMENT_DATE_FUTURE: "A data do pagamento não pode estar no futuro.",
+  INVALID_SETTLEMENT_AMOUNT: "Informe um valor maior que zero, com até duas casas decimais.",
+  INVALID_SETTLEMENT_ALLOCATION: "Não foi possível dividir o valor pago entre as pessoas.",
+  LATE_CHARGE_REQUIRES_SINGLE: "Registre juros e multa em um lançamento por vez.",
+  LATE_CHARGE_UNSUPPORTED: "Juros e multa valem só para despesas pagas por conta.",
+  LATE_CHARGE_CATEGORY_INVALID: "Escolha uma categoria de despesa para os juros e a multa.",
+  INVALID_LATE_CHARGE_AMOUNT:
+    "Informe juros e multa maiores que zero, com até duas casas decimais.",
+};
+
+function settlementErrorMessage(code: string) {
+  return settlementErrorMessages[code] ?? "Não foi possível registrar a baixa deste lançamento.";
+}
+
 async function translateTransferBalanceError<T>(operation: () => Promise<T>) {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof SettlementError) throw badRequest("Invalid settlement", error.code);
+    if (error instanceof SettlementError)
+      throw badRequest(settlementErrorMessage(error.code), error.code);
     if (error instanceof RecurringTransitionError)
       throw badRequest("Invalid recurring schedule change", error.code);
     if (error instanceof InsufficientTransferBalanceError) {

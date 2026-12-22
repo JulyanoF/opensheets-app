@@ -320,7 +320,23 @@ export function createBankSyncService(
         );
         if (decision.automatic && decision.suggested) {
           const matched = decision.suggested;
-          await transactions.settle(userId, matched, debit.date, debit.amount);
+          try {
+            await transactions.settle(userId, matched, debit.date, debit.amount);
+          } catch {
+            // One entry refusing settlement must not abort the whole reading:
+            // leave it for manual confirmation and keep processing the rest.
+            pending += 1;
+            const {
+              recordId: _r,
+              recurringRuleId: _rr,
+              kind: _k,
+              alreadySettled: _as,
+              settledDate: _sd,
+              ...candidate
+            } = matched;
+            await repository.insertMatch(matchData(userId, debit, "pending", [candidate], null));
+            continue;
+          }
           reserved.add(matched.id);
           settled += 1;
           await repository.upsertRule(
