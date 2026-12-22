@@ -28,6 +28,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Sessão de login dura 90 dias com renovação deslizante ao usar o app (antes 30 dias, com
+  renovação só após 24 horas) e o cache assinado de sessão em cookie vale 30 minutos. Uma
+  falha temporária ao confirmar a sessão (função fria, banco ou rede do celular) não derruba
+  mais para a tela de login: a tela oferece tentar novamente, e só uma checagem bem-sucedida
+  sem sessão pede novo login.
+
 - Na Vercel, cada instância da API usa no máximo três conexões com o banco e o PostgreSQL
   derruba sessões ociosas no servidor após 30 segundos. Instâncias congeladas entre requisições
   acumulavam conexões idle até esgotar os slots do banco e derrubar telas como Lançamentos; o

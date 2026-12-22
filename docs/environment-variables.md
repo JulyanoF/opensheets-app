@@ -77,8 +77,8 @@ Em produção, use a origem HTTPS final, sem caminho, por exemplo
 | `BETTER_AUTH_SECRET` | Assina e protege dados da autenticação. Deve ser exclusivo da instalação. |
 | `DEVICE_TOKEN_SECRET` | Protege os tokens usados pelo Companion Android. Alterá-lo invalida as credenciais existentes. |
 | `PERSON_CONNECTION_SECRET` | Protege os tokens das conexões entre pessoas. Deve ser diferente dos demais segredos. |
-| `AUTH_SESSION_EXPIRES_IN_DAYS` | Quantidade de dias até a expiração da sessão (padrão `30`). Deve ser um inteiro positivo; valor inválido usa o padrão. |
-| `AUTH_SESSION_UPDATE_AGE_HOURS` | Intervalo, em horas, para renovação da sessão (padrão `24`). Deve ser um inteiro positivo; valor inválido usa o padrão. |
+| `AUTH_SESSION_EXPIRES_IN_DAYS` | Quantidade de dias até a expiração da sessão (padrão e mínimo `90`; sessão deslizante, renovada ao usar o app). Deve ser um inteiro positivo; valor inválido usa o padrão. |
+| `AUTH_SESSION_UPDATE_AGE_HOURS` | Intervalo, em horas, para renovação da sessão (padrão e máximo `1`). Deve ser um inteiro positivo; valor inválido usa o padrão. |
 | `DISABLE_SIGNUP` | `true` bloqueia a criação de usuários por senha e Google. O padrão é `false`. Login de contas existentes continua disponível. Aceita apenas `true` ou `false`; valores inválidos impedem a inicialização. |
 
 Nunca reutilize a senha do PostgreSQL ou o mesmo segredo nessas três variáveis.

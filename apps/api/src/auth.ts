@@ -20,8 +20,12 @@ import {
   parsePositiveIntegerEnv,
 } from "./utils/env";
 
-const DEFAULT_SESSION_EXPIRES_IN_DAYS = 30;
-const DEFAULT_SESSION_UPDATE_AGE_HOURS = 24;
+// Mobile-first personal finance: a login should survive weeks of short,
+// intermittent visits instead of forcing re-authentication. The session is
+// sliding — using the app at least once within the window renews it — while
+// passkey management still requires a fresh (10-minute) session below.
+const DEFAULT_SESSION_EXPIRES_IN_DAYS = 90;
+const DEFAULT_SESSION_UPDATE_AGE_HOURS = 1;
 const PASSKEY_FRESH_SESSION_AGE_SECONDS = 10 * 60;
 const PASSKEY_SENSITIVE_MANAGEMENT_PATHS = new Set([
   "/passkey/update-passkey",
@@ -118,12 +122,14 @@ const authSecret =
     DEVELOPMENT_AUTH_SECRET,
   ]) ?? DEVELOPMENT_AUTH_SECRET;
 
-const sessionExpiresInDays = parsePositiveIntegerEnv(
-  "AUTH_SESSION_EXPIRES_IN_DAYS",
+// Floor/cap so a stale value left in the deployment environment (the old
+// 30-day/24-hour defaults) cannot silently shorten the mobile session again.
+const sessionExpiresInDays = Math.max(
+  parsePositiveIntegerEnv("AUTH_SESSION_EXPIRES_IN_DAYS", DEFAULT_SESSION_EXPIRES_IN_DAYS),
   DEFAULT_SESSION_EXPIRES_IN_DAYS,
 );
-const sessionUpdateAgeHours = parsePositiveIntegerEnv(
-  "AUTH_SESSION_UPDATE_AGE_HOURS",
+const sessionUpdateAgeHours = Math.min(
+  parsePositiveIntegerEnv("AUTH_SESSION_UPDATE_AGE_HOURS", DEFAULT_SESSION_UPDATE_AGE_HOURS),
   DEFAULT_SESSION_UPDATE_AGE_HOURS,
 );
 const categoriesService = createCategoriesService(categoriesRepository);
@@ -215,12 +221,15 @@ export function createAuth(options: { disableSignup?: boolean } = {}) {
       // function region, so that lookup alone added one RTT to each of
       // the ~7 requests a screen fires. The signed cookie cache (set by
       // the auth handler's get-session/sign-in responses) lets the auth
-      // middleware answer from the cookie for 5 minutes; sensitive
+      // middleware answer from the cookie for 30 minutes; sensitive
       // operations still bypass it for an authoritative database read,
-      // and a revoked session stops working once the cache expires.
+      // and a revoked session stops working once the cache expires. The
+      // longer window also means reopening the app after a short idle
+      // period does not depend on a cold function reaching the database
+      // just to prove the (90-day) session is still valid.
       cookieCache: {
         enabled: true,
-        maxAge: 5 * 60,
+        maxAge: 30 * 60,
       },
     },
     plugins: [
