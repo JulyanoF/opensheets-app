@@ -470,6 +470,10 @@ const bankSyncRoute = createBankSyncRoute(
             })),
         );
       },
+      async listOwnerNames(userId) {
+        const people = await peopleRepository.listByUser(userId);
+        return people.map((person) => person.name).filter(Boolean);
+      },
       async settle(userId, candidate, date, amount) {
         if (candidate.scheduleSlot) {
           // Expected payday with no hand-made lançamento: create the income

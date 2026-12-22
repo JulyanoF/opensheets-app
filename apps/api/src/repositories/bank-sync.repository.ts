@@ -6,7 +6,7 @@ import {
   bankSyncRules,
   db,
 } from "@openmonetis/db";
-import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { BankSyncRepository } from "../services/bank-sync.service";
 
 export const bankSyncRepository: BankSyncRepository = {
@@ -69,23 +69,32 @@ export const bankSyncRepository: BankSyncRepository = {
   async knownExternalIds(userId, externalIds, reprocessPending = false) {
     if (!externalIds.length) return new Set();
     const rows = await db
-      .select({ externalId: bankSyncMatches.externalId })
+      .select({
+        externalId: bankSyncMatches.externalId,
+        status: bankSyncMatches.status,
+        matchedName: bankSyncMatches.matchedName,
+      })
       .from(bankSyncMatches)
       .where(
         and(
           eq(bankSyncMatches.userId, userId),
           inArray(bankSyncMatches.externalId, externalIds),
-          // Ignored rows are re-evaluated on the next sync: matching rules and
-          // candidates change (e.g. December already baixado without real amount).
-          // A manual month re-read also reprocesses pending rows; auto/confirmed
-          // are never settled twice.
-          notInArray(
-            bankSyncMatches.status,
-            reprocessPending ? ["ignored", "pending"] : ["ignored"],
-          ),
         ),
       );
-    return new Set(rows.map((row) => row.externalId));
+    // Auto-ignored rows are re-evaluated on the next sync: matching rules and
+    // candidates change (e.g. December already baixado without real amount).
+    // A manual month re-read also reprocesses pending rows; auto/confirmed
+    // are never settled twice. A movement the user explicitly ignored
+    // ("Nenhum desses") stays ignored and never resurrects as pending.
+    return new Set(
+      rows
+        .filter(
+          (row) =>
+            row.matchedName === "Ignorado pelo usuário" ||
+            (row.status !== "ignored" && !(reprocessPending && row.status === "pending")),
+        )
+        .map((row) => row.externalId),
+    );
   },
   async insertMatch(data) {
     const [row] = await db
@@ -117,6 +126,13 @@ export const bankSyncRepository: BankSyncRepository = {
         target: [bankSyncRules.userId, bankSyncRules.descriptionKey],
         set: { targetName, updatedAt: new Date() },
       });
+  },
+  async deleteRule(userId, descriptionKey) {
+    await db
+      .delete(bankSyncRules)
+      .where(
+        and(eq(bankSyncRules.userId, userId), eq(bankSyncRules.descriptionKey, descriptionKey)),
+      );
   },
   async upsertCardExpenses(userId, expenses) {
     for (const expense of expenses) {

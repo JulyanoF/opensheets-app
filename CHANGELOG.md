@@ -15,6 +15,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - Vínculo aprendido não baixa mais sozinho com valor implausível para o lançamento (ex.: Pix
   genérico de R$ 70 para o próprio nome casando com a Vivo de R$ 38): nesses casos o
   lançamento aprendido é oferecido para confirmação em vez de chutado.
+- Transferência entre contas próprias é neutra na conciliação: não baixa despesa nem receita,
+  não aguarda confirmação e não ensina vínculo aprendido (a descrição genérica "Pix enviado
+  para o próprio nome" serve a um fim diferente a cada vez); regra genérica aprendida antes é
+  removida. Detecção por pagador igual ao recebedor nos dados da Pluggy, pelo par
+  débito/crédito entre contas conectadas e pelo nome do dono na descrição.
 
 - Banco conectado (Meu Pluggy / Open Finance, somente leitura e sem custo para contas próprias):
   em Ajustes → Integrações o usuário conecta o banco, o extrato é lido ao abrir Lançamentos ou

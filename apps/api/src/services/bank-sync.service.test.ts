@@ -15,15 +15,21 @@ function setup(
       amount: number;
       date: string;
       direction?: "debit" | "credit";
+      payer?: { name?: string | null; documentNumber?: string | null } | null;
+      receiver?: { name?: string | null; documentNumber?: string | null } | null;
     }>;
     schedules?: Array<Record<string, unknown>>;
     cardExpenses?: Array<Record<string, unknown>>;
+    ownerNames?: string[];
+    seedRules?: Array<{ descriptionKey: string; targetName: string }>;
   } = {},
 ) {
   const matches: BankSyncMatchRecord[] = [];
   let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
   const settled: string[] = [];
-  const rules: Array<{ descriptionKey: string; targetName: string }> = [];
+  const rules: Array<{ descriptionKey: string; targetName: string }> = [
+    ...(options.seedRules ?? []),
+  ];
   const cardExpenses: Array<Record<string, unknown> & { externalId: string }> = [];
   const schedules: Array<Record<string, unknown> & { id: string }> = (options.schedules ??
     []) as never;
@@ -75,6 +81,11 @@ function setup(
     },
     async upsertRule(_userId, descriptionKey, targetName) {
       rules.push({ descriptionKey, targetName });
+    },
+    async deleteRule(_userId, descriptionKey) {
+      for (let index = rules.length - 1; index >= 0; index -= 1) {
+        if (rules[index]?.descriptionKey === descriptionKey) rules.splice(index, 1);
+      }
     },
     async upsertCardExpenses(userId, expenses) {
       for (const expense of expenses) {
@@ -159,6 +170,9 @@ function setup(
             kind: "expense" as const,
           },
         ];
+      },
+      async listOwnerNames() {
+        return options.ownerNames ?? [];
       },
       async settle(_userId, candidate, date, amount) {
         if (candidate.id === options.failSettleFor) throw new Error("Invalid settlement");
@@ -604,5 +618,119 @@ describe("bank sync income schedules (dias de pagamento)", () => {
       date: "2026-11-20",
     });
     assert.equal(missing.entry, null);
+  });
+});
+
+describe("bank sync own-account transfers", () => {
+  it("Pix to himself settles nothing, waits for nothing and unlearns the generic rule", async () => {
+    const { service, settled, rules, matches } = setup({
+      ownerNames: ["Julyano", "Bárbara"],
+      seedRules: [
+        {
+          descriptionKey: "transferencia enviada pelo pix julyano felipe",
+          targetName: "Vivo Julyano",
+        },
+      ],
+      debits: [
+        {
+          externalId: "own-out",
+          description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+        {
+          externalId: "own-in",
+          description: "Transferência recebida pelo Pix Julyano Felipe Kramer",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 0);
+    assert.deepEqual(settled, []);
+    assert.deepEqual(rules, []);
+    assert.deepEqual(
+      matches.map((match) => match.status),
+      ["ignored", "ignored"],
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 0);
+  });
+
+  it("own credit does not settle an expected payday", async () => {
+    const { service, settledAmounts } = setup({
+      ownerNames: ["Julyano"],
+      schedules: [salarySchedule],
+      debits: [
+        {
+          externalId: "own-credit",
+          description: "Transferência recebida pelo Pix Julyano Felipe Kramer",
+          amount: 3000,
+          date: "2026-12-05",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 0);
+    assert.deepEqual(settledAmounts, []);
+  });
+
+  it("payer equal to receiver is neutral even when the description is generic", async () => {
+    const { service, settled, rules } = setup({
+      debits: [
+        {
+          externalId: "ted-own",
+          description: "TED ENVIADA",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+          payer: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
+          receiver: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 0);
+    assert.deepEqual(settled, []);
+    assert.deepEqual(rules, []);
+  });
+
+  it("manually confirming a legacy own pending settles but does not learn the generic link", async () => {
+    const { service, settled, rules, matches } = setup({ ownerNames: ["Julyano"], debits: [] });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    matches.push({
+      id: "legacy-own",
+      userId: "user-1",
+      externalId: "legacy-own-tx",
+      description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+      amount: "1300.00",
+      date: new Date("2026-12-20T12:00:00.000Z"),
+      status: "pending",
+      direction: "debit",
+      candidates: [],
+      matchedName: null,
+    });
+    await service.confirm("legacy-own", ["b"], "user-1");
+    assert.deepEqual(settled, ["b"]);
+    assert.deepEqual(rules, []);
   });
 });

@@ -179,6 +179,142 @@ function normalize(value: string) {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");
 }
 
+export type BankSyncParticipant = {
+  name?: string | null;
+  documentNumber?: string | null;
+};
+
+export type BankSyncMovement = {
+  externalId?: string;
+  amount?: number;
+  date?: string;
+  description: string;
+  direction?: BankSyncDirection;
+  payer?: BankSyncParticipant | null;
+  receiver?: BankSyncParticipant | null;
+};
+
+const ownTransferPattern =
+  /transferencia entre contas|mesma titularidade|conta propria|transferencia propria|entre contas proprias/;
+const transferMovementPattern = /transferencia|pix|ted|doc|transferido|enviado|recebido/;
+
+function nameTokens(value: string | null | undefined) {
+  return normalize(value ?? "")
+    .split(/[^a-z]+/)
+    .filter((token) => token.length >= 2);
+}
+
+function samePersonName(a: string | null | undefined, b: string | null | undefined) {
+  const left = nameTokens(a);
+  const right = nameTokens(b);
+  return left.length >= 2 && left.join(" ") === right.join(" ");
+}
+
+function sameDocument(a: string | null | undefined, b: string | null | undefined) {
+  const left = (a ?? "").replace(/\D/g, "");
+  const right = (b ?? "").replace(/\D/g, "");
+  // Masked CPFs still carry enough digits to compare alongside the name;
+  // a short fragment alone never proves same holder.
+  return left.length >= 6 && left === right;
+}
+
+/** Name segment after "pix enviado/recebido" style markers, when present. */
+function counterpartyNameTokens(description: string) {
+  const normalized = normalize(description);
+  const marker = normalized.match(
+    /(?:transferencia (?:enviada|recebida)(?: pelo pix)?|pix (?:enviado|recebido)|ted (?:enviada|recebida)|transferencia|pix|ted)\b[:\- ]*(.*)$/,
+  );
+  const segment = marker?.[1] ?? "";
+  return nameTokens(segment).filter(
+    (token) => !["para", "de", "do", "da", "pelo", "pela", "via", "conta", "banco"].includes(token),
+  );
+}
+
+function ownerNameMatches(tokens: string[], ownerNames: readonly string[]) {
+  return ownerNames.some((owner) => {
+    const ownerTokens = nameTokens(owner).filter((token) => token.length >= 3);
+    if (!ownerTokens.length) return false;
+    // Owner tokens must appear as a contiguous name at the start of the
+    // counterparty segment ("Pix enviado Julyano Felipe Kramer"), so a
+    // payment to someone else that merely mentions the owner later in the
+    // description is not treated as own-account.
+    return ownerTokens.every((token, index) => tokens[index] === token);
+  });
+}
+
+/**
+ * Transfer between the user's own accounts: money only changed pockets, so it
+ * is neutral — it must never settle an expense/income lançamento and never
+ * teach a learned link (the generic "Pix enviado <próprio nome>" description
+ * serves a different purpose every time). Detected by payer == receiver in
+ * the Pluggy payment data, by explicit same-holder wording, or by the
+ * counterparty in the description being one of the account owners.
+ */
+export function isOwnBankTransfer(
+  movement: BankSyncMovement,
+  ownerNames: readonly string[] = [],
+): boolean {
+  const description = normalize(movement.description);
+  if (ownTransferPattern.test(description)) return true;
+  const { payer, receiver } = movement;
+  if (payer && receiver) {
+    if (samePersonName(payer.name, receiver.name)) return true;
+    if (
+      sameDocument(payer.documentNumber, receiver.documentNumber) &&
+      (samePersonName(payer.name, receiver.name) || !payer.name || !receiver.name)
+    )
+      return true;
+  }
+  if (!transferMovementPattern.test(description)) return false;
+  const counterparty = movement.direction === "credit" ? payer?.name : receiver?.name;
+  if (counterparty && ownerNameMatches(nameTokens(counterparty), ownerNames)) return true;
+  return ownerNameMatches(counterpartyNameTokens(movement.description), ownerNames);
+}
+
+/**
+ * External ids of neutral own-account movements in a statement reading:
+ * each own transfer, plus the matching opposite leg when both accounts are
+ * connected (same amount, within two days, both transfer-like and sharing
+ * the holder name or cross-matching payer/receiver), so the credit leg does
+ * not settle an income and the debit leg does not settle an expense.
+ */
+export function neutralOwnTransferIds(
+  movements: readonly (BankSyncMovement & { externalId: string; amount: number; date: string })[],
+  ownerNames: readonly string[] = [],
+): Set<string> {
+  const neutral = new Set<string>();
+  for (const movement of movements) {
+    if (isOwnBankTransfer(movement, ownerNames)) neutral.add(movement.externalId);
+  }
+  for (const debit of movements) {
+    if (debit.direction === "credit") continue;
+    for (const credit of movements) {
+      if (credit.direction !== "credit") continue;
+      if (Math.abs(debit.amount - credit.amount) >= 0.005) continue;
+      if (dayDistance(debit.date, credit.date) > 2) continue;
+      if (
+        !transferMovementPattern.test(normalize(debit.description)) ||
+        !transferMovementPattern.test(normalize(credit.description))
+      )
+        continue;
+      const crossMatch =
+        (samePersonName(debit.payer?.name, credit.payer?.name) &&
+          samePersonName(debit.receiver?.name, credit.receiver?.name)) ||
+        sameDocument(debit.payer?.documentNumber, credit.payer?.documentNumber);
+      const debitTokens = counterpartyNameTokens(debit.description);
+      const creditTokens = counterpartyNameTokens(credit.description);
+      const sharedName = debitTokens.some(
+        (token) => token.length >= 3 && creditTokens.includes(token),
+      );
+      if (crossMatch || sharedName) {
+        neutral.add(debit.externalId);
+        neutral.add(credit.externalId);
+      }
+    }
+  }
+  return neutral;
+}
+
 /** Stable key for learning: the meaningful words of a bank description, numbers removed. */
 export function bankSyncDescriptionKey(description: string) {
   return normalize(description)

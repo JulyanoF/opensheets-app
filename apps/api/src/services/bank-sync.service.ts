@@ -11,8 +11,10 @@ import {
   incomeScheduleExpectedDates,
   incomeScheduleSlots,
   incomeScheduleSplitRatio,
+  isOwnBankTransfer,
   isThirteenthCredit,
   isVacationCredit,
+  neutralOwnTransferIds,
 } from "@openmonetis/domain/bank-sync";
 import type {
   BankCardBill,
@@ -100,10 +102,11 @@ export type BankSyncRepository = {
   }): Promise<BankSyncMatchRecord | null>;
   listRules(userId: string): Promise<Array<{ descriptionKey: string; targetName: string }>>;
   upsertRule(userId: string, descriptionKey: string, targetName: string): Promise<void>;
+  deleteRule(userId: string, descriptionKey: string): Promise<void>;
   updateMatch(
     userId: string,
     id: string,
-    data: { status: string; matchedName?: string | null },
+    data: { status: string; matchedName?: string | null; candidates?: unknown[] },
   ): Promise<BankSyncMatchRecord | null>;
   upsertCardExpenses(userId: string, expenses: BankCardExpenseInput[]): Promise<void>;
   listCardExpenses(userId: string, limit: number): Promise<BankCardExpenseRecord[]>;
@@ -139,6 +142,9 @@ export type BankDebit = {
   amount: number;
   date: string;
   direction?: "debit" | "credit";
+  /** Pluggy paymentData participants; used in memory only, never stored. */
+  payer?: { name?: string | null; documentNumber?: string | null } | null;
+  receiver?: { name?: string | null; documentNumber?: string | null } | null;
 };
 
 export type BankCardExpense = {
@@ -172,14 +178,36 @@ type Candidate = BankSyncCandidate & {
   settledDate?: string | null;
   /** Expected payday from a "dias de pagamento" schedule; settling creates the income. */
   scheduleSlot?: IncomeScheduleSlot;
+  /** Name the user registered for this bank description; settling creates the lançamento. */
+  customName?: boolean;
+  /** Description exactly as it came in the statement, for the created lançamento note. */
+  statementDescription?: string;
 };
 
 export type BankSyncTransactions = {
   listUnpaid(userId: string, month?: string): Promise<Candidate[]>;
   settle(userId: string, candidate: Candidate, date: string, amount: number): Promise<void>;
+  /** Names of the account owners (people), to spot own-account transfers. */
+  listOwnerNames?(userId: string): Promise<string[]>;
 };
 
 const pluggyBaseUrl = "https://api.pluggy.ai";
+/** matchedName marker: the user explicitly ignored this movement; never resurrect it. */
+export const bankSyncUserIgnoredName = "Ignorado pelo usuário";
+/** candidates marker on a match created from a user-registered name, so later
+ * occurrences of the same description auto-create with that name (recurring
+ * purchase without fixed dates, ex.: água). Stored in the existing jsonb
+ * candidates column, so no schema change is needed. */
+const namedNewMarker = { namedNew: true } as const;
+
+function isNamedNewMatch(match: BankSyncMatchRecord) {
+  return match.candidates.some(
+    (candidate) =>
+      typeof candidate === "object" &&
+      candidate !== null &&
+      (candidate as { namedNew?: unknown }).namedNew === true,
+  );
+}
 
 export const pluggyGateway: BankSyncGateway = {
   async listDebits({ clientId, clientSecret, itemIds, dateFrom, dateTo }) {
@@ -236,6 +264,10 @@ export const pluggyGateway: BankSyncGateway = {
               amount: number;
               date: string;
               status?: string;
+              paymentData?: {
+                payer?: { name?: string | null; documentNumber?: string | null } | null;
+                receiver?: { name?: string | null; documentNumber?: string | null } | null;
+              } | null;
               creditCardMetadata?: {
                 installmentNumber?: number | null;
                 totalInstallments?: number | null;
@@ -295,6 +327,8 @@ export const pluggyGateway: BankSyncGateway = {
               amount: Math.abs(row.amount),
               date: row.date.slice(0, 10),
               direction: row.amount < 0 ? "debit" : "credit",
+              payer: row.paymentData?.payer ?? null,
+              receiver: row.paymentData?.receiver ?? null,
             });
           }
           path = page.next ? `/v2/transactions${page.next}` : null;
@@ -466,6 +500,14 @@ export function createBankSyncService(
       }));
   }
 
+  /** Description keys the user named themselves; next occurrences auto-create. */
+  async function namedDescriptionKeys(userId: string) {
+    const done = await repository.listMatches(userId, ["auto", "confirmed"], 500);
+    return new Set(
+      done.filter(isNamedNewMatch).map((match) => bankSyncDescriptionKey(match.description)),
+    );
+  }
+
   async function status(userId: string) {
     const [storedConnection, pending, recent, schedules] = await Promise.all([
       repository.getConnection(userId),
@@ -620,6 +662,26 @@ export function createBankSyncService(
           })),
         );
       }
+      const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+      // Own-account transfers are neutral: money only changed pockets. They
+      // never settle expense/income, never wait for confirmation and never
+      // teach a learned link; a generic rule learned from one before is
+      // removed so it cannot settle a later transfer by itself.
+      const neutralIds = neutralOwnTransferIds(debits, ownerNames);
+      for (const debit of debits) {
+        if (neutralIds.has(debit.externalId)) {
+          await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
+        }
+      }
+      // Clear a pending own transfer left from before this rule existed.
+      for (const pendingMatch of await repository.listMatches(userId, ["pending"], 500)) {
+        if (neutralIds.has(pendingMatch.externalId)) {
+          await repository.updateMatch(userId, pendingMatch.id, {
+            status: "ignored",
+            matchedName: "Transferência entre contas próprias",
+          });
+        }
+      }
       const known = await repository.knownExternalIds(
         userId,
         debits.map((debit) => debit.externalId),
@@ -632,10 +694,17 @@ export function createBankSyncService(
       const rules = new Map(
         (await repository.listRules(userId)).map((rule) => [rule.descriptionKey, rule.targetName]),
       );
+      const namedKeys = fresh.length ? await namedDescriptionKeys(userId) : new Set<string>();
       const reserved = new Set<string>();
       let settled = 0;
       let pending = 0;
       for (const debit of fresh.sort((a, b) => a.date.localeCompare(b.date))) {
+        if (neutralIds.has(debit.externalId)) {
+          await repository.insertMatch(
+            matchData(userId, debit, "ignored", [], "Transferência entre contas próprias"),
+          );
+          continue;
+        }
         const slots =
           debit.direction === "credit"
             ? slotCandidates(schedules, debit.date, debit.description, candidates, fulfilled)
@@ -688,6 +757,43 @@ export function createBankSyncService(
         ) {
           decision = { ...decision, automatic: false, suggested: null, status: "multiple" };
         }
+        const descriptionKey = bankSyncDescriptionKey(debit.description);
+        // Description the user named themselves (ex.: "Água" for
+        // "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556", recurring
+        // without fixed dates): no lançamento waits for it, so each new
+        // occurrence creates its own já baixado with that name. Only when
+        // nothing existing was suggested, so a real lançamento never loses.
+        if (
+          !decision.automatic &&
+          learned &&
+          namedKeys.has(descriptionKey) &&
+          !available.some(
+            (candidate) => normalizeSearch(candidate.name) === normalizeSearch(learned),
+          )
+        ) {
+          const named: Candidate = {
+            id: `named:${debit.externalId}`,
+            name: learned,
+            amount: debit.amount,
+            dueDate: debit.date,
+            purchaseDate: debit.date,
+            kind: debit.direction === "credit" ? "income" : "expense",
+            recordId: null,
+            recurringRuleId: null,
+            customName: true,
+            statementDescription: debit.description,
+          };
+          try {
+            await transactions.settle(userId, named, debit.date, debit.amount);
+            settled += 1;
+            await repository.insertMatch(
+              matchData(userId, debit, "auto", [namedNewMarker], learned),
+            );
+            continue;
+          } catch {
+            // Creation refused: fall through to manual confirmation below.
+          }
+        }
         if (decision.automatic && decision.suggested) {
           const matched = decision.suggested;
           try {
@@ -711,12 +817,13 @@ export function createBankSyncService(
             matched.name,
           );
           await repository.insertMatch(matchData(userId, debit, "auto", [], matchedLabel(matched)));
-        } else if (decision.candidates.length) {
+        } else {
+          // No clear lançamento: wait for the user to link an existing one,
+          // register a new name for it, or ignore it. Ignoring silently
+          // would hide real gastos (centralizar todos os gastos).
           pending += 1;
           const optionsForUser = decision.candidates.slice(0, 5).map(publicCandidate);
           await repository.insertMatch(matchData(userId, debit, "pending", optionsForUser, null));
-        } else {
-          await repository.insertMatch(matchData(userId, debit, "ignored", [], null));
         }
       }
       await repository.updateSyncState(userId, { lastSyncAt: now(), lastError: null });
@@ -812,7 +919,27 @@ export function createBankSyncService(
     for (const [index, candidate] of chosen.entries()) {
       await transactions.settle(userId, candidate, toDateString(match.date), amounts[index]);
     }
-    await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), chosen[0].name);
+    // A manually confirmed own-account transfer (legacy pending) settles the
+    // chosen lançamento, but its generic description must not be learned:
+    // the next transfer to himself may serve a completely different purpose.
+    const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+    if (
+      isOwnBankTransfer(
+        {
+          description: match.description,
+          direction: match.direction === "credit" ? "credit" : "debit",
+        },
+        ownerNames,
+      )
+    ) {
+      await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+    } else {
+      await repository.upsertRule(
+        userId,
+        bankSyncDescriptionKey(match.description),
+        chosen[0].name,
+      );
+    }
     await repository.updateMatch(userId, matchId, {
       status: "confirmed",
       matchedName: chosen.map(matchedLabel).join(" + ").slice(0, 160),
@@ -848,8 +975,66 @@ export function createBankSyncService(
     return status(userId);
   }
 
+  /**
+   * Register a new own name for a pending movement (ex.: "Água"): creates the
+   * lançamento já baixado with the real amount/date and learns the bank
+   * description, so the next occurrences enter alone with that name even
+   * without fixed dates.
+   */
+  async function confirmNamed(matchId: string, rawName: string, userId: string) {
+    const name = rawName.trim().slice(0, 120);
+    if (!name) throw badRequest("Informe um nome para esse lançamento.", "BANK_SYNC_INVALID_NAME");
+    const match = await repository.findMatch(userId, matchId);
+    if (!match || match.status !== "pending")
+      throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+    if (
+      isOwnBankTransfer(
+        {
+          description: match.description,
+          direction: match.direction === "credit" ? "credit" : "debit",
+        },
+        ownerNames,
+      )
+    ) {
+      throw badRequest(
+        "Transferência entre contas próprias não vira lançamento.",
+        "BANK_SYNC_OWN_TRANSFER",
+      );
+    }
+    const date = toDateString(match.date);
+    const amount = Math.abs(Number(match.amount));
+    await transactions.settle(
+      userId,
+      {
+        id: `named:${match.id}`,
+        name,
+        amount,
+        dueDate: date,
+        purchaseDate: date,
+        kind: match.direction === "credit" ? "income" : "expense",
+        recordId: null,
+        recurringRuleId: null,
+        customName: true,
+        statementDescription: match.description,
+      },
+      date,
+      amount,
+    );
+    await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
+    await repository.updateMatch(userId, matchId, {
+      status: "confirmed",
+      matchedName: name,
+      candidates: [namedNewMarker],
+    });
+    return status(userId);
+  }
+
   async function ignore(matchId: string, userId: string) {
-    const updated = await repository.updateMatch(userId, matchId, { status: "ignored" });
+    const updated = await repository.updateMatch(userId, matchId, {
+      status: "ignored",
+      matchedName: bankSyncUserIgnoredName,
+    });
     if (!updated) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
     return status(userId);
   }
@@ -867,6 +1052,7 @@ export function createBankSyncService(
     sync,
     options: listOptions,
     confirm,
+    confirmNamed,
     ignore,
     disconnect,
     saveIncomeSchedule,

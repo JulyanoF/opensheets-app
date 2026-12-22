@@ -4,6 +4,8 @@ import {
   bankSyncDescriptionKey,
   decideBankSyncMatch,
   incomeScheduleExpectedDates,
+  isOwnBankTransfer,
+  neutralOwnTransferIds,
 } from "./bank-sync";
 
 const candidate = (
@@ -387,5 +389,85 @@ describe("income schedule expected dates", () => {
       incomeScheduleExpectedDates({ ...base, days: [31] }, "2027-02-01", "2027-02-28"),
       ["2027-02-28"],
     );
+  });
+});
+
+describe("own-account transfers are neutral", () => {
+  it("Pix to himself is own by owner name in the description", () => {
+    assert.equal(
+      isOwnBankTransfer(
+        {
+          description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+          direction: "debit",
+        },
+        ["Julyano", "Bárbara"],
+      ),
+      true,
+    );
+    assert.equal(
+      isOwnBankTransfer(
+        { description: "Transferência enviada pelo Pix Regiane Silva", direction: "debit" },
+        ["Julyano", "Bárbara"],
+      ),
+      false,
+    );
+  });
+
+  it("payer equal to receiver in payment data is own, even without owner names", () => {
+    assert.equal(
+      isOwnBankTransfer({
+        description: "TED ENVIADA",
+        direction: "debit",
+        payer: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
+        receiver: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
+      }),
+      true,
+    );
+    assert.equal(
+      isOwnBankTransfer({
+        description: "TED ENVIADA",
+        direction: "debit",
+        payer: { name: "Julyano Felipe Kramer" },
+        receiver: { name: "Regiane Silva" },
+      }),
+      false,
+    );
+  });
+
+  it("both legs between connected accounts are neutral, salary is not paired away", () => {
+    const ids = neutralOwnTransferIds(
+      [
+        {
+          externalId: "out",
+          amount: 70,
+          date: "2026-12-06",
+          description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+          direction: "debit",
+        },
+        {
+          externalId: "in",
+          amount: 70,
+          date: "2026-12-06",
+          description: "Transferência recebida pelo Pix Julyano Felipe Kramer",
+          direction: "credit",
+        },
+        {
+          externalId: "salary",
+          amount: 3000,
+          date: "2026-12-05",
+          description: "CREDITO SALARIO NEXT",
+          direction: "credit",
+        },
+        {
+          externalId: "rent",
+          amount: 3000,
+          date: "2026-12-05",
+          description: "Transferência enviada pelo Pix Imobiliaria Central",
+          direction: "debit",
+        },
+      ],
+      ["Julyano"],
+    );
+    assert.deepEqual([...ids].sort(), ["in", "out"]);
   });
 });
