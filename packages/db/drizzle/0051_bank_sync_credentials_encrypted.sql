@@ -1,0 +1,1 @@
+ALTER TABLE "bank_sync_connections" ALTER COLUMN "client_id" SET DATA TYPE text;

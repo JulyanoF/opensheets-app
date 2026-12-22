@@ -14,9 +14,9 @@ import { badRequest, notFound } from "../utils/errors";
 
 export type BankSyncConnectionRecord = {
   userId: string;
-  clientId: string;
+  clientIdEncrypted: string;
   clientSecretEncrypted: string;
-  itemIds: string[];
+  itemIdsEncrypted: string[];
   lastSyncAt: Date | null;
   lastError: string | null;
 };
@@ -38,6 +38,13 @@ export type BankSyncRepository = {
   upsertConnection(
     data: Omit<BankSyncConnectionRecord, "lastSyncAt" | "lastError">,
   ): Promise<BankSyncConnectionRecord>;
+  updateConnectionCredentials(
+    userId: string,
+    data: Pick<
+      BankSyncConnectionRecord,
+      "clientIdEncrypted" | "clientSecretEncrypted" | "itemIdsEncrypted"
+    >,
+  ): Promise<void>;
   deleteConnection(userId: string): Promise<void>;
   updateSyncState(
     userId: string,
@@ -175,29 +182,72 @@ export function createBankSyncService(
   const now = options.now ?? (() => new Date());
   const key = createHash("sha256").update(options.secret).digest();
 
+  // AES-256-GCM with a random IV per value. The "v1." prefix marks ciphertext so
+  // legacy plaintext rows (client ID / item IDs saved before encryption) can be
+  // detected and re-encrypted on first read, without ever exposing the values.
   function encrypt(value: string) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-    return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
+    return `v1.${[iv, cipher.getAuthTag(), encrypted]
+      .map((part) => part.toString("base64url"))
+      .join(".")}`;
+  }
+
+  function isEncrypted(value: string) {
+    return value.startsWith("v1.");
   }
 
   function decrypt(value: string) {
-    const [iv, tag, encrypted] = value.split(".").map((part) => Buffer.from(part, "base64url"));
+    const payload = isEncrypted(value) ? value.slice(3) : value;
+    const [iv, tag, encrypted] = payload.split(".").map((part) => Buffer.from(part, "base64url"));
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
   }
 
+  /** Legacy rows may hold plaintext; encrypted rows are decrypted. */
+  function decryptOrLegacy(value: string) {
+    return isEncrypted(value) ? decrypt(value) : value;
+  }
+
+  /**
+   * Re-encrypt any legacy plaintext credential in place. Runs on status/sync so
+   * existing connections migrate automatically with the server-side key.
+   */
+  async function ensureEncrypted(connection: BankSyncConnectionRecord) {
+    const legacy =
+      !isEncrypted(connection.clientIdEncrypted) ||
+      !isEncrypted(connection.clientSecretEncrypted) ||
+      connection.itemIdsEncrypted.some((itemId) => !isEncrypted(itemId));
+    if (!legacy) return connection;
+    const migrated = {
+      ...connection,
+      clientIdEncrypted: encrypt(decryptOrLegacy(connection.clientIdEncrypted)),
+      // The secret was always encrypted (without prefix); normalize it too.
+      clientSecretEncrypted: encrypt(decrypt(connection.clientSecretEncrypted)),
+      itemIdsEncrypted: connection.itemIdsEncrypted.map((itemId) =>
+        encrypt(decryptOrLegacy(itemId)),
+      ),
+    };
+    await repository.updateConnectionCredentials(connection.userId, {
+      clientIdEncrypted: migrated.clientIdEncrypted,
+      clientSecretEncrypted: migrated.clientSecretEncrypted,
+      itemIdsEncrypted: migrated.itemIdsEncrypted,
+    });
+    return migrated;
+  }
+
   async function status(userId: string) {
-    const [connection, pending, recent] = await Promise.all([
+    const [storedConnection, pending, recent] = await Promise.all([
       repository.getConnection(userId),
       repository.listMatches(userId, ["pending"], 50),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
     ]);
+    const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
     return {
       connected: connection !== null,
-      itemCount: connection?.itemIds.length ?? 0,
+      itemCount: connection?.itemIdsEncrypted.length ?? 0,
       lastSyncAt: connection?.lastSyncAt?.toISOString() ?? null,
       lastError: connection?.lastError ?? null,
       pending: pending.map(present),
@@ -208,22 +258,23 @@ export function createBankSyncService(
   async function connect(input: ConnectBankSyncInput, userId: string) {
     await repository.upsertConnection({
       userId,
-      clientId: input.clientId,
+      clientIdEncrypted: encrypt(input.clientId),
       clientSecretEncrypted: encrypt(input.clientSecret),
-      itemIds: [...new Set(input.itemIds)],
+      itemIdsEncrypted: [...new Set(input.itemIds)].map((itemId) => encrypt(itemId)),
     });
     return sync(userId);
   }
 
   async function sync(userId: string) {
-    const connection = await repository.getConnection(userId);
-    if (!connection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+    const storedConnection = await repository.getConnection(userId);
+    if (!storedConnection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+    const connection = await ensureEncrypted(storedConnection);
     try {
       const dateFrom = shiftDate(toDateString(now()), -bankSyncLookbackDays);
       const debits = await gateway.listDebits({
-        clientId: connection.clientId,
+        clientId: decrypt(connection.clientIdEncrypted),
         clientSecret: decrypt(connection.clientSecretEncrypted),
-        itemIds: connection.itemIds,
+        itemIds: connection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
         dateFrom,
       });
       const known = await repository.knownExternalIds(

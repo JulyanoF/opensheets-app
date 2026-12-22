@@ -17,15 +17,21 @@ export const bankSyncRepository: BankSyncRepository = {
       .onConflictDoUpdate({
         target: bankSyncConnections.userId,
         set: {
-          clientId: data.clientId,
+          clientIdEncrypted: data.clientIdEncrypted,
           clientSecretEncrypted: data.clientSecretEncrypted,
-          itemIds: data.itemIds,
+          itemIdsEncrypted: data.itemIdsEncrypted,
           lastError: null,
           updatedAt: new Date(),
         },
       })
       .returning();
     return row;
+  },
+  async updateConnectionCredentials(userId, data) {
+    await db
+      .update(bankSyncConnections)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(bankSyncConnections.userId, userId));
   },
   async deleteConnection(userId) {
     await db.delete(bankSyncConnections).where(eq(bankSyncConnections.userId, userId));

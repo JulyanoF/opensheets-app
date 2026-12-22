@@ -19,6 +19,9 @@ function setup() {
       connection = data;
       return { ...data, lastSyncAt: null, lastError: null };
     },
+    async updateConnectionCredentials(_userId, data) {
+      if (connection) Object.assign(connection, data);
+    },
     async deleteConnection() {
       connection = null;
     },
@@ -110,7 +113,16 @@ function setup() {
       },
     },
   );
-  return { service, matches, settled, rules, getConnection: () => connection };
+  return {
+    service,
+    matches,
+    settled,
+    rules,
+    getConnection: () => connection,
+    setConnection: (value: typeof connection) => {
+      connection = value;
+    },
+  };
 }
 
 describe("bank sync service", () => {
@@ -122,7 +134,18 @@ describe("bank sync service", () => {
     );
     assert.deepEqual(result, { read: 3, settled: 1, pending: 1 });
     assert.deepEqual(settled, ["rule-1:2026-12-20"]);
-    assert.ok(!getConnection()?.clientSecretEncrypted.includes("client-secret-123"));
+    const stored = getConnection();
+    assert.ok(stored);
+    for (const value of [
+      stored.clientIdEncrypted,
+      stored.clientSecretEncrypted,
+      ...stored.itemIdsEncrypted,
+    ]) {
+      assert.ok(value.startsWith("v1."), "credential stored encrypted");
+    }
+    assert.ok(!JSON.stringify(stored).includes("client-id-123"));
+    assert.ok(!JSON.stringify(stored).includes("client-secret-123"));
+    assert.ok(!JSON.stringify(stored).includes("item-123456"));
 
     const status = await service.status("user-1");
     assert.equal(status.pending.length, 1);
@@ -131,6 +154,31 @@ describe("bank sync service", () => {
     const confirmed = await service.confirm(status.pending[0]!.id, "b", "user-1");
     assert.equal(confirmed.pending.length, 0);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "b"]);
+  });
+
+  it("re-encrypts legacy plaintext credentials on first read", async () => {
+    const { service, getConnection, setConnection } = setup();
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const encryptedSecret = getConnection()!.clientSecretEncrypted;
+    // Simulate a row saved before client ID / item IDs were encrypted.
+    setConnection({
+      userId: "user-1",
+      clientIdEncrypted: "client-id-123",
+      clientSecretEncrypted: encryptedSecret,
+      itemIdsEncrypted: ["item-123456"],
+    });
+    await service.status("user-1");
+    const migrated = getConnection()!;
+    assert.ok(migrated.clientIdEncrypted.startsWith("v1."));
+    assert.ok(migrated.itemIdsEncrypted[0]?.startsWith("v1."));
+    assert.ok(!JSON.stringify(migrated).includes("client-id-123"));
+    assert.ok(!JSON.stringify(migrated).includes("item-123456"));
+    // Sync still works after migration (gateway receives decrypted values).
+    const again = await service.sync("user-1");
+    assert.equal(again.read, 3);
   });
 
   it("does not settle the same bank debit twice", async () => {

@@ -97,8 +97,8 @@ export function BankSyncSettings() {
                 de cada banco conectado.
               </li>
               <li>
-                Cole abaixo o Client ID, o Client Secret e os item IDs. O segredo fica cifrado e
-                nunca volta para a tela.
+                Cole abaixo o Client ID, o Client Secret e os item IDs. Os três ficam cifrados no
+                banco de dados e nunca voltam para a tela.
               </li>
             </ol>
             <div className="grid gap-3">

@@ -3185,19 +3185,44 @@ export const sharedAccountMembersRelations = relations(sharedAccountMembers, ({ 
   owner: one(user, { fields: [sharedAccountMembers.ownerUserId], references: [user.id] }),
 }));
 
+/** One-time invite codes to link another login; only the SHA-256 hash is stored. */
+export const sharedAccountInvites = pgTable(
+  "shared_account_invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerUserId: uuid("owner_user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    codeHash: varchar("code_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    usedByUserId: uuid("used_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("shared_account_invites_code_hash_unique").on(table.codeHash),
+    index("shared_account_invites_owner_idx").on(table.ownerUserId),
+    check("shared_account_invites_expiration_check", sql`${table.expiresAt} > ${table.createdAt}`),
+  ],
+);
+export const sharedAccountInvitesRelations = relations(sharedAccountInvites, ({ one }) => ({
+  owner: one(user, { fields: [sharedAccountInvites.ownerUserId], references: [user.id] }),
+  usedBy: one(user, { fields: [sharedAccountInvites.usedByUserId], references: [user.id] }),
+}));
+
 /**
  * Read-only bank connection (Meu Pluggy / Open Finance) used to recognise payments the user
- * already made at the bank and settle the matching lançamento. The client secret is stored
- * encrypted by the API and never returned to clients.
+ * already made at the bank and settle the matching lançamento. Client ID, client secret and
+ * item IDs are stored encrypted by the API and never returned to clients. Column names keep
+ * the original names; legacy plaintext rows are re-encrypted by the API on first read.
  */
 export const bankSyncConnections = pgTable("bank_sync_connections", {
   userId: uuid("user_id")
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
   provider: varchar("provider", { length: 30 }).notNull().default("pluggy"),
-  clientId: varchar("client_id", { length: 200 }).notNull(),
+  clientIdEncrypted: text("client_id").notNull(),
   clientSecretEncrypted: text("client_secret_encrypted").notNull(),
-  itemIds: jsonb("item_ids").$type<string[]>().notNull(),
+  itemIdsEncrypted: jsonb("item_ids").$type<string[]>().notNull(),
   lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
   lastError: varchar("last_error", { length: 300 }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
