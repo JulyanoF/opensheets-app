@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Transferência entre contas da mesma titularidade não aparece mais em pagamentos
+  aguardando confirmação: pendentes antigos são desconsiderados ao abrir a
+  sincronização, sem precisar de nova leitura do extrato, e a detecção cobre as
+  redações variadas das instituições e o titular da conta conectada.
+
 - Busca de lançamento existente em movimentação aguardando confirmação sem resultado
   (por exemplo, nome já baixado por outra movimentação, que não pode ser baixado duas
   vezes) oferece cadastrar um novo lançamento já baixado com o nome buscado, em vez de

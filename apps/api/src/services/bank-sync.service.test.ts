@@ -1128,6 +1128,51 @@ describe("bank sync own-account transfers", () => {
     assert.equal(status.pending.length, 0);
   });
 
+  it("legacy own-transfer pending is cleared on status, without a new reading", async () => {
+    const { service, matches } = setup({
+      ownerNames: ["João", "Maria"],
+      debits: [],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    matches.push(
+      {
+        id: "legacy-own-out",
+        userId: "user-1",
+        externalId: "legacy-own-out-tx",
+        description: "Transferência Pix enviada - João Silva",
+        amount: "200.00",
+        date: new Date("2026-12-20T12:00:00.000Z"),
+        status: "pending",
+        direction: "debit",
+        sourceBank: "Banco Alfa",
+        candidates: [],
+        matchedName: null,
+      },
+      {
+        id: "legacy-other",
+        userId: "user-1",
+        externalId: "legacy-other-tx",
+        description: "Transferência Pix enviada - Ana Souza",
+        amount: "200.00",
+        date: new Date("2026-12-20T12:00:00.000Z"),
+        status: "pending",
+        direction: "debit",
+        sourceBank: "Banco Alfa",
+        candidates: [],
+        matchedName: null,
+      },
+    );
+    const status = await service.status("user-1");
+    assert.deepEqual(
+      status.pending.map((match) => match.id),
+      ["legacy-other"],
+    );
+    assert.equal(matches.find((match) => match.id === "legacy-own-out")?.status, "ignored");
+  });
+
   it("own credit does not settle an expected payday", async () => {
     const { service, settledAmounts } = setup({
       ownerNames: ["João"],

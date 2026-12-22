@@ -223,6 +223,8 @@ export type BankSyncMovement = {
   direction?: BankSyncDirection;
   payer?: BankSyncParticipant | null;
   receiver?: BankSyncParticipant | null;
+  /** Holder of the connected account the movement came from, when known. */
+  accountOwner?: string | null;
 };
 
 const ownTransferPattern =
@@ -249,16 +251,48 @@ function sameDocument(a: string | null | undefined, b: string | null | undefined
   return left.length >= 6 && left === right;
 }
 
+const genericTransferTokens = new Set([
+  "pix",
+  "transferencia",
+  "ted",
+  "doc",
+  "enviada",
+  "enviado",
+  "recebida",
+  "recebido",
+  "para",
+  "de",
+  "do",
+  "da",
+  "pelo",
+  "pela",
+  "via",
+  "conta",
+  "banco",
+  "des",
+  "fav",
+  "destinatario",
+  "remetente",
+  "titular",
+  "mesma",
+  "titularidade",
+  "propria",
+  "proprio",
+]);
+
 /** Name segment after "pix enviado/recebido" style markers, when present. */
 function counterpartyNameTokens(description: string) {
   const normalized = normalize(description);
   const marker = normalized.match(
-    /(?:transferencia (?:enviada|recebida)(?: pelo pix)?|pix (?:enviado|recebido)|ted (?:enviada|recebida)|transferencia|pix|ted)\b[:\- ]*(.*)$/,
+    /(?:transferencia (?:enviada|recebida)(?: pelo pix)?|pix (?:enviado|recebido)|ted (?:enviada|recebida)|transferencia|pix|ted|doc)\b[:\- ]*(.*)$/,
   );
   const segment = marker?.[1] ?? "";
-  return nameTokens(segment).filter(
-    (token) => !["para", "de", "do", "da", "pelo", "pela", "via", "conta", "banco"].includes(token),
-  );
+  const tokens = nameTokens(segment);
+  // Institutions word the same transfer many ways ("transferencia pix
+  // enviada - <nome>", "pix des: <nome>"): drop the generic wording that
+  // precedes the counterparty name instead of requiring one exact format.
+  while (tokens.length && genericTransferTokens.has(tokens[0])) tokens.shift();
+  return tokens;
 }
 
 function ownerNameMatches(tokens: string[], ownerNames: readonly string[]) {
@@ -269,7 +303,15 @@ function ownerNameMatches(tokens: string[], ownerNames: readonly string[]) {
     // counterparty segment ("Pix enviado João Silva"), so a
     // payment to someone else that merely mentions the owner later in the
     // description is not treated as own-account.
-    return ownerTokens.every((token, index) => tokens[index] === token);
+    if (ownerTokens.every((token, index) => tokens[index] === token)) return true;
+    // Statement names abbreviate middle names ("Joao S Silva" for a holder
+    // registered with a middle name): first + last name at the start of the
+    // counterparty segment is still the same holder.
+    return (
+      ownerTokens.length >= 2 &&
+      tokens[0] === ownerTokens[0] &&
+      tokens.slice(1, 4).includes(ownerTokens[ownerTokens.length - 1])
+    );
   });
 }
 
@@ -296,9 +338,13 @@ export function isOwnBankTransfer(
       return true;
   }
   if (!transferMovementPattern.test(description)) return false;
+  // The connected account holder is the strongest same-holder signal: a
+  // transfer whose counterparty is that holder only changed pockets, even
+  // when no person with that name is registered in the app.
+  const holders = movement.accountOwner ? [...ownerNames, movement.accountOwner] : ownerNames;
   const counterparty = movement.direction === "credit" ? payer?.name : receiver?.name;
-  if (counterparty && ownerNameMatches(nameTokens(counterparty), ownerNames)) return true;
-  return ownerNameMatches(counterpartyNameTokens(movement.description), ownerNames);
+  if (counterparty && ownerNameMatches(nameTokens(counterparty), holders)) return true;
+  return ownerNameMatches(counterpartyNameTokens(movement.description), holders);
 }
 
 /**

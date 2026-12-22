@@ -552,6 +552,49 @@ describe("own-account transfers are neutral", () => {
     );
   });
 
+  it("same-holder wording variants and account holder are own, other people are not", () => {
+    const owners = ["João"];
+    for (const description of [
+      "Transferência Pix enviada - João Silva",
+      "PIX DES: JOAO SILVA",
+      "TED - João S Silva",
+      "Transferência recebida - João Silva",
+    ]) {
+      assert.equal(
+        isOwnBankTransfer({ description, direction: "debit" }, owners),
+        true,
+        description,
+      );
+    }
+    assert.equal(
+      isOwnBankTransfer(
+        { description: "Transferência Pix enviada - Ana Souza", direction: "debit" },
+        owners,
+      ),
+      false,
+    );
+    // Counterparty equal to the connected account holder: same titularity
+    // even when that full name is not a registered person.
+    assert.equal(
+      isOwnBankTransfer({
+        description: "PIX ENVIADO",
+        direction: "debit",
+        accountOwner: "João Silva Santos",
+        receiver: { name: "João S Santos" },
+      }),
+      true,
+    );
+    assert.equal(
+      isOwnBankTransfer({
+        description: "PIX ENVIADO",
+        direction: "debit",
+        accountOwner: "João Silva Santos",
+        receiver: { name: "Ana Souza" },
+      }),
+      false,
+    );
+  });
+
   it("payer equal to receiver in payment data is own, even without owner names", () => {
     assert.equal(
       isOwnBankTransfer({

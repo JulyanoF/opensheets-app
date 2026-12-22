@@ -158,6 +158,8 @@ export type BankDebit = {
   /** Pluggy paymentData participants; used in memory only, never stored. */
   payer?: { name?: string | null; documentNumber?: string | null } | null;
   receiver?: { name?: string | null; documentNumber?: string | null } | null;
+  /** Holder of the connected account; used in memory only, never stored. */
+  accountOwner?: string | null;
 };
 
 export type BankCardExpense = {
@@ -382,6 +384,7 @@ export const pluggyGateway: BankSyncGateway = {
               sourceBank,
               payer: row.paymentData?.payer ?? null,
               receiver: row.paymentData?.receiver ?? null,
+              accountOwner: account.owner?.trim() || null,
             });
           }
           path = page.next ? `/v2/transactions${page.next}` : null;
@@ -736,6 +739,46 @@ export function createBankSyncService(
         }
       }
     }
+    // A pending transfer between accounts of the same holder must not sit
+    // in "aguardando confirmação" either: rows synced before the detection
+    // covered their wording (or outside the reading window) are cleared
+    // from the stored description when the sync screen opens, without
+    // needing a new statement reading.
+    if (connection && allPending.length) {
+      try {
+        const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+        const neutralPending = neutralOwnTransferIds(
+          allPending.map((match) => ({
+            externalId: match.externalId,
+            amount: Math.abs(Number(match.amount)),
+            date: toDateString(match.date),
+            description: match.description,
+            direction: match.direction === "credit" ? ("credit" as const) : ("debit" as const),
+          })),
+          ownerNames,
+        );
+        let cleared = false;
+        for (const match of allPending) {
+          if (!neutralPending.has(match.externalId)) continue;
+          await repository.updateMatch(userId, match.id, {
+            status: "ignored",
+            matchedName: "Transferência entre contas próprias",
+            candidates: [],
+          });
+          await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+          cleared = true;
+        }
+        if (cleared) {
+          [pending, recent] = await Promise.all([
+            repository.listMatches(userId, ["pending"], 50),
+            repository.listMatches(userId, ["auto", "confirmed"], 10),
+          ]);
+        }
+      } catch {
+        // Clearing must never break the sync screen; the next statement
+        // reading still neutralizes own-account transfers.
+      }
+    }
     // A pending card bill payment must not sit in "aguardando confirmação"
     // until the movement happens to reappear in a statement reading (it may
     // already be outside the lookback window). Opening Integrations
@@ -1041,7 +1084,16 @@ export function createBankSyncService(
       // transfers and the credit leg of a card bill payment are neutral.
       const pendingBefore = await repository.listMatches(userId, ["pending"], 500);
       for (const pendingMatch of pendingBefore) {
-        if (neutralIds.has(pendingMatch.externalId)) {
+        if (
+          neutralIds.has(pendingMatch.externalId) ||
+          isOwnBankTransfer(
+            {
+              description: pendingMatch.description,
+              direction: pendingMatch.direction === "credit" ? "credit" : "debit",
+            },
+            ownerNames,
+          )
+        ) {
           await repository.updateMatch(userId, pendingMatch.id, {
             status: "ignored",
             matchedName: "Transferência entre contas próprias",
