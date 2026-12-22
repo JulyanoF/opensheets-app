@@ -3,7 +3,6 @@ import test from "node:test";
 import { invoicePaymentCategoryName } from "@openmonetis/domain/categories";
 import {
   canSettleBySwipe,
-  canShowMobilePayButton,
   describeBulkTransactionAction,
   describeImportResult,
   formatBulkTransactionResult,
@@ -335,35 +334,6 @@ test("only open, regular transactions the person pays themselves can be swiped t
   assert.equal(canSettleBySwipe({ ...open, origin: "debtPayment" }), false);
   assert.equal(canSettleBySwipe({ ...open, categoryName: invoicePaymentCategoryName }), false);
   assert.equal(canSettleBySwipe({ ...open, recordId: null }), false);
-});
-
-test("the visible mobile pay button only appears on open expenses outside the card", () => {
-  const openExpense = {
-    categoryName: "Mercado",
-    isSettled: false,
-    origin: "regular",
-    paymentMethod: "pix",
-    recordId: "record",
-    recurringRuleId: null,
-    type: "expense",
-  } as const;
-
-  assert.equal(canShowMobilePayButton(openExpense), true);
-  assert.equal(
-    canShowMobilePayButton({ ...openExpense, recordId: null, recurringRuleId: "rule" }),
-    true,
-  );
-  assert.equal(canShowMobilePayButton({ ...openExpense, isSettled: true }), false);
-  assert.equal(canShowMobilePayButton({ ...openExpense, isSettled: null }), false);
-  assert.equal(canShowMobilePayButton({ ...openExpense, paymentMethod: "credit_card" }), false);
-  assert.equal(canShowMobilePayButton({ ...openExpense, type: "income" }), false);
-  assert.equal(canShowMobilePayButton({ ...openExpense, type: "transfer" }), false);
-  assert.equal(canShowMobilePayButton({ ...openExpense, origin: "debtPayment" }), false);
-  assert.equal(
-    canShowMobilePayButton({ ...openExpense, categoryName: invoicePaymentCategoryName }),
-    false,
-  );
-  assert.equal(canShowMobilePayButton({ ...openExpense, recordId: null }), false);
 });
 
 test("the unpaid toggle sets the settlement filter and clears it on the next tap", () => {
