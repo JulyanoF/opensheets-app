@@ -1,0 +1,9 @@
+{
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "buildCommand": "pnpm --filter @openmonetis/web build && rm -rf .vercel/output && mkdir -p .vercel && cp -r apps/web/.vercel/output .vercel/output",
+    "framework": null,
+    "installCommand": "pnpm install --frozen-lockfile",
+    "regions": [
+        "gru1"
+    ]
+}
