@@ -32,6 +32,13 @@ export type BankSyncMatchCandidate = {
   settledDate?: string | null;
   /** Sum already paid toward this entry, when the bank amount is known. */
   settledAmount?: number | null;
+  /**
+   * Account/card/institution names behind this entry. A bill payment whose
+   * description only names the institution ("Pagamento de fatura (Banco
+   * Alfa)") is identified by these when the entry name itself is a person
+   * ("Cartão Maria"), which otherwise leaves two cards ambiguous forever.
+   */
+  identityNames?: string[];
 };
 
 export type BankSyncDecision<T extends BankSyncMatchCandidate> = {
@@ -456,7 +463,7 @@ function decideCardBillPayment<T extends BankSyncMatchCandidate>(
   }
   const identityTokens = new Set(nameTokens(`${target.description} ${target.sourceBank ?? ""}`));
   const identified = options.filter((candidate) =>
-    nameTokens(candidate.name)
+    nameTokens([candidate.name, ...(candidate.identityNames ?? [])].join(" "))
       .filter((token) => !["cartao", "fatura", "banco", "credito"].includes(token))
       .some((token) => identityTokens.has(token)),
   );

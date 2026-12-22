@@ -36,6 +36,7 @@ function setup(
       alreadySettled?: boolean;
       settledDate?: string | null;
       settledAmount?: number | null;
+      identityNames?: string[];
     }>;
   } = {},
 ) {
@@ -1296,6 +1297,61 @@ describe("bank sync card bill payments and source backfill", () => {
     assert.deepEqual(settledAmounts, [{ id: "card-jan", amount: 300, date: "2026-12-22" }]);
     assert.equal(matches[0]?.status, "auto");
     assert.equal(matches[0]?.sourceBank, "Banco Alfa");
+  });
+
+  it("opening status resolves a legacy pending bill payment without a new reading", async () => {
+    const { service, settledAmounts, matches } = setup({
+      candidates: [
+        {
+          id: "card-a",
+          name: "Cartão Maria",
+          amount: 1,
+          dueDate: "2026-12-20",
+          purchaseDate: "2026-12-20",
+          recordId: null,
+          recurringRuleId: "card-a-rule",
+          kind: "invoice" as const,
+          identityNames: ["Banco Alfa"],
+        },
+        {
+          id: "card-b",
+          name: "Cartão João",
+          amount: 1,
+          dueDate: "2026-12-20",
+          purchaseDate: "2026-12-20",
+          recordId: null,
+          recurringRuleId: "card-b-rule",
+          kind: "invoice" as const,
+          identityNames: ["Banco Beta"],
+        },
+      ],
+      seedMatches: [
+        {
+          id: "match-bill-legacy",
+          userId: "user-1",
+          externalId: "bill-legacy",
+          description: "Pagamento de fatura (Banco Alfa)",
+          amount: "300.00",
+          date: new Date("2026-12-15T12:00:00.000Z"),
+          status: "pending",
+          direction: "debit",
+          sourceBank: "Banco Alfa",
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+      // The movement no longer appears in the statement reading window.
+      debits: [],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(matches[0]?.status, "pending");
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 0);
+    assert.equal(matches[0]?.status, "auto");
+    assert.deepEqual(settledAmounts, [{ id: "card-a", amount: 300, date: "2026-12-15" }]);
   });
 
   it("bill payment cannot be registered as a new named expense", async () => {

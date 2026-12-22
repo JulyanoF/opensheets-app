@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Pendência antiga de pagamento de fatura é reavaliada ao abrir Integrações, sem depender
+  de nova leitura do extrato: fatura identificável baixa sozinha no lançamento do cartão
+  (cartões nomeados pela pessoa são identificados pela instituição da conta/cartão), e a
+  perna de crédito é neutralizada.
 - Crédito de folha abreviado no extrato (descrição só com a abreviação de salário, sem
   mencionar 13º) em novembro/dezembro, fora do dia de salário, vincula sozinho à parcela
   do 13º — usando o dia de pagamento de 13º cadastrado quando existe, ou criando a

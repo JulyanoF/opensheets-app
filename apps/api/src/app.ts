@@ -509,6 +509,11 @@ const bankSyncRoute = createBankSyncRoute(
               alreadySettled: item.isSettled === true,
               settledDate: item.settledDate ?? null,
               settledAmount: item.settledAmount ?? null,
+              // Institution/account/card names identify which card a bill
+              // payment belongs to when the entry is named by person.
+              identityNames: [item.accountName, item.cardName, item.invoicePaymentCardName].filter(
+                (name): name is string => Boolean(name?.trim()),
+              ),
               kind:
                 item.type === "income"
                   ? ("income" as const)

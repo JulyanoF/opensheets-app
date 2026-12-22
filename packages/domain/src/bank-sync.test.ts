@@ -414,6 +414,25 @@ describe("card bill payments (partial and advance)", () => {
     assert.equal(identified.suggested?.id, "b");
   });
 
+  it("person-named cards are identified by their account institution", () => {
+    const candidates = [
+      {
+        ...candidate("a", "Cartão Maria", 1, "invoice", "2026-12-20"),
+        identityNames: ["Banco Alfa"],
+      },
+      {
+        ...candidate("b", "Cartão João", 1, "invoice", "2026-12-20"),
+        identityNames: ["Banco Beta"],
+      },
+    ];
+    const d = decideBankSyncMatch(
+      { amount: 300, date: "2026-12-15", description: "Pagamento de fatura (Banco Alfa)" },
+      candidates,
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "a");
+  });
+
   it("settled bill never competes for an ordinary expense", () => {
     const d = decideBankSyncMatch({ amount: 900, date: "2026-12-22", description: "MERCADO" }, [
       invoice("dec", "2026-12-20", {

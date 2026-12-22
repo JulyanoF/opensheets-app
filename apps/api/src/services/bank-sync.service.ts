@@ -193,6 +193,8 @@ type Candidate = BankSyncCandidate & {
   customName?: boolean;
   /** Description exactly as it came in the statement, for the created lançamento note. */
   statementDescription?: string;
+  /** Account/card/institution names identifying a card bill entry. */
+  identityNames?: string[];
 };
 
 export type BankSyncTransactions = {
@@ -673,6 +675,90 @@ export function createBankSyncService(
           // Presentation backfill must never break the Integrations screen;
           // the next statement reading still stamps the origin bank.
         }
+      }
+    }
+    // A pending card bill payment must not sit in "aguardando confirmação"
+    // until the movement happens to reappear in a statement reading (it may
+    // already be outside the lookback window). Opening Integrations
+    // re-decides it from the stored row: identifiable bills settle by
+    // themselves, the credit leg is neutral, and a still-ambiguous one at
+    // least gets fresh card options instead of stale suggestions.
+    if (connection && pending.some((match) => isCardBillPayment(match.description))) {
+      let changed = false;
+      try {
+        const rules = new Map(
+          (await repository.listRules(userId)).map((rule) => [
+            rule.descriptionKey,
+            rule.targetName,
+          ]),
+        );
+        const candidatesByMonth = new Map<string, Candidate[]>();
+        for (const match of pending) {
+          if (!isCardBillPayment(match.description)) continue;
+          if (match.direction === "credit") {
+            await repository.updateMatch(userId, match.id, {
+              status: "ignored",
+              matchedName: "Pagamento de fatura do cartão",
+            });
+            changed = true;
+            continue;
+          }
+          const date = toDateString(match.date);
+          const month = date.slice(0, 7);
+          if (!candidatesByMonth.has(month)) {
+            candidatesByMonth.set(month, await transactions.listUnpaid(userId, month));
+          }
+          const decision = decideBankSyncMatch(
+            {
+              amount: Math.abs(Number(match.amount)),
+              date,
+              description: match.description,
+              direction: "debit",
+              sourceBank: match.sourceBank,
+            },
+            candidatesByMonth.get(month) ?? [],
+            rules.get(bankSyncDescriptionKey(match.description)),
+          );
+          if (decision.automatic && decision.suggested) {
+            try {
+              await transactions.settle(
+                userId,
+                decision.suggested,
+                date,
+                Math.abs(Number(match.amount)),
+                match.sourceBank,
+              );
+            } catch {
+              continue;
+            }
+            await repository.upsertRule(
+              userId,
+              bankSyncDescriptionKey(match.description),
+              decision.suggested.name,
+            );
+            await repository.updateMatch(userId, match.id, {
+              status: "auto",
+              matchedName: matchedLabel(decision.suggested),
+              candidates: [],
+            });
+            changed = true;
+          } else if (decision.candidates.length) {
+            await repository.updateMatch(userId, match.id, {
+              status: "pending",
+              candidates: decision.candidates.slice(0, 5).map(publicCandidate),
+            });
+            changed = true;
+          }
+        }
+      } catch {
+        // Re-deciding must never break the Integrations screen; the next
+        // statement reading still reprocesses the pending bill payment.
+      }
+      if (changed) {
+        [pending, recent] = await Promise.all([
+          repository.listMatches(userId, ["pending"], 50),
+          repository.listMatches(userId, ["auto", "confirmed"], 10),
+        ]);
       }
     }
     return {
