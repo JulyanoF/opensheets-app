@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { resolvePoolConfig } from "./pool-config";
+
+test("keeps a normal pool on a long-running server", () => {
+  const config = resolvePoolConfig({});
+  assert.equal(config.max, 10);
+  assert.equal(config.idleTimeoutMillis, 30_000);
+  assert.equal("options" in config, false);
+});
+
+test("respects DB_POOL_MAX on a long-running server", () => {
+  assert.equal(resolvePoolConfig({ DB_POOL_MAX: "4" }).max, 4);
+});
+
+test("caps each Vercel instance at one connection", () => {
+  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 1);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "3" }).max, 1);
+  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 1);
+});
+
+test("asks PostgreSQL to drop idle sessions server-side on Vercel", () => {
+  const config = resolvePoolConfig({ VERCEL: "1" });
+  assert.match(config.options ?? "", /idle_session_timeout=30000/);
+  assert.match(config.options ?? "", /idle_in_transaction_session_timeout=30000/);
+  assert.equal(config.idleTimeoutMillis, 10_000);
+});
+
+test("rejects a non-positive DB_POOL_MAX", () => {
+  assert.throws(() => resolvePoolConfig({ DB_POOL_MAX: "0" }), /DB_POOL_MAX/);
+});

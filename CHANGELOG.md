@@ -14,6 +14,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   próprios. O vínculo é feito pelo operador com `pnpm db:shared-account` (sem endpoint HTTP);
   consulte `docs/shared-account.md`.
 
+### Corrigido
+
+- Na Vercel, cada instância da API passa a usar uma única conexão com o banco e o PostgreSQL
+  derruba sessões ociosas no servidor após 30 segundos. Instâncias congeladas entre requisições
+  acumulavam conexões idle até esgotar os slots do banco e derrubar telas como Lançamentos.
+
 ## [0.24.0] - 2026-12-16
 
 Chega a base para o aplicativo Android, com pareamento por QR Code, API versionada e sessões
