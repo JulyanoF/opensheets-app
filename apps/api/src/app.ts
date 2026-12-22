@@ -77,6 +77,7 @@ import {
 import { applicationVersion, releasesRepository } from "./repositories/releases.repository";
 import { settingsRepository } from "./repositories/settings.repository";
 import { sharedAccountRepository } from "./repositories/shared-account.repository";
+import { sharedAccountInviteRepository } from "./repositories/shared-account-invite.repository";
 import { listTagsByIdsForUser, tagsRepository } from "./repositories/tags.repository";
 import * as transactionsRepository from "./repositories/transactions.repository";
 import { createAccountsRoute } from "./routes/accounts";
@@ -120,6 +121,7 @@ import { createRecurringExpensesRoute } from "./routes/recurring-expenses";
 import { createRecurringTransactionsRoute } from "./routes/recurring-transactions";
 import { createReleasesRoute } from "./routes/releases";
 import { createSettingsRoute } from "./routes/settings";
+import { createSharedAccountRoute } from "./routes/shared-account";
 import { createTagsRoute } from "./routes/tags";
 import { createTransactionsRoute } from "./routes/transactions";
 import { createAccountsService } from "./services/accounts.service";
@@ -172,6 +174,7 @@ import { createRecurringTransactionsService } from "./services/recurring-transac
 import { createReleasesService } from "./services/releases.service";
 import { createSettingsService } from "./services/settings.service";
 import { createSharedAccountService } from "./services/shared-account.service";
+import { createSharedAccountInviteService } from "./services/shared-account-invite.service";
 import { createTagsService } from "./services/tags.service";
 import { createTransactionsService } from "./services/transactions.service";
 import type { ApiVariables } from "./types/context";
@@ -571,6 +574,9 @@ const notificationsRoute = createNotificationsRoute(
   ),
 );
 const sharedAccountService = createSharedAccountService(sharedAccountRepository);
+const sharedAccountRoute = createSharedAccountRoute(
+  createSharedAccountInviteService(sharedAccountInviteRepository),
+);
 // Financial routes resolve a linked login to the shared-account data owner; personal routes
 // (settings, preferences, device tokens, mobile pairing, person connections, AI, releases)
 // always act on the login itself. See docs/shared-account.md.
@@ -850,6 +856,18 @@ for (const path of ["/bank-sync", "/bank-sync/*"]) {
     }),
   );
 }
+for (const path of ["/shared-account", "/shared-account/*"]) {
+  app.use(path, privateCache);
+  app.use(path, requireAuth);
+  app.use(
+    path,
+    createApiMutationRateLimit({
+      windowMs: 60_000,
+      max: 10,
+      key: (c) => `shared-account:${c.get("authUserId")}`,
+    }),
+  );
+}
 app.use("/settings", privateCache);
 app.use("/settings/*", privateCache);
 app.use("/settings", requireAuth);
@@ -1116,6 +1134,7 @@ app.route("/device-tokens", deviceTokensRoute);
 app.route("/mobile-pairing", mobilePairingRoute);
 app.route("/inbox", inboxRoute);
 app.route("/bank-sync", bankSyncRoute);
+app.route("/shared-account", sharedAccountRoute);
 app.route("/inbox-rules", inboxRulesRoute);
 app.route("/notifications", notificationsRoute);
 app.route("/releases", releasesRoute);

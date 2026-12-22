@@ -3190,7 +3190,9 @@ export const sharedAccountInvites = pgTable(
   "shared_account_invites",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    ownerUserId: uuid("owner_user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    ownerUserId: uuid("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
     codeHash: varchar("code_hash", { length: 64 }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),

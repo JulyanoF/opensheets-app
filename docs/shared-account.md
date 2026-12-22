@@ -43,9 +43,11 @@ contados por dono dos dados, ou seja, os dois logins dividem o mesmo orçamento 
 
 ## Vincular e desvincular
 
-É uma ação do operador do servidor, sem endpoint HTTP — ninguém se vincula à conta de outro pela
-API. Os dois logins precisam existir antes (cadastre normalmente; os dados próprios do membro ficam
-guardados e voltam a aparecer se o vínculo for removido).
+Em Ajustes → Integrações → Conta compartilhada, o dono gera um código de uso único válido por
+24 horas (somente o hash SHA-256 é guardado; gerar outro ou revogar invalida o anterior) e a
+outra pessoa cola o código na mesma tela da conta dela. O dono pode revogar membros e o membro
+pode se desvincular. Os dois logins precisam existir antes; os dados próprios do membro ficam
+guardados e voltam a aparecer se o vínculo for removido. O script do operador continua disponível.
 
 ```bash
 # na raiz do repositório

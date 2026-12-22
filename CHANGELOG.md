@@ -20,7 +20,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 - Conta compartilhada: um segundo login pode ser vinculado como membro e passa a ver, criar,
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes
-  próprios. O vínculo é feito pelo operador com `pnpm db:shared-account` (sem endpoint HTTP);
+  próprios. O vínculo é feito em Ajustes → Integrações com código de uso único válido por 24 horas (revogável), ou pelo operador com `pnpm db:shared-account`;
   consulte `docs/shared-account.md`.
 - No celular, despesas em aberto ganham botão **Pagar** direto na listagem de Lançamentos
   (abre a janelinha de confirmação da baixa, sem precisar abrir detalhes/ações) e um filtro
