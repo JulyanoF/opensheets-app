@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Pool do banco na Vercel limitado a uma conexão por instância, com sessão ociosa
+  derrubada pelo PostgreSQL após 10 segundos: várias instâncias aquecidas segurando
+  conexões ociosas não esgotam mais os slots do banco ("too many clients already").
+
 - Cadastrar nome novo para movimentação aguardando confirmação (e receita criada por dia
   de pagamento) não falha mais com "Category not found" em conta sem categoria daquele
   tipo, como contas migradas sem categoria de receita: a categoria padrão "Outras

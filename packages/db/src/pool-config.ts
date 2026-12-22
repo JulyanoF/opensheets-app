@@ -23,18 +23,17 @@ function positiveIntegerFromEnv(environment: PoolEnvironment, name: string, fall
  *   attribute"), which is what broke the transactions screen in production
  *   (29 idle connections against max_connections=30). On Vercel each
  *   instance therefore asks PostgreSQL itself to drop idle sessions
- *   server-side after 30s, frozen instance or not, which bounds how long
+ *   server-side after 10s, frozen instance or not, which bounds how long
  *   a frozen instance can hold connections.
  *
- *   The per-instance cap is 3, not 1: production runs in gru1 while the
- *   database is in another continent (~125ms RTT), and one screen fires
- *   ~7 concurrent requests totalling ~34 queries. With a single
- *   connection every one of those queries serializes behind the others
- *   (34 x 125ms of pure round-trip time); 3 connections cut that to
- *   roughly a third while still letting several warm instances share
- *   the app role's connection limit. DB_POOL_MAX can lower it further.
+ *   The per-instance cap is 1: Fluid compute can keep many warm
+ *   instances alive at once, and a cap of 3 still exhausted a
+ *   30-connection database ("too many clients already") when several
+ *   instances held idle connections. Concurrent requests land on
+ *   separate instances and still run in parallel; only queries inside
+ *   one request serialize on its single connection.
  */
-const VERCEL_POOL_MAX = 3;
+const VERCEL_POOL_MAX = 1;
 
 export function resolvePoolConfig(environment: PoolEnvironment = process.env) {
   const isVercel = environment.VERCEL === "1" || Boolean(environment.VERCEL_ENV);
@@ -46,12 +45,12 @@ export function resolvePoolConfig(environment: PoolEnvironment = process.env) {
     idleTimeoutMillis: positiveIntegerFromEnv(
       environment,
       "DB_IDLE_TIMEOUT_MS",
-      isVercel ? 10_000 : 30_000,
+      isVercel ? 5_000 : 30_000,
     ),
     statement_timeout: positiveIntegerFromEnv(environment, "DB_STATEMENT_TIMEOUT_MS", 15_000),
     ...(isVercel
       ? {
-          options: "-c idle_session_timeout=30000 -c idle_in_transaction_session_timeout=30000",
+          options: "-c idle_session_timeout=10000 -c idle_in_transaction_session_timeout=30000",
         }
       : {}),
   };

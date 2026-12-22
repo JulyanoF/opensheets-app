@@ -13,22 +13,22 @@ test("respects DB_POOL_MAX on a long-running server", () => {
   assert.equal(resolvePoolConfig({ DB_POOL_MAX: "4" }).max, 4);
 });
 
-test("caps each Vercel instance at three connections", () => {
-  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 3);
-  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "10" }).max, 3);
-  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 3);
+test("caps each Vercel instance at one connection", () => {
+  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 1);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "10" }).max, 1);
+  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 1);
 });
 
 test("DB_POOL_MAX can lower the Vercel cap further", () => {
   assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "1" }).max, 1);
-  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "2" }).max, 2);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "2" }).max, 1);
 });
 
 test("asks PostgreSQL to drop idle sessions server-side on Vercel", () => {
   const config = resolvePoolConfig({ VERCEL: "1" });
-  assert.match(config.options ?? "", /idle_session_timeout=30000/);
+  assert.match(config.options ?? "", /idle_session_timeout=10000/);
   assert.match(config.options ?? "", /idle_in_transaction_session_timeout=30000/);
-  assert.equal(config.idleTimeoutMillis, 10_000);
+  assert.equal(config.idleTimeoutMillis, 5_000);
 });
 
 test("rejects a non-positive DB_POOL_MAX", () => {
