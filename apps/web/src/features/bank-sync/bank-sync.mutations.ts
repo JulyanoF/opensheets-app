@@ -5,6 +5,7 @@ import {
   deleteIncomeSchedule,
   disconnectBankSync,
   ignoreBankSyncMatch,
+  nameBankSyncMatch,
   saveIncomeSchedule,
   syncBank,
 } from "./bank-sync.api";
@@ -38,5 +39,7 @@ export const useSaveIncomeScheduleMutation = () =>
       saveIncomeSchedule(input, id),
   );
 export const useDeleteIncomeScheduleMutation = () => useBankSyncMutation(deleteIncomeSchedule);
+export const useNameBankSyncMatchMutation = () =>
+  useBankSyncMutation(({ id, name }: { id: string; name: string }) => nameBankSyncMatch(id, name));
 export const useIgnoreBankSyncMatchMutation = () => useBankSyncMutation(ignoreBankSyncMatch);
 export const useDisconnectBankSyncMutation = () => useBankSyncMutation(disconnectBankSync);

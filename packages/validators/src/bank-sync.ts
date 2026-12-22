@@ -153,6 +153,16 @@ export const ConfirmBankSyncMatchInputSchema = z
   .openapi("ConfirmBankSyncMatchInput");
 export type ConfirmBankSyncMatchInput = z.infer<typeof ConfirmBankSyncMatchInputSchema>;
 
+/** Register a new own name for a bank movement (ex.: "Água" for a recurring
+ * card purchase without fixed dates); the description is learned so the next
+ * occurrences already enter with that name. */
+export const NameBankSyncMatchInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+  })
+  .openapi("NameBankSyncMatchInput");
+export type NameBankSyncMatchInput = z.infer<typeof NameBankSyncMatchInputSchema>;
+
 /** "Dias de pagamento": fixed days (5 e 20) or nth business day (quinto dia útil). */
 export const SaveIncomeScheduleInputSchema = z
   .object({

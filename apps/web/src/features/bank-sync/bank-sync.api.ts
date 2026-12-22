@@ -76,6 +76,12 @@ export function saveIncomeSchedule(input: SaveIncomeScheduleInput, id?: string) 
 export function deleteIncomeSchedule(id: string) {
   return request<BankSyncStatus>(`/bank-sync/income-schedules/${id}`, { method: "DELETE" });
 }
+export function nameBankSyncMatch(id: string, name: string) {
+  return request<BankSyncStatus>(`/bank-sync/matches/${id}/name`, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
 export function ignoreBankSyncMatch(id: string) {
   return request<BankSyncStatus>(`/bank-sync/matches/${id}/ignore`, { method: "POST" });
 }

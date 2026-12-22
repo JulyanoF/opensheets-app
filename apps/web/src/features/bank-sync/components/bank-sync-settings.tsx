@@ -15,6 +15,7 @@ import {
   useDeleteIncomeScheduleMutation,
   useDisconnectBankSyncMutation,
   useIgnoreBankSyncMatchMutation,
+  useNameBankSyncMatchMutation,
   useSaveIncomeScheduleMutation,
   useSyncBankMutation,
 } from "../bank-sync.mutations";
@@ -26,6 +27,7 @@ export function BankSyncSettings() {
   const sync = useSyncBankMutation();
   const confirm = useConfirmBankSyncMatchMutation();
   const ignore = useIgnoreBankSyncMatchMutation();
+  const nameMatch = useNameBankSyncMatchMutation();
   const disconnect = useDisconnectBankSyncMutation();
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
@@ -210,6 +212,7 @@ export function BankSyncSettings() {
                 key={match.id}
                 match={match}
                 confirming={confirm.isPending}
+                naming={nameMatch.isPending}
                 ignoring={ignore.isPending}
                 onConfirm={(candidateId: string | string[]) =>
                   run(
@@ -217,6 +220,12 @@ export function BankSyncSettings() {
                     match.direction === "credit"
                       ? "Receita vinculada."
                       : "Lançamento marcado como pago.",
+                  )
+                }
+                onName={(name: string) =>
+                  run(
+                    () => nameMatch.mutateAsync({ id: match.id, name }),
+                    "Nome cadastrado. As próximas já entram com esse nome.",
                   )
                 }
                 onIgnore={() => run(() => ignore.mutateAsync(match.id), "Pagamento ignorado.")}
@@ -244,17 +253,23 @@ export function BankSyncSettings() {
 function PendingMatch({
   match,
   confirming,
+  naming,
   ignoring,
   onConfirm,
+  onName,
   onIgnore,
 }: {
   match: BankSyncMatch;
   confirming: boolean;
+  naming: boolean;
   ignoring: boolean;
   onConfirm: (candidateId: string | string[]) => void;
+  onName: (name: string) => void;
   onIgnore: () => void;
 }) {
   const [choosingOther, setChoosingOther] = useState(false);
+  const [namingNew, setNamingNew] = useState(false);
+  const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
   const optionsQuery = useQuery(bankSyncMatchOptionsQueryOptions(match.id, search, choosingOther));
   const options = optionsQuery.data?.options ?? [];
@@ -297,6 +312,14 @@ function PendingMatch({
         <Button
           size="sm"
           variant="outline"
+          aria-expanded={namingNew}
+          onClick={() => setNamingNew((value) => !value)}
+        >
+          Cadastrar nome novo
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
           aria-expanded={choosingOther}
           onClick={() => setChoosingOther((value) => !value)}
         >
@@ -306,6 +329,29 @@ function PendingMatch({
           Nenhum desses
         </Button>
       </div>
+      {namingNew ? (
+        <div className="grid gap-2">
+          <Label htmlFor={`bank-sync-new-name-${match.id}`}>Nome desse gasto</Label>
+          <p className="text-muted-foreground text-sm">
+            Ex.: Água. Cria o lançamento já baixado com esse nome e aprende a descrição do extrato:
+            nas próximas vezes já entra sozinho com esse nome, mesmo sem data fixa.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              id={`bank-sync-new-name-${match.id}`}
+              value={newName}
+              onChange={(event) => setNewName(event.target.value)}
+              placeholder="Ex.: Água"
+              autoComplete="off"
+              maxLength={120}
+            />
+            <Button disabled={naming || !newName.trim()} onClick={() => onName(newName.trim())}>
+              {naming ? <LoaderCircle className="animate-spin" /> : null}
+              Cadastrar e baixar
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {choosingOther ? (
         <div className="grid gap-2">
           <Label htmlFor={`bank-sync-other-${match.id}`}>Buscar lançamento existente</Label>

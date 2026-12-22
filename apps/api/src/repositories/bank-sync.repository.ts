@@ -76,10 +76,7 @@ export const bankSyncRepository: BankSyncRepository = {
       })
       .from(bankSyncMatches)
       .where(
-        and(
-          eq(bankSyncMatches.userId, userId),
-          inArray(bankSyncMatches.externalId, externalIds),
-        ),
+        and(eq(bankSyncMatches.userId, userId), inArray(bankSyncMatches.externalId, externalIds)),
       );
     // Auto-ignored rows are re-evaluated on the next sync: matching rules and
     // candidates change (e.g. December already baixado without real amount).

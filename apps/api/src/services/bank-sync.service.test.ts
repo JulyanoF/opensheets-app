@@ -22,9 +22,10 @@ function setup(
     cardExpenses?: Array<Record<string, unknown>>;
     ownerNames?: string[];
     seedRules?: Array<{ descriptionKey: string; targetName: string }>;
+    seedMatches?: BankSyncMatchRecord[];
   } = {},
 ) {
-  const matches: BankSyncMatchRecord[] = [];
+  const matches: BankSyncMatchRecord[] = [...(options.seedMatches ?? [])];
   let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
   const settled: string[] = [];
   const rules: Array<{ descriptionKey: string; targetName: string }> = [
@@ -60,7 +61,8 @@ function setup(
         matches
           .filter(
             (match) =>
-              match.status !== "ignored" && !(reprocessPending && match.status === "pending"),
+              match.matchedName === "Ignorado pelo usuário" ||
+              (match.status !== "ignored" && !(reprocessPending && match.status === "pending")),
           )
           .map((match) => match.externalId)
           .filter((id) => ids.includes(id)),
@@ -242,13 +244,13 @@ function setup(
 }
 
 describe("bank sync service", () => {
-  it("settles the clear match, asks about the ambiguous one and ignores the rest", async () => {
+  it("settles the clear match and asks about the ambiguous and the unmapped ones", async () => {
     const { service, settled, getConnection } = setup();
     const result = await service.connect(
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
     );
-    assert.deepEqual(result, { read: 3, settled: 1, pending: 1, month: null, cardExpenses: 2 });
+    assert.deepEqual(result, { read: 3, settled: 1, pending: 2, month: null, cardExpenses: 2 });
     assert.deepEqual(settled, ["rule-1:2026-12-20"]);
     const stored = getConnection();
     assert.ok(stored);
@@ -264,7 +266,7 @@ describe("bank sync service", () => {
     assert.ok(!JSON.stringify(stored).includes("item-123456"));
 
     const status = await service.status("user-1");
-    assert.equal(status.pending.length, 1);
+    assert.equal(status.pending.length, 2);
     assert.equal(status.pending[0]?.candidates.length, 2);
     // Card purchases live inside the card lançamento, not in Integrações:
     // status no longer carries bills, and the December card entry gets its
@@ -298,7 +300,7 @@ describe("bank sync service", () => {
     assert.equal(notCard.bill, null);
 
     const confirmed = await service.confirm(status.pending[0]!.id, ["b"], "user-1");
-    assert.equal(confirmed.pending.length, 0);
+    assert.equal(confirmed.pending.length, 1);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "b"]);
   });
 
@@ -369,7 +371,7 @@ describe("bank sync service", () => {
     assert.ok(all.options.some((option) => option.id === "a"));
     assert.ok(all.options.some((option) => option.id === "c"));
     const confirmed = await service.confirm(pending.id, ["c"], "user-1");
-    assert.equal(confirmed.pending.length, 0);
+    assert.equal(confirmed.pending.length, 1);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "c"]);
     assert.ok(rules.some((rule) => rule.targetName === "Internet"));
   });
@@ -407,10 +409,10 @@ describe("bank sync service", () => {
     );
     assert.equal(result.read, 3);
     assert.equal(result.settled, 0);
-    assert.equal(result.pending, 2);
+    assert.equal(result.pending, 3);
     assert.deepEqual(settled, []);
     const status = await service.status("user-1");
-    assert.equal(status.pending.length, 2);
+    assert.equal(status.pending.length, 3);
   });
 
   it("does not settle the same bank debit twice", async () => {
@@ -422,6 +424,86 @@ describe("bank sync service", () => {
     const again = await service.sync("user-1");
     assert.deepEqual(again, { read: 3, settled: 0, pending: 0, month: null, cardExpenses: 2 });
     assert.equal(settled.length, 1);
+  });
+
+  it("registers a new name for an unmapped gasto and learns the description", async () => {
+    const { service, settled, rules } = setup({
+      debits: [
+        {
+          externalId: "agua-1",
+          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556",
+          amount: 45,
+          date: "2026-12-18",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.pending, 1);
+    const status = await service.status("user-1");
+    const named = await service.confirmNamed(status.pending[0]!.id, "Água", "user-1");
+    assert.equal(named.pending.length, 0);
+    assert.equal(named.recent[0]?.matchedName, "Água");
+    assert.ok(settled.some((id) => id.startsWith("named:")));
+    assert.ok(rules.some((rule) => rule.targetName === "Água"));
+  });
+
+  it("next occurrence of a named description enters alone with that name", async () => {
+    const { service, settled, settledAmounts } = setup({
+      seedRules: [
+        { descriptionKey: "compra cartao visa leomaster bebid docto", targetName: "Água" },
+      ],
+      seedMatches: [
+        {
+          id: "match-agua-old",
+          userId: "user-1",
+          externalId: "agua-0",
+          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 111111",
+          amount: "45.00",
+          date: new Date("2026-12-05T12:00:00.000Z"),
+          status: "confirmed",
+          direction: "debit",
+          candidates: [{ namedNew: true }],
+          matchedName: "Água",
+        },
+      ],
+      debits: [
+        {
+          externalId: "agua-2",
+          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 999999",
+          amount: 52.5,
+          date: "2026-12-20",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.ok(settled.some((id) => id.startsWith("named:")));
+    assert.equal(settledAmounts[0]?.amount, 52.5);
+    const status = await service.status("user-1");
+    assert.equal(status.recent[0]?.matchedName, "Água");
+  });
+
+  it("a movement the user ignored does not resurrect as pending", async () => {
+    const { service } = setup({
+      debits: [{ externalId: "tx-x", description: "MERCADO", amount: 87.5, date: "2026-12-21" }],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 1);
+    await service.ignore(status.pending[0]!.id, "user-1");
+    const again = await service.sync("user-1");
+    assert.equal(again.pending, 0);
+    assert.equal((await service.status("user-1")).pending.length, 0);
   });
 });
 
@@ -443,7 +525,7 @@ describe("bank sync manual month", () => {
     const before = matches.length;
     const december = await service.sync("user-1", "2026-12");
     assert.equal(december.month, "2026-12");
-    assert.equal(december.pending, 1);
+    assert.equal(december.pending, 2);
     assert.equal(matches.length, before);
     await assert.rejects(() => service.sync("user-1", "2027-01"), /mês atual/);
   });

@@ -9,6 +9,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- **Cadastrar nome novo** na confirmação de pagamento do banco (Ajustes → Integrações): para
+  gasto recorrente sem data fixa e sem lançamento cadastrado (ex.: compra de água que vem no
+  extrato como "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556"), o usuário dá o próprio
+  nome (ex.: Água), o lançamento nasce já baixado com o valor real na categoria Outros e a
+  descrição do extrato é aprendida — nas próximas leituras a mesma descrição já entra sozinha
+  com esse nome. Gasto sem lançamento correspondente não é mais ignorado em silêncio: aguarda
+  confirmação para vincular, nomear ou ignorar, e o que o usuário ignora não volta.
 - Observação do vínculo no lançamento baixado pelo banco: o detalhe mostra **Como veio no
   extrato** (descrição como vem no extrato, data, valor e se o vínculo foi automático ou
   confirmado), para saber com qual movimentação o lançamento foi baixado.

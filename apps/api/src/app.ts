@@ -475,7 +475,55 @@ const bankSyncRoute = createBankSyncRoute(
         return people.map((person) => person.name).filter(Boolean);
       },
       async settle(userId, candidate, date, amount) {
-        if (candidate.scheduleSlot) {
+        if (candidate.customName) {
+          // Name the user registered for this bank description (ex.: "Água"):
+          // create the lançamento já baixado, category Outros, with the
+          // statement description in the note. Next occurrences of the same
+          // description enter alone with this name.
+          const personId = (await peopleRepository.findAdminByUserId(userId))?.id;
+          if (!personId) throw new Error("Person not found for named bank entry");
+          const type = candidate.kind === "income" ? "income" : "expense";
+          const categories = await categoriesRepository.listByUser(userId);
+          const category =
+            categories.find(
+              (entry) =>
+                entry.type === type &&
+                entry.name === (type === "income" ? "Outras receitas" : "Outras despesas"),
+            ) ?? categories.find((entry) => entry.type === type && !entry.isSystem);
+          const description = candidate.statementDescription ?? "";
+          const created = await transactionsService.createTransaction({
+            userId,
+            type,
+            condition: "single",
+            paymentMethod: /pix/i.test(description)
+              ? "pix"
+              : /boleto/i.test(description)
+                ? "boleto"
+                : /cartao|cartão/i.test(description)
+                  ? "debit_card"
+                  : "bank_transfer",
+            name: candidate.name,
+            amount,
+            purchaseDate: date,
+            dueDate: date,
+            settledDate: date,
+            isSettled: true,
+            personId,
+            categoryId: category?.id,
+            note: description
+              ? `Como veio no extrato: ${description}`
+              : "Lançamento criado pelo extrato do banco",
+          });
+          if (created.recordId) {
+            await transactionsService.settleTransactions(
+              [created.recordId],
+              userId,
+              true,
+              date,
+              amount,
+            );
+          }
+        } else if (candidate.scheduleSlot) {
           // Expected payday with no hand-made lançamento: create the income
           // already received, in the expected month, with the real amount.
           const personId =

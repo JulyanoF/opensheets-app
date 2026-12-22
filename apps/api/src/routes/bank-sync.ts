@@ -10,6 +10,7 @@ import {
   BankSyncStatusSchema,
   ConfirmBankSyncMatchInputSchema,
   ConnectBankSyncInputSchema,
+  NameBankSyncMatchInputSchema,
   SaveIncomeScheduleInputSchema,
   SyncBankSyncInputSchema,
 } from "@openmonetis/validators/bank-sync";
@@ -181,6 +182,32 @@ export function createBankSyncRoute(service: BankSyncService) {
               (c.req.valid("json").candidateId ? [c.req.valid("json").candidateId as string] : []),
             c.get("userId"),
             c.req.valid("json").splitAmounts,
+          ),
+        ),
+        200,
+      ),
+  );
+  route.openapi(
+    createRoute({
+      method: "post",
+      path: "/matches/{id}/name",
+      tags: ["Bank sync"],
+      request: {
+        params: idParams,
+        body: {
+          required: true,
+          content: { "application/json": { schema: NameBankSyncMatchInputSchema } },
+        },
+      },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(
+        ok(
+          await service.confirmNamed(
+            c.req.valid("param").id,
+            c.req.valid("json").name,
+            c.get("userId"),
           ),
         ),
         200,
