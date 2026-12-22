@@ -73,14 +73,14 @@ test("reports provider failures without exposing the response body", async () =>
   );
 });
 
-test("requires a valid sender address whenever the API key is set", () => {
+test("disables email instead of throwing when the sender address is missing or invalid", () => {
   const previous = { key: process.env.RESEND_API_KEY, from: process.env.EMAIL_FROM };
   try {
     process.env.RESEND_API_KEY = "re_key";
     delete process.env.EMAIL_FROM;
-    assert.throws(() => readEmailEnvironment(), /EMAIL_FROM is required/);
+    assert.deepEqual(readEmailEnvironment(), {});
     process.env.EMAIL_FROM = "not an email";
-    assert.throws(() => readEmailEnvironment(), /EMAIL_FROM must be/);
+    assert.deepEqual(readEmailEnvironment(), {});
     process.env.EMAIL_FROM = "OpenMonetis <reports@example.com>";
     assert.deepEqual(readEmailEnvironment(), {
       apiKey: "re_key",

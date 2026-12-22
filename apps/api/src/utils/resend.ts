@@ -64,9 +64,16 @@ export function createResendEmailSender(options: {
 export function readEmailEnvironment() {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.EMAIL_FROM?.trim();
-  if (apiKey && !from) throw new Error("EMAIL_FROM is required when RESEND_API_KEY is set");
+  // Incomplete email configuration disables sending instead of taking the
+  // whole API down at import time (e.g. a RESEND_API_KEY left over from a
+  // previous deployment without EMAIL_FROM).
+  if (apiKey && !from) {
+    console.error("[Email] EMAIL_FROM is required when RESEND_API_KEY is set; email disabled.");
+    return {};
+  }
   if (from && !/^[^<>@\s]+@[^<>@\s]+$|^[^<>]+<[^<>@\s]+@[^<>@\s]+>$/.test(from)) {
-    throw new Error('EMAIL_FROM must be an email address or "Name <email>"');
+    console.error('[Email] EMAIL_FROM must be an email address or "Name <email>"; email disabled.');
+    return {};
   }
   return { apiKey, from };
 }
