@@ -1,0 +1,774 @@
+[
+ {
+  "path": "apps/web/public/apple-touch-icon.png",
+  "sha256": "168502b7d8b4b58d1c7e4213d8adfdd9e14de83bd9342acabf7da4f1d7643e6f"
+ },
+ {
+  "path": "apps/web/public/avatars/4825015.png",
+  "sha256": "a1251ce135c8f1d0475f0d5d082b026a6ed7de897b83b31cfc7e94a91032dce8"
+ },
+ {
+  "path": "apps/web/public/avatars/4825021.png",
+  "sha256": "bab5442f88b17906ff484723763c85602adbd8356a7a4dff2de7ae39c6bf7e36"
+ },
+ {
+  "path": "apps/web/public/avatars/4825027.png",
+  "sha256": "3ce2762c8aaf4fbedfa23580a513e7f288594d7405c926f294a1ef2796f0139f"
+ },
+ {
+  "path": "apps/web/public/avatars/4825031.png",
+  "sha256": "d94bd6b35ab2f97897623e31f91168c15bf08b8b0ac0e8f11880afff47d01846"
+ },
+ {
+  "path": "apps/web/public/avatars/4825035.png",
+  "sha256": "96754b1ae7220c354b22c3671874d72961d1e6322c4970bfafbda1172a2f4769"
+ },
+ {
+  "path": "apps/web/public/avatars/4825038.png",
+  "sha256": "c4837884ee70e14ac1c1d915c2cb35e6adaf4dc4c155652b02790fbd86bc280c"
+ },
+ {
+  "path": "apps/web/public/avatars/4825044.png",
+  "sha256": "d0a220378134eecd9cd0940e5634bc8d24edc898a8336e108f722b3d971428da"
+ },
+ {
+  "path": "apps/web/public/avatars/4825047.png",
+  "sha256": "39febbfb1f0a53c75dea6477a3fb1c81c179324f1d98f4c6fd3e1f0f56e5d8e1"
+ },
+ {
+  "path": "apps/web/public/avatars/4825051.png",
+  "sha256": "28fdc7193726ea2284fc41bcc152c763ddd9520cd71fad0e23e54d3c165c81d0"
+ },
+ {
+  "path": "apps/web/public/avatars/4825057.png",
+  "sha256": "20574fdb8b2aa411af8c2fccd51f87d611770dd2aef2d5afa3a0f2d2a44f2df6"
+ },
+ {
+  "path": "apps/web/public/avatars/4825062.png",
+  "sha256": "1a3d2a21faa09fc221c5bf80ee40c57340446b4b29deda74c7d3b4af9c073f10"
+ },
+ {
+  "path": "apps/web/public/avatars/4825066.png",
+  "sha256": "1748251047e0a577140570f259a82d4369b9f5802ed8cd65551f189d880c73c7"
+ },
+ {
+  "path": "apps/web/public/avatars/4825072.png",
+  "sha256": "b25388e704c26bb9cb1fbd992f454dd22314182df525962142fca7b8ecf6d761"
+ },
+ {
+  "path": "apps/web/public/avatars/4825076.png",
+  "sha256": "fe4504b6207e1efe14b865ad3564c95f10fe0c3d51270a1a2444edf3a16f4b52"
+ },
+ {
+  "path": "apps/web/public/avatars/4825082.png",
+  "sha256": "29ae75b6af25fbc8ae03d20722803e778a453965e690b1705317c7fe426eb19b"
+ },
+ {
+  "path": "apps/web/public/avatars/4825087.png",
+  "sha256": "eff3a08927ccd492a52bfddc88d43b6a04d162f2a02a704045b95c460b8a32c1"
+ },
+ {
+  "path": "apps/web/public/avatars/4825096.png",
+  "sha256": "4f5082220c711cb9b309348fe7690d613f640b7f6a26ee29fa47a4ef3c585248"
+ },
+ {
+  "path": "apps/web/public/avatars/4825108.png",
+  "sha256": "454723e3e4f8637cfa7f5af3e5246fbc84b6efb73f83ebbd48b5cfa973465136"
+ },
+ {
+  "path": "apps/web/public/avatars/4825112.png",
+  "sha256": "414a4dff95369e6034d0f6f88c16851f2260417c367540852b4fc0dfd9cf8550"
+ },
+ {
+  "path": "apps/web/public/avatars/4825123.png",
+  "sha256": "9fc340859ac810c57be983f3c1ed6256568d303e80d0224e093c9b3fe16cddd9"
+ },
+ {
+  "path": "apps/web/public/avatars/default_icon.png",
+  "sha256": "c2f3fa61612f6717b241826f621ade8ea4d0ce3d2f9c2ea49331897a8cc28341"
+ },
+ {
+  "path": "apps/web/public/favicon-32x32.png",
+  "sha256": "e7f0c4d52b464933816e49e2201d53a07535b8865cd72d3b2577c88f0651f81c"
+ },
+ {
+  "path": "apps/web/public/favicon.ico",
+  "sha256": "aba4788b6561b70bb50944070948dd9e1b823795b631c6a35123abbf3b319f37"
+ },
+ {
+  "path": "apps/web/public/icon-192.png",
+  "sha256": "750d32c0bd75dfaede5570ce0e583ee93dadc4f859a6261a26ccf42063d457bd"
+ },
+ {
+  "path": "apps/web/public/icon-512.png",
+  "sha256": "f0d4047ee1789f65321eb1d9d5f147a50215d96fc0cac4978c61fdc116c5dc34"
+ },
+ {
+  "path": "apps/web/public/icon-maskable-192.png",
+  "sha256": "c410e9cc16b85f275746dc79fc6b62ee2f43d88a76713d4b42e1e4dbcdb78aac"
+ },
+ {
+  "path": "apps/web/public/icon-maskable-512.png",
+  "sha256": "1693ff9631c74a416ee89e4b4e234e0c933304a15a29a93f0230ecb00bb21d83"
+ },
+ {
+  "path": "apps/web/public/images/ai-providers/antigravity.png",
+  "sha256": "e0cd08ccd10cd8d08ccf0ba449823ee88495825c0841619618100d3ab089f51e"
+ },
+ {
+  "path": "apps/web/public/images/dashboard.png",
+  "sha256": "71d10cf960527c8e7c6a2aca70d8b6906da46a45e9f4b9507316d2eb57d02870"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1125x2436-dark.png",
+  "sha256": "69e6dd8dc919e47da1e5f95c7b7b2341eaf12ad5371a3e8ddc009bc08d8edd2a"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1125x2436-light.png",
+  "sha256": "bddd3c0e93ce1022106dec12fe6b8778dc31b2f0d9019be2217ef99e9b49e397"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1170x2532-dark.png",
+  "sha256": "de236bfec418a5e606349969aefc58fc3bf3ff9d2dfef75a08c3485425517130"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1170x2532-light.png",
+  "sha256": "a21f2256239dca44a0801a5598b59e772b2c1e23fec3297b9aba41c1bf5f6cc3"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1179x2556-dark.png",
+  "sha256": "c9bfa72bcc7f11baaec9f0e3e68ae608918e24df963732997a74b6c45b2ecc59"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1179x2556-light.png",
+  "sha256": "a8a8c2ac2e3c9fd8750da0bf51071da2862604af1c15fb54dca692bdd99671c8"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1206x2622-dark.png",
+  "sha256": "890a387367dd9ff83a0cada10a53e19614d832b2301f59cb1743ed507884ffd5"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1206x2622-light.png",
+  "sha256": "3f004bd26e16f1d4529b83f45253839871159d0350848eb9e9cb163159b7b742"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1242x2688-dark.png",
+  "sha256": "74b2421779c8771807e8d137b885558e6b8cc9d5da3d2ea06598acd01f0237e3"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1242x2688-light.png",
+  "sha256": "5d1ad1e3ebc0bbcc42418ccef812aab68319443385e5316a97188b5154631afc"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1284x2778-dark.png",
+  "sha256": "df526a6eca2af659f6fecd00d42a750e07142c0cd3631c152c89a1260c46c35e"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1284x2778-light.png",
+  "sha256": "7f4e057b2923e61a2332fd395ba10adfd697dcdc3a00bff554b20ad51e3d352c"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1290x2796-dark.png",
+  "sha256": "2bd584aa2d7a942fa52f9055d7f44ec9c3dc02ebd7db97709b1d3d7fbb1ef9d1"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1290x2796-light.png",
+  "sha256": "24d16a135b7c10ed4f8b089c4429c5482f12663ea13159d29ade41323a0bc1a0"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1320x2868-dark.png",
+  "sha256": "d8c56d9c88aa167601cf9570cd22a9eab49d6a138d215c5bd8cf5bd5e05291ec"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-1320x2868-light.png",
+  "sha256": "46b81ccb6a3ee640deb407d7a8716cc5976c980c4b4ce966b49e1a35aa47f632"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-750x1334-dark.png",
+  "sha256": "d638cdb3fb4b63355f9837990edb719ff55d5de47a4c00a9497c71a26e1dbdec"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-750x1334-light.png",
+  "sha256": "a92a69f2bc0180471c0e66aa43ea854af53888b1015ef1a4ba608388e1a7b8f3"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-828x1792-dark.png",
+  "sha256": "92e1fef008f3d78624264f3bd16499426de77b34ccb6949ae9977eaba2cf43f5"
+ },
+ {
+  "path": "apps/web/public/images/splash/splash-828x1792-light.png",
+  "sha256": "64bd09e898be992c407c90df4ff92bd354745a7c0033a3d3be6798584aea0aa1"
+ },
+ {
+  "path": "apps/web/public/logos/99Pay.png",
+  "sha256": "7c6c3dd9dc256c8d952bc6ee3efbbf0fa014db8e126239d8a8aac6383fb7698a"
+ },
+ {
+  "path": "apps/web/public/logos/abnamro.png",
+  "sha256": "65b73297b27c37f37aeb8b1ebb5b2405933a70f219825d4d33844f4c10c48d68"
+ },
+ {
+  "path": "apps/web/public/logos/agbank.png",
+  "sha256": "e8bb8770bf33d340a712e069186ce7242d4ae0441a986d64b6f410d1d7a4b469"
+ },
+ {
+  "path": "apps/web/public/logos/agibank.png",
+  "sha256": "f643bad19312a04565419653dd9fb07689f597c762d3bff8c9a595a62ef67645"
+ },
+ {
+  "path": "apps/web/public/logos/agora.png",
+  "sha256": "0a82a0b54b5adb8aed16510fe43c03fe24a8db03bb75268c954b5242ae741ee8"
+ },
+ {
+  "path": "apps/web/public/logos/alelo.png",
+  "sha256": "1a0b8df6498f0c2f0c78aefffc85ea4e8039b469ca70c37a05d05b165518dba3"
+ },
+ {
+  "path": "apps/web/public/logos/amex.png",
+  "sha256": "b9c3da9f2abc819671c9d6ec0ea14f5edd0b0902ea37250e3a529005931a9d67"
+ },
+ {
+  "path": "apps/web/public/logos/azul.png",
+  "sha256": "9ad1916781d3cb77eb24ffa76134d1a3bf68f59661cd17d1c0859329133fb3ca"
+ },
+ {
+  "path": "apps/web/public/logos/b3.png",
+  "sha256": "21f8de12d4fe62c302d3c306cf2a1fa5db689d503af1c0c0aab9b97c9c58ed73"
+ },
+ {
+  "path": "apps/web/public/logos/bancopatagonia.png",
+  "sha256": "5037c2d0bead5aabd9a83d7b0ccf42979391cc410367a83db7aba265984c0f9d"
+ },
+ {
+  "path": "apps/web/public/logos/banrisul.png",
+  "sha256": "8f1ea39babd50da41ae41eee758476e6d0c07c91cd91b7d7cfef3b9a79f4c6a8"
+ },
+ {
+  "path": "apps/web/public/logos/bb.png",
+  "sha256": "bcef1a5e1ba13f9579ebf91b41efd782ba54f83ccafcb7e0d8cef145456344ab"
+ },
+ {
+  "path": "apps/web/public/logos/bemol.png",
+  "sha256": "76ac24d2a2b42c6bcb2e51dce3d0af21152398931418ea8bef54fd46e3eaa5b8"
+ },
+ {
+  "path": "apps/web/public/logos/binance.png",
+  "sha256": "4492370adda8698d7c3005448bc6c02c6c11c2ca43dc31a2bbd7d2e49a56609c"
+ },
+ {
+  "path": "apps/web/public/logos/bmg.png",
+  "sha256": "9b7c90a43a525514d63207e8b882705b9a791d841597fc3d8d81de99b591a289"
+ },
+ {
+  "path": "apps/web/public/logos/bradesco-prime.png",
+  "sha256": "0669428b0f7514268c37598ccf815e9b40997c2906d211149259cf3e737e63c2"
+ },
+ {
+  "path": "apps/web/public/logos/bradesco.png",
+  "sha256": "96f56ab727b317c1caa43beb23bf4242841b4570209501f13c18773e37e0fd42"
+ },
+ {
+  "path": "apps/web/public/logos/brb.png",
+  "sha256": "2a6a42d4085c82b623f79009fcea836eb214121b30330da553ce857d66daa4dd"
+ },
+ {
+  "path": "apps/web/public/logos/bs2.png",
+  "sha256": "0b3ecbe494950b2a7c791c97fb4a1da506d7edd214228de700508669390e804f"
+ },
+ {
+  "path": "apps/web/public/logos/btg.empresas.png",
+  "sha256": "672bb29170212318c7bab20818dadf66fede219fa0547f3d6392ecf66cd9e997"
+ },
+ {
+  "path": "apps/web/public/logos/bv.png",
+  "sha256": "34d1ce99cddb957fdb584e87e4e1f7e1831a93db064729d87c8077fd260649b0"
+ },
+ {
+  "path": "apps/web/public/logos/c-a.png",
+  "sha256": "9d70969c3d87111d3c6cb179be9f885371e82a839ea94dc0132a53fc49218a28"
+ },
+ {
+  "path": "apps/web/public/logos/c6bank.png",
+  "sha256": "95d488fd0f2e530e0f0ad611c092db050029858fb477d6321dac8e630e4f552e"
+ },
+ {
+  "path": "apps/web/public/logos/caixa.png",
+  "sha256": "d6a9b088993a4d00a6aa4ea5aa15a2d9c7918a08d10d0f7f2e297d01a24d71b3"
+ },
+ {
+  "path": "apps/web/public/logos/caju.png",
+  "sha256": "4655f911f2daecdd964877ed4eb439ac7b93df861a94f5ec687d0f336c5936df"
+ },
+ {
+  "path": "apps/web/public/logos/carrefour.png",
+  "sha256": "87374b8147f3a9090154e3adc48bc98b9d0960dda7ef5d3896e3b888afbe1c64"
+ },
+ {
+  "path": "apps/web/public/logos/cetelem.png",
+  "sha256": "417299dc76094852e65f633633e0553f4ed4a09873bb7b48ce0e9aab98447348"
+ },
+ {
+  "path": "apps/web/public/logos/citibank.png",
+  "sha256": "83a9167d40d2b3e4a43878894e49d2d06c115c919c38e27486356c65ba1db238"
+ },
+ {
+  "path": "apps/web/public/logos/coinbase.png",
+  "sha256": "47c218a1c7c21ace1aa510896bf3ce54fc016b9a584930d40b2a736349894004"
+ },
+ {
+  "path": "apps/web/public/logos/contasimples.png",
+  "sha256": "6cda20a41d86f42a38c551d2c002c19b08a2c085532c4ff4a1572b53c669a3ff"
+ },
+ {
+  "path": "apps/web/public/logos/cooperativa-ailos.png",
+  "sha256": "6eeab4332bdd25336484677c56122250449ff6e15f95864091354b522288d42e"
+ },
+ {
+  "path": "apps/web/public/logos/cooperativa-cresol.png",
+  "sha256": "06503dd692cba8b4a703c488104db5916f72393c3bf44166195133923244a786"
+ },
+ {
+  "path": "apps/web/public/logos/coopercard.png",
+  "sha256": "55e18a26e936dfd0d2f70bbf18556ce2fe0835f45b9f50af97a64035543df10e"
+ },
+ {
+  "path": "apps/web/public/logos/credicard-on.png",
+  "sha256": "fd35736561d71fd1adcc60b5140d4e199019ebe9539b3768dc5c3e0241397728"
+ },
+ {
+  "path": "apps/web/public/logos/credicard-zero.png",
+  "sha256": "070b2b7db395ce0ca71482b27addca4139185112d4d2058b915806af391e0baa"
+ },
+ {
+  "path": "apps/web/public/logos/credicard.png",
+  "sha256": "4ce803df1b73afc10d25374eb505a5e0e05df748986f6e4ef88c72994f2d2acc"
+ },
+ {
+  "path": "apps/web/public/logos/creditas.png",
+  "sha256": "39262a93f90aed70464af9c80593fbf1f84e8dc2dcb736efa0b01314208b624d"
+ },
+ {
+  "path": "apps/web/public/logos/credito.agricola.png",
+  "sha256": "a66b99cd146d5e472632f4d98bade20b319fe6b99eb9ff4dc649b949a3f203de"
+ },
+ {
+  "path": "apps/web/public/logos/creditoemiliano.png",
+  "sha256": "a9d32b88b7c8eac055819fc756fe4d2c9e271298b94899d9ce15512d5890d439"
+ },
+ {
+  "path": "apps/web/public/logos/crefisa.png",
+  "sha256": "8e1c038ad57a84caf4d549733fda6f1e2b5f5ec319ba03f590cd5d4eb71b5de7"
+ },
+ {
+  "path": "apps/web/public/logos/cruzeirodosul.png",
+  "sha256": "89565723a29498ad0191697f31229631e8aeed98703df168f879c84eaf551188"
+ },
+ {
+  "path": "apps/web/public/logos/crypto-com.png",
+  "sha256": "734f73ae0e6e2da2c721dccfffeb9da45e979b4de339a1dd7299ed8c6a302227"
+ },
+ {
+  "path": "apps/web/public/logos/digio.png",
+  "sha256": "34c7133edaf91525830fce330b5f253656d95bbdd28131ee0f01ef2e7457f6dd"
+ },
+ {
+  "path": "apps/web/public/logos/digiplus.png",
+  "sha256": "7cd01cec959cf70c536ca4748740d88cbc9ebc4475bec3939eb00ff4092b4f4d"
+ },
+ {
+  "path": "apps/web/public/logos/diners.png",
+  "sha256": "66fbf00df41620da682f4869c0e344027595c138413e1a9c759a59467f5e0310"
+ },
+ {
+  "path": "apps/web/public/logos/dinheiro.png",
+  "sha256": "194ee8b1a163828b2c92aae64a71a42f46025268d5a76565b146a8843f6f794e"
+ },
+ {
+  "path": "apps/web/public/logos/dotz.png",
+  "sha256": "43597b293a042d07a043f6c1de05f221ce01bdac17cf2076c6e58864ba6f81d3"
+ },
+ {
+  "path": "apps/web/public/logos/easynvest.png",
+  "sha256": "3f9e5fa2781dcf1faf83917167f96685629c203c722c1dcb22a5e95b35a1800a"
+ },
+ {
+  "path": "apps/web/public/logos/elo.png",
+  "sha256": "bcb53ba4ee66c8219f568e65d6d628c59b6f11654f981637d322bcd4dc17082c"
+ },
+ {
+  "path": "apps/web/public/logos/eqi.png",
+  "sha256": "6add22db5995e13417487773ea6705c939daab6b764adebb8107d4b7f7b0e673"
+ },
+ {
+  "path": "apps/web/public/logos/flash.png",
+  "sha256": "dc86f7cb674b26935154793694ca58f6e7b8e458d8dfcb0165e9253b73243b3c"
+ },
+ {
+  "path": "apps/web/public/logos/foxbit.png",
+  "sha256": "9dbfd4892e599c5ab4911e3a794ced957fe3437aa6e75447d284ffac5325c727"
+ },
+ {
+  "path": "apps/web/public/logos/genial.png",
+  "sha256": "eb12160dc13fca4618647e33024e311580a6d7fc18909e10dcdde1450e46ba46"
+ },
+ {
+  "path": "apps/web/public/logos/grao.png",
+  "sha256": "503634c787f834d81cb0fd45ba67ebd9f69217c0e96935edee64a5eba968d4fe"
+ },
+ {
+  "path": "apps/web/public/logos/havan.png",
+  "sha256": "11fec9d3e55485d9c065efe5521a18e3a6e2e17d0527970edf3514133d9883f8"
+ },
+ {
+  "path": "apps/web/public/logos/hipercard.png",
+  "sha256": "44999c7aa838a73f4a8a8e1aff24a63abaca468c01839f694eb17d657dcb07a3"
+ },
+ {
+  "path": "apps/web/public/logos/hotmart.png",
+  "sha256": "7b32511f7c315838eed81cdc39399d25f807539c018236975228b3aab5761e5f"
+ },
+ {
+  "path": "apps/web/public/logos/hsbc.png",
+  "sha256": "52cbe19f7f4f28e9234e5fd445db0920f685fb3992b16cda3b679ebd57e7b254"
+ },
+ {
+  "path": "apps/web/public/logos/ifood-conta-digital.png",
+  "sha256": "cd2edf352d9f1b0bae11bc4b1fcb7b994e64ee9f734091c564fa664da3740376"
+ },
+ {
+  "path": "apps/web/public/logos/infinitepay.png",
+  "sha256": "5e4b77670577ba8fdf8a3eab8c4ecac30693d78f13006aaa7d7f34c582eea9c3"
+ },
+ {
+  "path": "apps/web/public/logos/intermedium.png",
+  "sha256": "339d3b5e7709d44b362999eb5e95a96d22cefa9dc6a16029b1708835bfe96c63"
+ },
+ {
+  "path": "apps/web/public/logos/interpj.png",
+  "sha256": "313ab56a8be33621d437dd112568a1faae5f7725dd55499e6185a492f213c4f0"
+ },
+ {
+  "path": "apps/web/public/logos/iob-beneficio.png",
+  "sha256": "494d9c6aa063f76cd2bf8a39b4197c0e14afd58b8a2b9a670f113a4d5b20fa86"
+ },
+ {
+  "path": "apps/web/public/logos/ion.png",
+  "sha256": "6a6cdef9015ab6ab5ecb54f9b71c750a5038f4f401249c1a091d8170aa99e875"
+ },
+ {
+  "path": "apps/web/public/logos/itau-uniclass.png",
+  "sha256": "c280d9670385e9ce3f61b9528836a38b16fdb09f29184056a2e14da8cdbfdcfb"
+ },
+ {
+  "path": "apps/web/public/logos/itau.png",
+  "sha256": "1a969af83548a5deb67660d44716aadeda6c3754d8ed05baaff1a475e0c7060b"
+ },
+ {
+  "path": "apps/web/public/logos/itaupersonnalite.png",
+  "sha256": "8b36933bfcee9ab6a618869014a64e2da92ffd6cf4f39b1baf577dc7bb818765"
+ },
+ {
+  "path": "apps/web/public/logos/iti.png",
+  "sha256": "c5595d3553d3fe14a441ea2ec470052f1ff571ff41ac38fe82af774f36177db7"
+ },
+ {
+  "path": "apps/web/public/logos/latam.pass.png",
+  "sha256": "4b1d0cc183ce2b1640e3e4b0e68645b42dcfd1f7b0aa1dbcbfe81de3c13b0756"
+ },
+ {
+  "path": "apps/web/public/logos/lojasamericanas.png",
+  "sha256": "d031d68e7bb93231a2caeccd07db137dfae3fe16d9968b515350a168e7a040c2"
+ },
+ {
+  "path": "apps/web/public/logos/magalu-pay.png",
+  "sha256": "49385b67b79e8bd790dec43eaf3faf91655f4929945b0cfb5b66af96b1a2eff9"
+ },
+ {
+  "path": "apps/web/public/logos/marisa.png",
+  "sha256": "dd9decbee181ed3d9cc6c3a206afccb814ebe45169bd320394b9b6f66f4ab799"
+ },
+ {
+  "path": "apps/web/public/logos/master-black.png",
+  "sha256": "c343f33d63074683fa078ae8059537e8cd0a281f90462ab296216c47c95eb4f2"
+ },
+ {
+  "path": "apps/web/public/logos/mastercard.png",
+  "sha256": "1b6d01b0bb4372df8e7aaf96c50aa10aac24ab7e21c9c5cbb9db049d4d2fc4d3"
+ },
+ {
+  "path": "apps/web/public/logos/meliuz.png",
+  "sha256": "876366b13d717d8bd3126a332c8ae23dffdae8cbe7e7fa70ebba5cfdec4dba0d"
+ },
+ {
+  "path": "apps/web/public/logos/mercadobitcoin.png",
+  "sha256": "c0cc240713a52bec486be6a9936800de9ef49baff384dbc123f177ad0627d510"
+ },
+ {
+  "path": "apps/web/public/logos/mercadolivre.png",
+  "sha256": "437ec9d1f55a6e915aa1d70a2e27d61330b6ebf69879e80964922799bbcbed8b"
+ },
+ {
+  "path": "apps/web/public/logos/mercadopago.png",
+  "sha256": "9ac0dde385476e736c41559be68fd58a278344e7493d0749a6914e67ad523017"
+ },
+ {
+  "path": "apps/web/public/logos/mercadopagocartao.png",
+  "sha256": "97c5cfde2a26b136fb35cb43b82468de55a33b0ea2a52d8851b2c9152829551a"
+ },
+ {
+  "path": "apps/web/public/logos/midway.png",
+  "sha256": "b31793b0003e94fc8de6eef62dc4a72c42aabf48c33b25ef0eab4721b1419953"
+ },
+ {
+  "path": "apps/web/public/logos/modalmais.png",
+  "sha256": "7a38810e4aea03afbd8f99b655edb904ab7191bd4eee52c836c02f406bdfd637"
+ },
+ {
+  "path": "apps/web/public/logos/n26.png",
+  "sha256": "d4ad169aa732f7e176f864b252da412c58bd036caa6b4fe53590b4f2e4914515"
+ },
+ {
+  "path": "apps/web/public/logos/neon.png",
+  "sha256": "9e79ffd4747d29f6286cc75d7d95b3ef90b3780491386bdba0bd62acc86d7722"
+ },
+ {
+  "path": "apps/web/public/logos/next.png",
+  "sha256": "495d28dd9a76a3f3ea010765e84aebcb105ff3bb6d1bbb358893fc28b0179437"
+ },
+ {
+  "path": "apps/web/public/logos/nomad.png",
+  "sha256": "c911d37e38ebc6619f390a92edd3cd186ac4f953367dcc3f6671f68742b20188"
+ },
+ {
+  "path": "apps/web/public/logos/nu-invest.png",
+  "sha256": "eed8434d7fefd164121ed58c69e877892d8d8cf3e046a8e5634e3c8b74162289"
+ },
+ {
+  "path": "apps/web/public/logos/nubank-ultravioleta.png",
+  "sha256": "b183fab7079946337b256e91e538b6b08e24e4c73d85c5dddd0bce85a5524391"
+ },
+ {
+  "path": "apps/web/public/logos/nubank.pj.png",
+  "sha256": "70152915c35eb0e172ac0957eec7880659f88f43224e7ea74b04220c91b1bd6a"
+ },
+ {
+  "path": "apps/web/public/logos/nubank.png",
+  "sha256": "42f18c24e813521178977820f825897baee3f42696c4593a872cebdda61acecd"
+ },
+ {
+  "path": "apps/web/public/logos/nubank_chroma.png",
+  "sha256": "7d39375e3f369a73b87d239c5d785cfc1a5c41edeabbf87d77537cfc1e15af73"
+ },
+ {
+  "path": "apps/web/public/logos/nuconta.png",
+  "sha256": "9f7e72bb7ba4b16cd0214c919cc0ff285ab5a4bef7ac501a89c66aaf5c6e0d8e"
+ },
+ {
+  "path": "apps/web/public/logos/original.png",
+  "sha256": "e054612ec036f91c12f3ae93b7a421bfdda6059c72fd305bd951cc4945778c69"
+ },
+ {
+  "path": "apps/web/public/logos/pag.png",
+  "sha256": "b4683906044d7b35601e6ab9214777fa725e17b9947267628e78d0982bd8d818"
+ },
+ {
+  "path": "apps/web/public/logos/pagar-me.png",
+  "sha256": "cd29f9324575bafd5cfd85d423987dc2e23cd581769bae3cb69f73c6fc67045d"
+ },
+ {
+  "path": "apps/web/public/logos/pagbank.png",
+  "sha256": "e9d88a86dc1e51182955dd177b1ebb62be6c3dc191cc7c9696e44e402cf73159"
+ },
+ {
+  "path": "apps/web/public/logos/pagseguro.png",
+  "sha256": "b243ba22b001c36140d517da6e42a605a96b83d2211b2bdfe1d7e9152676ba1c"
+ },
+ {
+  "path": "apps/web/public/logos/pan.png",
+  "sha256": "bb4ae58f66059b3745048679374aa3b5d18af14df142fda80c5db9b8e7b93780"
+ },
+ {
+  "path": "apps/web/public/logos/pao-acucar.png",
+  "sha256": "c707c48d2b1e0c971a2962f25eab93d8cda78e6e1a1f979471c5e4d012691638"
+ },
+ {
+  "path": "apps/web/public/logos/paypal.png",
+  "sha256": "c5a49bf95e8652ac1193e6276ae323c97102d1fe1d754c7ace3583548ff37870"
+ },
+ {
+  "path": "apps/web/public/logos/petrobras.png",
+  "sha256": "9a8bea9033bba31a4804910acb890f54bf03fb0c7b3eb050a0c705affc5c5763"
+ },
+ {
+  "path": "apps/web/public/logos/picpay.png",
+  "sha256": "598fe430252ad2d23b39a27211ca7de32e2dfee60adbbabf86cbf0b25f2656b0"
+ },
+ {
+  "path": "apps/web/public/logos/pix.png",
+  "sha256": "c4491cbcac6e4e29ede1f02e988c0fd1d1082803a3740d01c98c8e834897a3a6"
+ },
+ {
+  "path": "apps/web/public/logos/pluxxe.png",
+  "sha256": "571daa1115fe14d398e445381f2ebbfc1622b3229614a974eec3d6cde860613e"
+ },
+ {
+  "path": "apps/web/public/logos/portoseguro.png",
+  "sha256": "8992829532cfa4ddafb72e5dabe089ec791b26cbc088592136cf92accb7ae34d"
+ },
+ {
+  "path": "apps/web/public/logos/rappi-bank.png",
+  "sha256": "59f6ed08a07c5b99a0d209371c445e5aa843167b992ed481dac46f2fe7e93b33"
+ },
+ {
+  "path": "apps/web/public/logos/recargapay.png",
+  "sha256": "e2df7bde0c6f23f46ce32fb6c0b70bbcb1fbe5abc57536d16a2b102896f93127"
+ },
+ {
+  "path": "apps/web/public/logos/renner.png",
+  "sha256": "532e2b137fa4fc28d4dab0715ff7a2430dfc37e71ad25d253a3cb44e379e1550"
+ },
+ {
+  "path": "apps/web/public/logos/revolut.png",
+  "sha256": "ddde13f86a180673d3a1c23aa73ba082262a3672f1e8323c53cc983ab63fbc5d"
+ },
+ {
+  "path": "apps/web/public/logos/riachuelo.png",
+  "sha256": "51ffadd1e3ded45b4ad5d255c682e6e826a02443f593a49aaeca8dcd2de9514b"
+ },
+ {
+  "path": "apps/web/public/logos/rico.png",
+  "sha256": "6b08c4e03821fe44ee4fdcfa4e42460350ca0ff27dc6b1acd76887965dc41d11"
+ },
+ {
+  "path": "apps/web/public/logos/safra.png",
+  "sha256": "ea7ca95d8840bf46db04792daa4c2283c2d5a34a664aff29e47cb985bbeccfee"
+ },
+ {
+  "path": "apps/web/public/logos/samsung.png",
+  "sha256": "dab06cba64f562ece4d5ba3cef24f58f80219f19439803715d4f7be9f191840b"
+ },
+ {
+  "path": "apps/web/public/logos/santander-private.png",
+  "sha256": "c19c5b441d2fd41dfe761e1acd0c992775ee6e1d143d74965a6a372a753b654c"
+ },
+ {
+  "path": "apps/web/public/logos/santander.png",
+  "sha256": "ce6c24cd14667bf9c90d5628f89f32018fb6514b062d2bc0bb7ff9182d8d2afd"
+ },
+ {
+  "path": "apps/web/public/logos/sem-parar.png",
+  "sha256": "a72fa3b64d400f392e6f46f337410e8aee394005d66361eb846004e8246b348b"
+ },
+ {
+  "path": "apps/web/public/logos/serasa-consumidor.png",
+  "sha256": "80dbf84b43a2bfb6bc7abcdfea1844dd12f8b62a352271d55a1b0c497b83f077"
+ },
+ {
+  "path": "apps/web/public/logos/shopee.png",
+  "sha256": "a21de08cd5c61a32a01a19c4bf897f79f048ec0f597b311342e254ef730df80a"
+ },
+ {
+  "path": "apps/web/public/logos/shoptime.png",
+  "sha256": "d9881ce5cc1656facbafe10cf4463c08c4c50cbe448e2178993aa584bd4f9b2f"
+ },
+ {
+  "path": "apps/web/public/logos/sicoob.png",
+  "sha256": "08e21361fffebdf46f2ee3744fa3b03fcdfd5c0a065171f82da0874fdc01e42a"
+ },
+ {
+  "path": "apps/web/public/logos/sicredi.png",
+  "sha256": "fb6cee416166ae312ee35192cad3ade409772f11296caca469493ff457e3c42d"
+ },
+ {
+  "path": "apps/web/public/logos/sodexo.png",
+  "sha256": "bbe160975efe010f56f85eef5bc0cfbca6aaa56cce6fa0a4d1e342171745f9cb"
+ },
+ {
+  "path": "apps/web/public/logos/sofisadireto.png",
+  "sha256": "7ba656fd569d1bbfaeef7e9f22c1637af4770053637d7947bf71f5070fd741ea"
+ },
+ {
+  "path": "apps/web/public/logos/stone.png",
+  "sha256": "840292f6749a211bd89ca6fabb7254e5997ca462c2c59a93c015e2d277638e81"
+ },
+ {
+  "path": "apps/web/public/logos/tesourodireto.png",
+  "sha256": "4dbb5c81578af6d3856eec37be1eaf5b27a300a4489bdf093d729eb28bf274d4"
+ },
+ {
+  "path": "apps/web/public/logos/tesouronacional.png",
+  "sha256": "828bdee71e3d71a4fc3b0c00ff853b10b23a5e2541780ba962c992736969725b"
+ },
+ {
+  "path": "apps/web/public/logos/ton.png",
+  "sha256": "91d304bca84cb6898004fb9dcc2339fbbd8e3112fbf22bd0bdeb6524376c7174"
+ },
+ {
+  "path": "apps/web/public/logos/toroinvestimentos.png",
+  "sha256": "57289ed28e15f38082e284da5023f343c9826a77e5ee67565baf7eaab9e1e9b2"
+ },
+ {
+  "path": "apps/web/public/logos/trigg.png",
+  "sha256": "eb190c8ba555f9a0e0420e517f78c8e899522f9282539f71bb776b09bd1f9058"
+ },
+ {
+  "path": "apps/web/public/logos/tudoazul.png",
+  "sha256": "9c0140475594eccf8d3333f25c0723f584db06492c0b114d847308d3a7807e25"
+ },
+ {
+  "path": "apps/web/public/logos/uber.drive.png",
+  "sha256": "bda5fda97d0611e6c3c0192878510652423f69abe1210f713e7ae7d257057a7c"
+ },
+ {
+  "path": "apps/web/public/logos/unicred.png",
+  "sha256": "5f35ba56c7264233973bf8bacc84ad74a923de5d5eb6936e3ec5d190411ee76a"
+ },
+ {
+  "path": "apps/web/public/logos/unimed.seguros.png",
+  "sha256": "7555a25b1f49d69b5e4c20baf00869c90b25975bd16ab8307335155a2b2e9f54"
+ },
+ {
+  "path": "apps/web/public/logos/up.brasil.png",
+  "sha256": "86da4d43e463f8192e1839da783946bd1752555b10343abcd8d4d7ff76f564b4"
+ },
+ {
+  "path": "apps/web/public/logos/viacredi.png",
+  "sha256": "a13733d0a494ee3f3a9e744206e2377c079b5464d73f58c3a6e9e6a6b9fbc466"
+ },
+ {
+  "path": "apps/web/public/logos/visa.png",
+  "sha256": "2dd98f0b347fe8ece5527a91f01b2b2b8020446f005904a1eac7741a7b8e1932"
+ },
+ {
+  "path": "apps/web/public/logos/votorantim.png",
+  "sha256": "31273f5bcb2bbf9e6dda103c2171737fc3000661b3745e6d2ea5694dd6390c14"
+ },
+ {
+  "path": "apps/web/public/logos/vr.png",
+  "sha256": "10b03963a930226974e62e70a237e4a9685dfb2a173c7bebe9427c8ee96fcd8b"
+ },
+ {
+  "path": "apps/web/public/logos/vuon.png",
+  "sha256": "19f5d5db76bff64b803a35922ad421ac4f74cf931a779edb9da249cb9072c71b"
+ },
+ {
+  "path": "apps/web/public/logos/wise.png",
+  "sha256": "a6d86fe60d7616ec426c1b01f4faf2bb0a7127fbfca842c86345e9aea1d963ac"
+ },
+ {
+  "path": "apps/web/public/logos/xp.png",
+  "sha256": "a8560a561de2ec80ad3c2791fbc1bf7d4785c1f3e9098aa84f7fe8e634bdc158"
+ },
+ {
+  "path": "apps/web/src/assets/fonts/aeonik-fono-bold.woff2",
+  "sha256": "c36ceedf4707fe693c4493f42e01eb0bbd4accc740e4125aa6e51a0f5c1542dd"
+ },
+ {
+  "path": "apps/web/src/assets/fonts/aeonik-fono-medium.woff2",
+  "sha256": "e3a87ed2c9fbdefb766ace9fab79ab6c3c5e0de98fa3ee069d6d051197f318ad"
+ },
+ {
+  "path": "apps/web/src/assets/fonts/aeonik-fono-regular.woff2",
+  "sha256": "d843fd9e8432fcb6114c3eb862afacf568332a88725691d15a24190261b4cadb"
+ }
+]
