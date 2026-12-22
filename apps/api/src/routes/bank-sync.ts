@@ -5,6 +5,7 @@ import {
   BankSyncStatusSchema,
   ConfirmBankSyncMatchInputSchema,
   ConnectBankSyncInputSchema,
+  SyncBankSyncInputSchema,
 } from "@openmonetis/validators/bank-sync";
 import type { createBankSyncService } from "../services/bank-sync.service";
 import type { ApiVariables } from "../types/context";
@@ -66,8 +67,19 @@ export function createBankSyncRoute(service: BankSyncService) {
     async (c) => c.json(ok(await service.connect(c.req.valid("json"), c.get("userId"))), 200),
   );
   route.openapi(
-    createRoute({ method: "post", path: "/sync", tags: ["Bank sync"], responses: resultResponse }),
-    async (c) => c.json(ok(await service.sync(c.get("userId"))), 200),
+    createRoute({
+      method: "post",
+      path: "/sync",
+      tags: ["Bank sync"],
+      request: {
+        body: {
+          required: false,
+          content: { "application/json": { schema: SyncBankSyncInputSchema } },
+        },
+      },
+      responses: resultResponse,
+    }),
+    async (c) => c.json(ok(await service.sync(c.get("userId"), c.req.valid("json")?.month)), 200),
   );
   route.openapi(
     createRoute({

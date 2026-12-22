@@ -18,8 +18,11 @@ export function connectBankSync(input: ConnectBankSyncInput) {
     body: JSON.stringify(input),
   });
 }
-export function syncBank() {
-  return request<BankSyncResult>("/bank-sync/sync", { method: "POST" });
+export function syncBank(month?: string) {
+  return request<BankSyncResult>("/bank-sync/sync", {
+    method: "POST",
+    body: JSON.stringify(month ? { month } : {}),
+  });
 }
 export function confirmBankSyncMatch(id: string, candidateId: string) {
   return request<BankSyncStatus>(`/bank-sync/matches/${id}/confirm`, {

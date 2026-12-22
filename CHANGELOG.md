@@ -17,6 +17,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   exato (boleto, transferência identificada), valor aproximado com descrição (luz/Copel), fatura
   de cartão com valor dinâmico identificada pela descrição e aprendizado do vínculo
   descrição→lançamento a cada confirmação, para os meses seguintes baixarem sozinhos.
+- Em Ajustes → Integrações → Banco conectado, dá para marcar um mês e reprocessar o extrato
+  dele manualmente (ex.: novembro), atualizando os valores reais daquele mês e reavaliando
+  pagamentos ignorados ou aguardando confirmação; a leitura normal dos últimos dias continua
+  sozinha depois disso.
 
 - Conta compartilhada: um segundo login pode ser vinculado como membro e passa a ver, criar,
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes

@@ -1,5 +1,5 @@
 import { bankSyncConnections, bankSyncMatches, bankSyncRules, db } from "@openmonetis/db";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { BankSyncRepository } from "../services/bank-sync.service";
 
 export const bankSyncRepository: BankSyncRepository = {
@@ -59,7 +59,7 @@ export const bankSyncRepository: BankSyncRepository = {
       .where(and(eq(bankSyncMatches.userId, userId), eq(bankSyncMatches.id, id)));
     return row ?? null;
   },
-  async knownExternalIds(userId, externalIds) {
+  async knownExternalIds(userId, externalIds, reprocessPending = false) {
     if (!externalIds.length) return new Set();
     const rows = await db
       .select({ externalId: bankSyncMatches.externalId })
@@ -70,7 +70,12 @@ export const bankSyncRepository: BankSyncRepository = {
           inArray(bankSyncMatches.externalId, externalIds),
           // Ignored rows are re-evaluated on the next sync: matching rules and
           // candidates change (e.g. December already baixado without real amount).
-          ne(bankSyncMatches.status, "ignored"),
+          // A manual month re-read also reprocesses pending rows; auto/confirmed
+          // are never settled twice.
+          notInArray(
+            bankSyncMatches.status,
+            reprocessPending ? ["ignored", "pending"] : ["ignored"],
+          ),
         ),
       );
     return new Set(rows.map((row) => row.externalId));

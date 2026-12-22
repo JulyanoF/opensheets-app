@@ -3,6 +3,7 @@ import {
   type BankSyncCandidateKind,
   bankSyncDescriptionKey,
   bankSyncLookbackDays,
+  bankSyncToleranceDays,
   decideBankSyncMatch,
 } from "@openmonetis/domain/bank-sync";
 import type {
@@ -56,7 +57,11 @@ export type BankSyncRepository = {
     limit: number,
   ): Promise<BankSyncMatchRecord[]>;
   findMatch(userId: string, id: string): Promise<BankSyncMatchRecord | null>;
-  knownExternalIds(userId: string, externalIds: string[]): Promise<Set<string>>;
+  knownExternalIds(
+    userId: string,
+    externalIds: string[],
+    reprocessPending?: boolean,
+  ): Promise<Set<string>>;
   insertMatch(data: {
     userId: string;
     externalId: string;
@@ -91,6 +96,7 @@ export type BankSyncGateway = {
     clientSecret: string;
     itemIds: string[];
     dateFrom: string;
+    dateTo?: string;
   }): Promise<BankDebit[]>;
 };
 
@@ -103,14 +109,14 @@ type Candidate = BankSyncCandidate & {
 };
 
 export type BankSyncTransactions = {
-  listUnpaid(userId: string): Promise<Candidate[]>;
+  listUnpaid(userId: string, month?: string): Promise<Candidate[]>;
   settle(userId: string, candidate: Candidate, date: string, amount: number): Promise<void>;
 };
 
 const pluggyBaseUrl = "https://api.pluggy.ai";
 
 export const pluggyGateway: BankSyncGateway = {
-  async listDebits({ clientId, clientSecret, itemIds, dateFrom }) {
+  async listDebits({ clientId, clientSecret, itemIds, dateFrom, dateTo }) {
     const auth = await pluggyJson<{ apiKey: string }>("/auth", {
       method: "POST",
       body: JSON.stringify({ clientId, clientSecret }),
@@ -123,7 +129,8 @@ export const pluggyGateway: BankSyncGateway = {
       }>(`/accounts?itemId=${encodeURIComponent(itemId)}`, { headers });
       for (const account of accounts.results.filter((entry) => entry.type === "BANK")) {
         let path: string | null =
-          `/v2/transactions?accountId=${encodeURIComponent(account.id)}&dateFrom=${dateFrom}`;
+          `/v2/transactions?accountId=${encodeURIComponent(account.id)}&dateFrom=${dateFrom}` +
+          (dateTo ? `&dateTo=${dateTo}` : "");
         while (path) {
           const page: {
             results: Array<{
@@ -265,24 +272,39 @@ export function createBankSyncService(
     return sync(userId);
   }
 
-  async function sync(userId: string) {
+  async function sync(userId: string, month?: string) {
     const storedConnection = await repository.getConnection(userId);
     if (!storedConnection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
     const connection = await ensureEncrypted(storedConnection);
     try {
-      const dateFrom = shiftDate(toDateString(now()), -bankSyncLookbackDays);
-      const debits = await gateway.listDebits({
+      const today = toDateString(now());
+      if (month && month > today.slice(0, 7)) {
+        throw badRequest("Escolha um mês até o mês atual.", "BANK_SYNC_INVALID_MONTH");
+      }
+      // Manual month: read that month's statement (with the matching tolerance
+      // on both sides, for bills paid a few days early/late) and reprocess
+      // ignored/pending rows. Normal reading keeps the recent lookback window.
+      const dateFrom = month
+        ? shiftDate(`${month}-01`, -bankSyncToleranceDays)
+        : shiftDate(today, -bankSyncLookbackDays);
+      const dateTo = month ? shiftDate(endOfMonth(month), bankSyncToleranceDays) : undefined;
+      const read = await gateway.listDebits({
         clientId: decrypt(connection.clientIdEncrypted),
         clientSecret: decrypt(connection.clientSecretEncrypted),
         itemIds: connection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
         dateFrom,
+        dateTo,
       });
+      const debits = read.filter(
+        (debit) => debit.date >= dateFrom && (!dateTo || debit.date <= dateTo),
+      );
       const known = await repository.knownExternalIds(
         userId,
         debits.map((debit) => debit.externalId),
+        month !== undefined,
       );
       const fresh = debits.filter((debit) => !known.has(debit.externalId));
-      const candidates = fresh.length ? await transactions.listUnpaid(userId) : [];
+      const candidates = fresh.length ? await transactions.listUnpaid(userId, month) : [];
       const rules = new Map(
         (await repository.listRules(userId)).map((rule) => [rule.descriptionKey, rule.targetName]),
       );
@@ -327,7 +349,7 @@ export function createBankSyncService(
         }
       }
       await repository.updateSyncState(userId, { lastSyncAt: now(), lastError: null });
-      return { read: debits.length, settled, pending };
+      return { read: debits.length, settled, pending, month: month ?? null };
     } catch (error) {
       await repository.updateSyncState(userId, {
         lastError: error instanceof Error ? error.message.slice(0, 300) : "Erro na sincronização",
@@ -340,7 +362,7 @@ export function createBankSyncService(
     const match = await repository.findMatch(userId, matchId);
     if (!match || match.status !== "pending")
       throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
-    const candidates = await transactions.listUnpaid(userId);
+    const candidates = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
     const candidate = candidates.find((entry) => entry.id === candidateId);
     if (!candidate) throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
     await transactions.settle(
@@ -410,4 +432,9 @@ function shiftDate(date: string, days: number) {
   const shifted = new Date(`${date}T00:00:00.000Z`);
   shifted.setUTCDate(shifted.getUTCDate() + days);
   return shifted.toISOString().slice(0, 10);
+}
+
+function endOfMonth(month: string) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
 }

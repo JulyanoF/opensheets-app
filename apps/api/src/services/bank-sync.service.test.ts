@@ -32,10 +32,23 @@ function setup() {
     async findMatch(_userId, id) {
       return matches.find((match) => match.id === id) ?? null;
     },
-    async knownExternalIds(_userId, ids) {
-      return new Set(matches.map((match) => match.externalId).filter((id) => ids.includes(id)));
+    async knownExternalIds(_userId, ids, reprocessPending = false) {
+      return new Set(
+        matches
+          .filter(
+            (match) =>
+              match.status !== "ignored" && !(reprocessPending && match.status === "pending"),
+          )
+          .map((match) => match.externalId)
+          .filter((id) => ids.includes(id)),
+      );
     },
     async insertMatch(data) {
+      const existing = matches.find((match) => match.externalId === data.externalId);
+      if (existing) {
+        Object.assign(existing, data);
+        return existing;
+      }
       const record = { ...data, id: `match-${matches.length + 1}` };
       matches.push(record);
       return record;
@@ -132,7 +145,7 @@ describe("bank sync service", () => {
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
     );
-    assert.deepEqual(result, { read: 3, settled: 1, pending: 1 });
+    assert.deepEqual(result, { read: 3, settled: 1, pending: 1, month: null });
     assert.deepEqual(settled, ["rule-1:2026-12-20"]);
     const stored = getConnection();
     assert.ok(stored);
@@ -188,7 +201,31 @@ describe("bank sync service", () => {
       "user-1",
     );
     const again = await service.sync("user-1");
-    assert.deepEqual(again, { read: 3, settled: 0, pending: 0 });
+    assert.deepEqual(again, { read: 3, settled: 0, pending: 0, month: null });
     assert.equal(settled.length, 1);
+  });
+});
+
+describe("bank sync manual month", () => {
+  it("re-reads the marked month and reprocesses ignored/pending rows", async () => {
+    const { service, settled, matches } = setup();
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    // December debits were read; a manual November re-read must not settle
+    // them again (auto/confirmed are never reprocessed), and must report month.
+    const november = await service.sync("user-1", "2026-11");
+    assert.equal(november.month, "2026-11");
+    assert.equal(november.settled, 0);
+    assert.equal(settled.length, 1);
+    // Pending December row is reprocessed on a manual December re-read and
+    // stays pending (still ambiguous), without duplicating the match row.
+    const before = matches.length;
+    const december = await service.sync("user-1", "2026-12");
+    assert.equal(december.month, "2026-12");
+    assert.equal(december.pending, 1);
+    assert.equal(matches.length, before);
+    await assert.rejects(() => service.sync("user-1", "2027-01"), /mês atual/);
   });
 });

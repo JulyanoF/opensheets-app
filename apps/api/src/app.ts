@@ -416,9 +416,12 @@ const bankSyncRoute = createBankSyncRoute(
   createBankSyncService(
     bankSyncRepository,
     {
-      async listUnpaid(userId) {
+      async listUnpaid(userId, month) {
+        // Normal reading: previous/current/next month. Manual month re-read:
+        // that month and its neighbours (bills paid a few days early/late).
+        const base = month ? new Date(`${month}-15T00:00:00.000Z`) : new Date();
         const periods = [-1, 0, 1].map((offset) => {
-          const date = new Date();
+          const date = new Date(base);
           date.setUTCMonth(date.getUTCMonth() + offset);
           return date.toISOString().slice(0, 7);
         });

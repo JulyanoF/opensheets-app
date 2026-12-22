@@ -39,10 +39,22 @@ export const BankSyncStatusSchema = z.object({
 });
 export type BankSyncStatus = z.infer<typeof BankSyncStatusSchema>;
 
+export const SyncBankSyncInputSchema = z
+  .object({
+    /** Manual re-read of one month (YYYY-MM); omitted = normal recent reading. */
+    month: z
+      .string()
+      .regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/)
+      .optional(),
+  })
+  .openapi("SyncBankSyncInput");
+export type SyncBankSyncInput = z.infer<typeof SyncBankSyncInputSchema>;
+
 export const BankSyncResultSchema = z.object({
   read: z.number().int(),
   settled: z.number().int(),
   pending: z.number().int(),
+  month: z.string().nullable(),
 });
 export type BankSyncResult = z.infer<typeof BankSyncResultSchema>;
 

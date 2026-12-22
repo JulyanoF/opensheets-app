@@ -26,6 +26,11 @@ export function BankSyncSettings() {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [itemIds, setItemIds] = useState("");
+  const [month, setMonth] = useState(() => {
+    const date = new Date();
+    date.setMonth(date.getMonth() - 1);
+    return date.toISOString().slice(0, 7);
+  });
   const status = query.data;
 
   async function run(action: () => Promise<unknown>, success: string) {
@@ -81,6 +86,42 @@ export function BankSyncSettings() {
               >
                 Desconectar
               </Button>
+            </div>
+            <div className="grid gap-2 rounded-lg border p-3">
+              <Label htmlFor="bank-sync-month">Reprocessar um mês</Label>
+              <p className="text-muted-foreground text-sm">
+                Marca um mês e lê o extrato dele de novo, atualizando os valores reais daquele mês.
+                Depois disso, a leitura normal continua sozinha.
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="bank-sync-month"
+                  type="month"
+                  value={month}
+                  max={new Date().toISOString().slice(0, 7)}
+                  onChange={(event) => setMonth(event.target.value)}
+                  className="sm:w-44"
+                />
+                <Button
+                  variant="outline"
+                  disabled={sync.isPending || !month}
+                  onClick={() =>
+                    run(async () => {
+                      const result = (await sync.mutateAsync(month)) as {
+                        settled: number;
+                        pending: number;
+                      };
+                      toast.success(
+                        `${result.settled} lançamento(s) do mês marcado(s) como pago(s)` +
+                          (result.pending ? `, ${result.pending} aguardando confirmação.` : "."),
+                      );
+                    }, "Mês reprocessado.")
+                  }
+                >
+                  {sync.isPending ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
+                  Ler mês selecionado
+                </Button>
+              </div>
             </div>
           </>
         ) : (
