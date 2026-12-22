@@ -22,7 +22,10 @@ async function dispatchInProcess(request: Request, upstreamPath: string) {
 }
 
 export async function proxyApiRequest(request: Request, upstreamPath: string) {
-  if (process.env.VERCEL && !process.env.API_INTERNAL_URL?.trim()) {
+  // On Vercel there is no separate API process: always dispatch in-process.
+  // A stale API_INTERNAL_URL left in the project env must not divert the
+  // proxy to a dead or self-referential upstream.
+  if (process.env.VERCEL) {
     try { return await dispatchInProcess(request, upstreamPath); }
     catch (error) {
       if (error instanceof ProxyBodyTooLargeError) return Response.json({ error: true, message: "Request body is too large", code: "payload_too_large" }, { status: 413 });
