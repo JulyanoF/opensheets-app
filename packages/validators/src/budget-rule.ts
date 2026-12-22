@@ -108,6 +108,8 @@ export const BudgetRuleItemOutputSchema = z
     categoryName: z.string().nullable(),
     categoryIcon: z.string().nullable(),
     budgetBucket: BudgetBucketSchema.nullable(),
+    budgetBucketSource: z.enum(["transaction", "category"]).nullable().optional(),
+    categoryBudgetBucket: BudgetBucketSchema.nullable().optional(),
     suggestedBucket: BudgetBucketSchema.nullable(),
     editable: z.boolean(),
   })

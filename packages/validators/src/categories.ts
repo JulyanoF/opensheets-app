@@ -1,17 +1,25 @@
 import { z } from "@hono/zod-openapi";
+import { budgetBuckets } from "@openmonetis/domain/budget-rule";
 import { categoryTypes } from "@openmonetis/domain/categories";
 
-export const CreateCategoryInputSchema = z
-  .object({
-    name: z.string().trim().min(1).max(120),
-    type: z.enum(categoryTypes),
-    icon: z.string().trim().min(1).max(100).nullable().optional(),
-    parentId: z.uuid().nullable().optional(),
-  })
-  .openapi("CreateCategoryInput");
+const CategoryInputObjectSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  type: z.enum(categoryTypes),
+  icon: z.string().trim().min(1).max(100).nullable().optional(),
+  parentId: z.uuid().nullable().optional(),
+  budgetBucket: z.enum(budgetBuckets).nullable().optional(),
+});
+
+export const CreateCategoryInputSchema = CategoryInputObjectSchema.refine(
+  (input) => input.type === "expense" || !input.budgetBucket,
+  {
+    message: "Only expense categories can have a 50/30/20 classification",
+    path: ["budgetBucket"],
+  },
+).openapi("CreateCategoryInput");
 
 export const ReplaceCategoryInputSchema = CreateCategoryInputSchema.openapi("ReplaceCategoryInput");
-export const UpdateCategoryInputSchema = CreateCategoryInputSchema.partial()
+export const UpdateCategoryInputSchema = CategoryInputObjectSchema.partial()
   .refine(
     (input) => Object.values(input).some((value) => value !== undefined),
     "Provide at least one field to update",
@@ -29,6 +37,8 @@ export const CategoryOutputSchema = z
     isSystem: z.boolean(),
     parentId: z.uuid().nullable().optional(),
     parentName: z.string().nullable().optional(),
+    budgetBucket: z.enum(budgetBuckets).nullable().optional(),
+    parentBudgetBucket: z.enum(budgetBuckets).nullable().optional(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   })

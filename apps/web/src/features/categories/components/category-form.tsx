@@ -18,6 +18,8 @@ import { MobileSelectContent as SelectContent } from "@/components/forms/mobile-
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { budgetBucketMeta } from "@/features/budget-rule/budget-rule.presentation";
+import { BudgetBucketSelector } from "@/features/budget-rule/components/budget-bucket-selector";
 import { showInvalidFormToast } from "@/lib/form-feedback";
 import { categoryTypeLabels, getCategoryErrorMessage } from "../categories.presentation";
 import { categoriesQueryOptions } from "../categories.queries";
@@ -48,6 +50,7 @@ export function CategoryForm({
       type: category?.type ?? defaultType,
       icon: category?.icon ?? "tag",
       parentId: category?.parentId ?? "",
+      budgetBucket: category?.budgetBucket ?? null,
     },
     onSubmitInvalid: showInvalidFormToast,
     onSubmit: async ({ value }) => {
@@ -124,6 +127,7 @@ export function CategoryForm({
                 if (value) {
                   field.handleChange(value);
                   form.setFieldValue("parentId", "");
+                  if (value === "income") form.setFieldValue("budgetBucket", null);
                 }
               }}
               value={field.state.value}
@@ -197,6 +201,34 @@ export function CategoryForm({
             )}
           </form.Field>
         )}
+      </form.Subscribe>
+      <form.Subscribe selector={(state) => state.values}>
+        {(values) =>
+          values.type === "expense" ? (
+            <form.Field name="budgetBucket">
+              {(field) => {
+                const parent = categories.find((item) => item.id === values.parentId);
+                const inherited = !field.state.value ? parent?.budgetBucket : null;
+                return (
+                  <div className="grid gap-1.5">
+                    <p className="font-medium text-sm">Regra 50/30/20</p>
+                    <BudgetBucketSelector
+                      compact
+                      onChange={field.handleChange}
+                      showDescription={false}
+                      value={field.state.value}
+                    />
+                    <p className="text-muted-foreground text-xs">
+                      {inherited
+                        ? `Sem marcação própria, herda ${budgetBucketMeta[inherited].label} da categoria principal.`
+                        : "Lançamentos desta categoria entram neste pilar, salvo marcação própria no lançamento."}
+                    </p>
+                  </div>
+                );
+              }}
+            </form.Field>
+          ) : null
+        }
       </form.Subscribe>
       <form.Field name="icon">
         {(field) => (

@@ -618,6 +618,8 @@ export const userPreferences = pgTable(
   ],
 );
 
+export const budgetBucket = pgEnum("budget_bucket", budgetBuckets);
+
 export const categories = pgTable(
   "categories",
   {
@@ -628,6 +630,7 @@ export const categories = pgTable(
     name: varchar("name", { length: 120 }).notNull(),
     type: categoryType("type").notNull(),
     parentId: uuid("parent_id"),
+    budgetBucket: budgetBucket("budget_bucket"),
     icon: varchar("icon", { length: 100 }),
     isSystem: boolean("is_system").notNull().default(false),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -657,12 +660,15 @@ export const categories = pgTable(
     ),
     uniqueIndex("categories_id_user_id_unique").on(table.id, table.userId),
     check("categories_name_not_blank_check", sql`btrim(${table.name}) <> ''`),
+    check(
+      "categories_budget_bucket_expense_check",
+      sql`${table.budgetBucket} is null or ${table.type} = 'expense'`,
+    ),
   ],
 );
 
 export const tagStatus = pgEnum("tag_status", tagStatuses);
 export const tagColor = pgEnum("tag_color", tagColors);
-export const budgetBucket = pgEnum("budget_bucket", budgetBuckets);
 
 export const tags = pgTable(
   "tags",

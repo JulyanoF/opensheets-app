@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { FormActions } from "@/components/forms/form-actions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { budgetBucketMeta } from "@/features/budget-rule/budget-rule.presentation";
+import { BudgetBucketSelector } from "@/features/budget-rule/components/budget-bucket-selector";
 import { showInvalidFormToast } from "@/lib/form-feedback";
 import { getCategoryErrorMessage } from "../categories.presentation";
 
@@ -29,6 +31,7 @@ export function SubcategoryForm({
       type: parent.type,
       parentId: parent.id,
       icon: parent.icon,
+      budgetBucket: null,
     } as CreateCategoryInput,
     validators: { onSubmit: CreateCategoryInputSchema },
     onSubmitInvalid: showInvalidFormToast,
@@ -90,6 +93,26 @@ export function SubcategoryForm({
           </div>
         )}
       </form.Field>
+      {parent.type === "expense" ? (
+        <form.Field name="budgetBucket">
+          {(field) => (
+            <div className="grid gap-1.5">
+              <p className="font-medium text-sm">Regra 50/30/20</p>
+              <BudgetBucketSelector
+                compact
+                onChange={field.handleChange}
+                showDescription={false}
+                value={field.state.value ?? null}
+              />
+              <p className="text-muted-foreground text-xs">
+                {parent.budgetBucket
+                  ? `Sem marcação própria, herda ${budgetBucketMeta[parent.budgetBucket].label} de ${parent.name}.`
+                  : "Opcional. Sem marcação, os lançamentos ficam sem pilar até serem marcados."}
+              </p>
+            </div>
+          )}
+        </form.Field>
+      ) : null}
       <form.Subscribe selector={(state) => state.isSubmitting}>
         {(submitting) => (
           <FormActions busy={submitting} onCancel={onCancel} submitLabel={"Salvar subcategoria"} />

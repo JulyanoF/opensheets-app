@@ -1,3 +1,4 @@
+import type { BudgetBucket } from "@openmonetis/domain/budget-rule";
 import {
   assertCategoryHierarchy,
   CategoryConstraintError,
@@ -23,11 +24,14 @@ export type CategoryRecord = {
   icon: string | null;
   isSystem: boolean;
   parentId?: string | null;
+  budgetBucket?: BudgetBucket | null;
   createdAt: Date;
   updatedAt: Date;
 };
 type CategoryCreateRecord = Omit<CategoryRecord, "id" | "createdAt" | "updatedAt">;
-type CategoryUpdateRecord = Partial<Pick<CategoryRecord, "name" | "type" | "icon" | "parentId">>;
+type CategoryUpdateRecord = Partial<
+  Pick<CategoryRecord, "name" | "type" | "icon" | "parentId" | "budgetBucket">
+>;
 export type CategoriesRepository = {
   insertDefaults(data: CategoryCreateDraft[]): Promise<void>;
   insert(data: CategoryCreateRecord): Promise<CategoryRecord>;
@@ -55,6 +59,9 @@ function toOutput(
     isSystem: category.isSystem,
     parentId: category.parentId ?? null,
     parentName: categories.find((item) => item.id === category.parentId)?.name ?? null,
+    budgetBucket: category.budgetBucket ?? null,
+    parentBudgetBucket:
+      categories.find((item) => item.id === category.parentId)?.budgetBucket ?? null,
     createdAt: category.createdAt.toISOString(),
     updatedAt: category.updatedAt.toISOString(),
   };
@@ -128,6 +135,7 @@ export function createCategoriesService(repository: CategoriesRepository) {
               type: input.type,
               icon: input.icon ?? null,
               parentId: input.parentId ?? null,
+              budgetBucket: input.budgetBucket ?? null,
             }),
           ),
           categories,
@@ -154,6 +162,12 @@ export function createCategoriesService(repository: CategoriesRepository) {
           type: input.type,
           icon: input.icon?.trim() || null,
           parentId,
+          budgetBucket:
+            input.type === "expense"
+              ? input.budgetBucket === undefined
+                ? (current.budgetBucket ?? null)
+                : input.budgetBucket
+              : null,
         });
         if (!category) throw notFound("Category not found", "category_not_found");
         return toOutput(category, categories);
@@ -174,6 +188,14 @@ export function createCategoriesService(repository: CategoriesRepository) {
         if (input.type !== undefined) values.type = input.type;
         if (input.icon !== undefined) values.icon = input.icon?.trim() || null;
         if (input.parentId !== undefined) values.parentId = input.parentId;
+        if (input.budgetBucket !== undefined) values.budgetBucket = input.budgetBucket;
+        if ((input.type ?? current.type) === "income") values.budgetBucket = null;
+        else if (
+          input.type === "expense" &&
+          input.budgetBucket === undefined &&
+          current.type === "income"
+        )
+          values.budgetBucket = null;
         const category = await repository.updateForUser(id, userId, values);
         if (!category) throw notFound("Category not found", "category_not_found");
         return toOutput(category, categories);

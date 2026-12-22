@@ -700,3 +700,90 @@ test("calculateBudgetRuleReport normalizes -0 percentages, ignores non-finite pe
   assert.equal(malformedHistory.history.length, 6);
   assert.equal(malformedHistory.incomeAmount, 2000);
 });
+
+test("calculateBudgetRuleReport inherits pillar from category and subcategory, explicit mark wins", () => {
+  const report = calculateBudgetRuleReport({
+    period: "2026-10",
+    mode: "actual",
+    targets: defaultBudgetRuleTargets,
+    historyMonths: 1,
+    actualEntries: [
+      {
+        id: "inc",
+        recordId: "inc",
+        name: "Receita",
+        date: "2026-10-05",
+        period: "2026-10",
+        type: "income",
+        origin: "regular",
+        condition: "single",
+        amount: 1000,
+        budgetBucket: null,
+        categoryId: null,
+        categoryName: null,
+        categoryIcon: null,
+      },
+      {
+        id: "food",
+        recordId: "food",
+        name: "Almoço",
+        date: "2026-10-06",
+        period: "2026-10",
+        type: "expense",
+        origin: "regular",
+        condition: "single",
+        amount: -200,
+        budgetBucket: null,
+        categoryBudgetBucket: null,
+        parentCategoryBudgetBucket: "needs",
+        categoryId: "sub",
+        categoryName: "Almoço",
+        parentCategoryName: "Alimentação",
+        categoryIcon: null,
+      },
+      {
+        id: "reserve",
+        recordId: "reserve",
+        name: "Depósito em reserva",
+        date: "2026-10-07",
+        period: "2026-10",
+        type: "expense",
+        origin: "regular",
+        condition: "single",
+        amount: -150,
+        budgetBucket: null,
+        categoryBudgetBucket: "savings",
+        parentCategoryBudgetBucket: "needs",
+        categoryId: "reserve-cat",
+        categoryName: "Reserva",
+        categoryIcon: null,
+      },
+      {
+        id: "exception",
+        recordId: "exception",
+        name: "Exceção",
+        date: "2026-10-08",
+        period: "2026-10",
+        type: "expense",
+        origin: "regular",
+        condition: "single",
+        amount: -50,
+        budgetBucket: "wants",
+        categoryBudgetBucket: "needs",
+        categoryId: "food-cat",
+        categoryName: "Alimentação",
+        categoryIcon: null,
+      },
+    ],
+    recurringRules: [],
+  });
+  assert.equal(report.buckets.find((b) => b.bucket === "needs")?.actualAmount, 200);
+  assert.equal(report.buckets.find((b) => b.bucket === "savings")?.actualAmount, 150);
+  assert.equal(report.buckets.find((b) => b.bucket === "wants")?.actualAmount, 50);
+  assert.equal(report.unclassifiedCount, 0);
+  assert.equal(report.items.find((item) => item.id === "food")?.budgetBucketSource, "category");
+  assert.equal(
+    report.items.find((item) => item.id === "exception")?.budgetBucketSource,
+    "transaction",
+  );
+});

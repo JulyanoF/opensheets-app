@@ -407,6 +407,13 @@
       "when": 1797958766233,
       "tag": "0057_bank_card_expense_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797960469012,
+      "tag": "0058_category_budget_bucket",
+      "breakpoints": true
     }
   ]
 }

@@ -222,6 +222,24 @@ export function suggestBudgetBucket(input: {
   return null;
 }
 
+export type BudgetBucketSource = "transaction" | "category" | null;
+
+/**
+ * Effective 50/30/20 pillar: an explicit mark on the entry wins; otherwise the
+ * category (subcategory first, then its parent) classifies the entry.
+ */
+export function resolveEffectiveBudgetBucket(input: {
+  budgetBucket: BudgetBucket | null | undefined;
+  categoryBudgetBucket?: BudgetBucket | null;
+  parentCategoryBudgetBucket?: BudgetBucket | null;
+}): { bucket: BudgetBucket | null; source: BudgetBucketSource } {
+  if (input.budgetBucket) return { bucket: input.budgetBucket, source: "transaction" };
+  const categoryBucket = input.categoryBudgetBucket ?? input.parentCategoryBudgetBucket ?? null;
+  return categoryBucket
+    ? { bucket: categoryBucket, source: "category" }
+    : { bucket: null, source: null };
+}
+
 export type BudgetRuleActualEntry = {
   id: string;
   recordId: string;
@@ -233,6 +251,8 @@ export type BudgetRuleActualEntry = {
   condition: TransactionCondition;
   amount: string | number;
   budgetBucket: BudgetBucket | null;
+  categoryBudgetBucket?: BudgetBucket | null;
+  parentCategoryBudgetBucket?: BudgetBucket | null;
   categoryId: string | null;
   categoryName: string | null;
   parentCategoryName?: string | null;
@@ -247,6 +267,8 @@ export type BudgetRuleRecurringEntry = SettlementAwareRule & {
   type: TransactionType;
   amount: string | number;
   budgetBucket: BudgetBucket | null;
+  categoryBudgetBucket?: BudgetBucket | null;
+  parentCategoryBudgetBucket?: BudgetBucket | null;
   categoryId: string | null;
   categoryName: string | null;
   parentCategoryName?: string | null;
@@ -271,6 +293,8 @@ export type BudgetRulePendingDebtInstallment = {
   categoryId: string | null;
   categoryName: string | null;
   categoryIcon: string | null;
+  categoryBudgetBucket?: BudgetBucket | null;
+  parentCategoryBudgetBucket?: BudgetBucket | null;
   recordedAsExpense: boolean;
   amount: string | number;
   dueDate: string;
@@ -302,6 +326,8 @@ export type BudgetRuleItemOutput = {
   categoryName: string | null;
   categoryIcon: string | null;
   budgetBucket: BudgetBucket | null;
+  budgetBucketSource?: BudgetBucketSource;
+  categoryBudgetBucket?: BudgetBucket | null;
   suggestedBucket: BudgetBucket | null;
   editable: boolean;
 };
@@ -446,7 +472,8 @@ export function calculateBudgetRuleReport(input: {
       // Only the outgoing leg (negative amount) counts so a transfer is never counted twice.
       if (numericAmount >= 0) continue;
       const transferCents = Math.abs(toCents(numericAmount));
-      addClassifiedOrUnclassified(acc, "transfer", transferCents, entry.budgetBucket, true);
+      const effective = resolveEffectiveBudgetBucket(entry);
+      addClassifiedOrUnclassified(acc, "transfer", transferCents, effective.bucket, true);
 
       if (entry.period === input.period) {
         const suggestedBucket = suggestBudgetBucket({
@@ -467,8 +494,11 @@ export function calculateBudgetRuleReport(input: {
           categoryId: entry.categoryId,
           categoryName: entry.categoryName,
           categoryIcon: entry.categoryIcon,
-          budgetBucket: entry.budgetBucket,
-          suggestedBucket,
+          budgetBucket: effective.bucket,
+          budgetBucketSource: effective.source,
+          categoryBudgetBucket:
+            entry.categoryBudgetBucket ?? entry.parentCategoryBudgetBucket ?? null,
+          suggestedBucket: effective.bucket ? null : suggestedBucket,
           editable: canAssignBudgetBucket(entry.type, entry.origin),
         });
       }
@@ -510,7 +540,8 @@ export function calculateBudgetRuleReport(input: {
     );
     if (impactCents === 0) continue;
     const isReduction = entry.type === "income";
-    addClassifiedOrUnclassified(acc, "expense", impactCents, entry.budgetBucket, !isReduction);
+    const effective = resolveEffectiveBudgetBucket(entry);
+    addClassifiedOrUnclassified(acc, "expense", impactCents, effective.bucket, !isReduction);
 
     if (entry.period === input.period && !isReduction) {
       currentPeriodItems.push({
@@ -526,13 +557,18 @@ export function calculateBudgetRuleReport(input: {
         categoryId: entry.categoryId,
         categoryName: entry.categoryName,
         categoryIcon: entry.categoryIcon,
-        budgetBucket: entry.budgetBucket,
-        suggestedBucket: suggestBudgetBucket({
-          type: entry.type,
-          origin: entry.origin,
-          categoryName: entry.categoryName,
-          parentCategoryName: entry.parentCategoryName,
-        }),
+        budgetBucket: effective.bucket,
+        budgetBucketSource: effective.source,
+        categoryBudgetBucket:
+          entry.categoryBudgetBucket ?? entry.parentCategoryBudgetBucket ?? null,
+        suggestedBucket: effective.bucket
+          ? null
+          : suggestBudgetBucket({
+              type: entry.type,
+              origin: entry.origin,
+              categoryName: entry.categoryName,
+              parentCategoryName: entry.parentCategoryName,
+            }),
         editable: canAssignBudgetBucket(entry.type, entry.origin),
       });
     }
@@ -596,7 +632,8 @@ export function calculateBudgetRuleReport(input: {
         }
 
         if (rule.type === "transfer") {
-          addClassifiedOrUnclassified(acc, "transfer", amountCents, rule.budgetBucket, true);
+          const effective = resolveEffectiveBudgetBucket(rule);
+          addClassifiedOrUnclassified(acc, "transfer", amountCents, effective.bucket, true);
           if (transactionPeriod === input.period) {
             const suggestedBucket = suggestBudgetBucket({
               type: "transfer",
@@ -616,15 +653,19 @@ export function calculateBudgetRuleReport(input: {
               categoryId: rule.categoryId,
               categoryName: rule.categoryName,
               categoryIcon: rule.categoryIcon,
-              budgetBucket: rule.budgetBucket,
-              suggestedBucket,
+              budgetBucket: effective.bucket,
+              budgetBucketSource: effective.source,
+              categoryBudgetBucket:
+                rule.categoryBudgetBucket ?? rule.parentCategoryBudgetBucket ?? null,
+              suggestedBucket: effective.bucket ? null : suggestedBucket,
               editable: true,
             });
           }
           continue;
         }
 
-        addClassifiedOrUnclassified(acc, "expense", amountCents, rule.budgetBucket, true);
+        const effective = resolveEffectiveBudgetBucket(rule);
+        addClassifiedOrUnclassified(acc, "expense", amountCents, effective.bucket, true);
         if (transactionPeriod === input.period) {
           currentPeriodItems.push({
             id: `${rule.id}:${purchaseDate}`,
@@ -639,13 +680,18 @@ export function calculateBudgetRuleReport(input: {
             categoryId: rule.categoryId,
             categoryName: rule.categoryName,
             categoryIcon: rule.categoryIcon,
-            budgetBucket: rule.budgetBucket,
-            suggestedBucket: suggestBudgetBucket({
-              type: "expense",
-              origin: "regular",
-              categoryName: rule.categoryName,
-              parentCategoryName: rule.parentCategoryName,
-            }),
+            budgetBucket: effective.bucket,
+            budgetBucketSource: effective.source,
+            categoryBudgetBucket:
+              rule.categoryBudgetBucket ?? rule.parentCategoryBudgetBucket ?? null,
+            suggestedBucket: effective.bucket
+              ? null
+              : suggestBudgetBucket({
+                  type: "expense",
+                  origin: "regular",
+                  categoryName: rule.categoryName,
+                  parentCategoryName: rule.parentCategoryName,
+                }),
             editable: true,
           });
         }
@@ -663,7 +709,12 @@ export function calculateBudgetRuleReport(input: {
       if (!Number.isFinite(numericAmount) || numericAmount === 0) continue;
       const amountCents = Math.abs(toCents(numericAmount));
       if (amountCents === 0) continue;
-      addClassifiedOrUnclassified(acc, "expense", amountCents, null, true);
+      const effective = resolveEffectiveBudgetBucket({
+        budgetBucket: null,
+        categoryBudgetBucket: installment.categoryBudgetBucket,
+        parentCategoryBudgetBucket: installment.parentCategoryBudgetBucket,
+      });
+      addClassifiedOrUnclassified(acc, "expense", amountCents, effective.bucket, true);
       if (installmentPeriod === input.period) {
         currentPeriodItems.push({
           id: `debt:${installment.id}:${installment.dueDate}`,
@@ -678,8 +729,11 @@ export function calculateBudgetRuleReport(input: {
           categoryId: installment.categoryId,
           categoryName: installment.categoryName,
           categoryIcon: installment.categoryIcon,
-          budgetBucket: null,
-          suggestedBucket: "savings",
+          budgetBucket: effective.bucket,
+          budgetBucketSource: effective.source,
+          categoryBudgetBucket:
+            installment.categoryBudgetBucket ?? installment.parentCategoryBudgetBucket ?? null,
+          suggestedBucket: effective.bucket ? null : "savings",
           editable: false,
         });
       }

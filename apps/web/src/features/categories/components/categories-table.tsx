@@ -24,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
+import { BudgetBucketBadge } from "@/features/budget-rule/components/budget-bucket-badge";
 import {
   budgetProgressStyles,
   formatBudgetPercentage,
@@ -32,6 +33,7 @@ import {
   type CategoryMonthSummary,
   getCategoryGroups,
   getCategoryLabel,
+  getEffectiveCategoryBudgetBucket,
 } from "../categories.presentation";
 import { CategoryIcon } from "../category-icons";
 import { SubcategoryForm } from "./subcategory-form";
@@ -90,6 +92,11 @@ export function CategoriesTable({
               >
                 {parent.name}
               </Link>
+              {parent.type === "expense" && parent.budgetBucket ? (
+                <div className="mt-1">
+                  <CategoryBudgetBadge category={parent} />
+                </div>
+              ) : null}
               {children.length > 0 ? (
                 <AccordionTrigger
                   className="min-h-6 w-fit flex-none items-center justify-start gap-1.5 p-0 text-muted-foreground text-xs font-normal hover:text-foreground hover:no-underline [&_[data-slot=accordion-trigger-icon]]:ml-0"
@@ -132,6 +139,7 @@ export function CategoriesTable({
                         <CategoryIcon className="size-4" name={parent.icon} />
                       </span>
                       <span className="min-w-0 break-words">{child.name}</span>
+                      <CategoryBudgetBadge category={child} />
                     </Link>
                     <CategoryActions
                       category={child}
@@ -158,6 +166,11 @@ export function CategoriesTable({
       ))}
     </Accordion>
   );
+}
+
+function CategoryBudgetBadge({ category }: { category: CategoryOutput }) {
+  const bucket = category.type === "expense" ? getEffectiveCategoryBudgetBucket(category) : null;
+  return bucket ? <BudgetBucketBadge bucket={bucket} compact /> : null;
 }
 
 function CategoryMonthValue({

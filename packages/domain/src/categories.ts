@@ -1,3 +1,5 @@
+import type { BudgetBucket } from "./budget-rule";
+
 export const categoryTypes = ["income", "expense"] as const;
 export type CategoryType = (typeof categoryTypes)[number];
 export const internalTransferCategoryName = "Transferência interna";
@@ -18,6 +20,7 @@ export type CategoryCreateDraft = {
   icon: string | null;
   isSystem: boolean;
   parentId?: string | null;
+  budgetBucket?: BudgetBucket | null;
 };
 
 export type CategoryHierarchyNode = {
@@ -89,8 +92,18 @@ export function createCategoryDraft(
     ...input,
     name: input.name.trim(),
     icon: input.icon?.trim() || null,
+    // 50/30/20 pillars classify outflows; income categories form the base.
+    budgetBucket: input.type === "expense" ? (input.budgetBucket ?? null) : null,
     isSystem: false,
   };
+}
+
+/** A subcategory inherits its parent pillar unless it defines its own. */
+export function resolveCategoryBudgetBucket(
+  categoryBucket: BudgetBucket | null | undefined,
+  parentCategoryBucket: BudgetBucket | null | undefined,
+): BudgetBucket | null {
+  return categoryBucket ?? parentCategoryBucket ?? null;
 }
 
 export function canChangeCategoryType(input: {
@@ -106,6 +119,7 @@ const defaultCategoryDefinitions: Array<{
   type: CategoryType;
   icon: string;
   isSystem?: boolean;
+  budgetBucket?: BudgetBucket;
 }> = [
   {
     name: balanceAdjustmentCategoryName,
@@ -113,23 +127,23 @@ const defaultCategoryDefinitions: Array<{
     icon: "circle-dollar-sign",
     isSystem: true,
   },
-  { name: "Alimentação", type: "expense", icon: "utensils" },
-  { name: "Transporte", type: "expense", icon: "bus" },
-  { name: "Moradia", type: "expense", icon: "home" },
-  { name: "Saúde", type: "expense", icon: "heart-pulse" },
-  { name: "Educação", type: "expense", icon: "book-open" },
-  { name: "Lazer", type: "expense", icon: "gamepad" },
-  { name: "Compras", type: "expense", icon: "shopping-bag" },
-  { name: "Assinaturas", type: "expense", icon: "repeat" },
+  { name: "Alimentação", type: "expense", icon: "utensils", budgetBucket: "needs" },
+  { name: "Transporte", type: "expense", icon: "bus", budgetBucket: "needs" },
+  { name: "Moradia", type: "expense", icon: "home", budgetBucket: "needs" },
+  { name: "Saúde", type: "expense", icon: "heart-pulse", budgetBucket: "needs" },
+  { name: "Educação", type: "expense", icon: "book-open", budgetBucket: "needs" },
+  { name: "Lazer", type: "expense", icon: "gamepad", budgetBucket: "wants" },
+  { name: "Compras", type: "expense", icon: "shopping-bag", budgetBucket: "wants" },
+  { name: "Assinaturas", type: "expense", icon: "repeat", budgetBucket: "wants" },
   { name: "Pets", type: "expense", icon: "paw-print" },
-  { name: "Mercado", type: "expense", icon: "shopping-basket" },
-  { name: "Restaurantes", type: "expense", icon: "restaurant" },
-  { name: "Delivery", type: "expense", icon: "bike" },
-  { name: "Energia e água", type: "expense", icon: "zap" },
-  { name: "Internet", type: "expense", icon: "wifi" },
-  { name: "Vestuário", type: "expense", icon: "shirt" },
-  { name: "Viagem", type: "expense", icon: "plane" },
-  { name: "Presentes", type: "expense", icon: "gift" },
+  { name: "Mercado", type: "expense", icon: "shopping-basket", budgetBucket: "needs" },
+  { name: "Restaurantes", type: "expense", icon: "restaurant", budgetBucket: "wants" },
+  { name: "Delivery", type: "expense", icon: "bike", budgetBucket: "wants" },
+  { name: "Energia e água", type: "expense", icon: "zap", budgetBucket: "needs" },
+  { name: "Internet", type: "expense", icon: "wifi", budgetBucket: "needs" },
+  { name: "Vestuário", type: "expense", icon: "shirt", budgetBucket: "wants" },
+  { name: "Viagem", type: "expense", icon: "plane", budgetBucket: "wants" },
+  { name: "Presentes", type: "expense", icon: "gift", budgetBucket: "wants" },
   { name: invoicePaymentCategoryName, type: "expense", icon: "receipt", isSystem: true },
   {
     name: invoiceAdjustmentCategoryName,
@@ -137,7 +151,7 @@ const defaultCategoryDefinitions: Array<{
     icon: "receipt-text",
     isSystem: true,
   },
-  { name: lateChargeCategoryName, type: "expense", icon: "clock" },
+  { name: lateChargeCategoryName, type: "expense", icon: "clock", budgetBucket: "savings" },
   { name: otherExpenseCategoryName, type: "expense", icon: "more-horizontal" },
   { name: "Salário", type: "income", icon: "wallet" },
   { name: "Freelance", type: "income", icon: "briefcase" },
@@ -167,6 +181,7 @@ export function createDefaultCategoryDrafts(userId: string): CategoryCreateDraft
   return defaultCategoryDefinitions.map((category) => ({
     ...category,
     userId,
+    budgetBucket: category.type === "expense" ? (category.budgetBucket ?? null) : null,
     isSystem: category.isSystem ?? false,
   }));
 }

@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Vínculo de categorias e subcategorias de despesa à regra 50/30/20 em Organização →
+  Categorias: sem marcação própria no lançamento, o relatório usa a da subcategoria ou
+  herda a da categoria principal; marcação explícita no lançamento continua vencendo.
+
 - Sincronizar extrato na página de Lançamentos: botão com contador de pendentes abre uma
   modal para ler o extrato agora, ler um mês marcado e expandir/resolver os pagamentos
   aguardando confirmação ali mesmo. Integrações fica só para configurar a conexão e os

@@ -42,12 +42,15 @@ export function TransactionBudgetBucketField({
     ? categories.find((category) => category.id === selectedCategory.parentId)
     : undefined;
   const destinationAccount = accounts.find((account) => account.id === values.destinationAccountId);
-  const suggestedBucket = suggestBudgetBucket({
-    type: values.type,
-    categoryName: selectedCategory?.name ?? null,
-    parentCategoryName: parentCategory?.name ?? null,
-    destinationAccountType: destinationAccount?.type ?? null,
-  });
+  const categoryBucket = selectedCategory?.budgetBucket ?? parentCategory?.budgetBucket ?? null;
+  const suggestedBucket =
+    categoryBucket ??
+    suggestBudgetBucket({
+      type: values.type,
+      categoryName: selectedCategory?.name ?? null,
+      parentCategoryName: parentCategory?.name ?? null,
+      destinationAccountType: destinationAccount?.type ?? null,
+    });
 
   return (
     <form.Field name="budgetBucket">
@@ -59,9 +62,8 @@ export function TransactionBudgetBucketField({
               <span>Regra 50/30/20</span>
               <span className="font-normal text-muted-foreground text-xs">(opcional)</span>
               <InfoTip label="Entenda a classificação da regra 50/30/20">
-                Classificação opcional de escolha única para acompanhar o seu equilíbrio no mês:
-                Essenciais (necessidades básicas), Desejos (estilo de vida) ou Poupança (reservas,
-                investimentos e dívidas).
+                Classificação opcional de escolha única. Sem marcação neste lançamento, vale a
+                classificação da categoria ou subcategoria.
               </InfoTip>
             </span>
           }

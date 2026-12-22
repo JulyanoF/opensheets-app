@@ -15,6 +15,10 @@ A página **Finanças → Regra 50/30/20** (`/budget-rule`) e o widget correspon
 
 - A classificação (`budgetBucket`: `needs`, `wants`, `savings` ou `null`) é **opcional** e de
   escolha única por lançamento (independente das etiquetas livres `tags`).
+- Categorias e subcategorias de despesa também podem ser vinculadas a um pilar em
+  **Organização → Categorias**. Sem marcação própria no lançamento, vale a da subcategoria;
+  sem marcação na subcategoria, herda a da categoria principal. Marcação explícita no
+  lançamento é exceção e vence a da categoria. Categorias de receita não têm pilar.
 - Pode ser atribuída apenas a lançamentos em que a **pessoa administradora** participa (despesas
   comuns, parcelamentos, regras recorrentes e transferências). Receitas compõem a base de 100% e
   não recebem classificação; lançamentos exclusivos de pessoas externas não entram na regra.
@@ -59,7 +63,8 @@ no-store` e respondem `{ data, error: null }`.
 
 A migration incremental `0043_budget_rule` cria o enum `budget_bucket`, a tabela
 `budget_rule_settings` e a coluna opcional `budget_bucket` em `transactions` e
-`recurring_transaction_rules`.
+`recurring_transaction_rules`. A `0058_category_budget_bucket` adiciona a mesma coluna
+opcional em `categories` (somente categorias de despesa).
 
 ## Verificação
 

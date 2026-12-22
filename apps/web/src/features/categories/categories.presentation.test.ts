@@ -6,6 +6,7 @@ import {
   getCategoryGroups,
   getCategoryLabel,
   getCategoryMonthSummaries,
+  getEffectiveCategoryBudgetBucket,
   sortCategoryOptions,
 } from "./categories.presentation";
 
@@ -70,4 +71,16 @@ test("category month summaries pair API totals with budgets, including budgets w
   assert.equal(summaries.get("food")?.budget?.status, "exceeded");
   assert.deepEqual(summaries.get("travel"), { amount: 0, budget });
   assert.equal(summaries.has("unknown"), false);
+});
+
+test("subcategory inherits the parent 50/30/20 pillar unless it defines its own", () => {
+  assert.equal(
+    getEffectiveCategoryBudgetBucket({ budgetBucket: null, parentBudgetBucket: "needs" }),
+    "needs",
+  );
+  assert.equal(
+    getEffectiveCategoryBudgetBucket({ budgetBucket: "savings", parentBudgetBucket: "needs" }),
+    "savings",
+  );
+  assert.equal(getEffectiveCategoryBudgetBucket({}), null);
 });

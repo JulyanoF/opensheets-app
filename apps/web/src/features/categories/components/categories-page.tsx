@@ -88,7 +88,7 @@ export function CategoriesPage() {
               { label: "Organização" },
               { label: "Categorias" },
             ]}
-            description="Organize receitas e despesas em categorias e subcategorias."
+            description="Organize receitas e despesas em categorias e subcategorias, com vínculo opcional à regra 50/30/20."
             eyebrow="Organização"
             icon={<Tags aria-hidden="true" className="size-5" />}
             title="Categorias"

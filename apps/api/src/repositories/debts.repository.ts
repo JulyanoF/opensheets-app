@@ -9,6 +9,7 @@ import {
   people,
   transactions,
 } from "@openmonetis/db";
+import type { BudgetBucket } from "@openmonetis/domain/budget-rule";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, max, sql } from "drizzle-orm";
 import type {
   DebtAgreementInstallmentRecord,
@@ -418,6 +419,8 @@ export type DebtAgreementCashFlowInstallment = {
   paymentCategoryParentId: string | null;
   paymentCategoryParentName: string | null;
   paymentCategoryParentIcon: string | null;
+  paymentCategoryBudgetBucket: BudgetBucket | null;
+  paymentCategoryParentBudgetBucket: BudgetBucket | null;
   installmentCount: number;
   number: number;
   amount: string;
@@ -457,6 +460,8 @@ export async function listDebtAgreementInstallmentsForUser(
       paymentCategoryParentIcon: sql<
         string | null
       >`(select p.icon from categories p where p.id = ${categories.parentId} and p.user_id = ${userId})`,
+      paymentCategoryBudgetBucket: categories.budgetBucket,
+      paymentCategoryParentBudgetBucket: sql<BudgetBucket | null>`(select p.budget_bucket from categories p where p.id = ${categories.parentId} and p.user_id = ${userId})`,
       installmentCount: debtAgreements.installmentCount,
       number: debtAgreementInstallments.number,
       amount: debtAgreementInstallments.amount,
@@ -526,6 +531,8 @@ export async function listDebtAgreementInstallmentsForUser(
     paymentCategoryParentId: row.paymentCategoryParentId,
     paymentCategoryParentName: row.paymentCategoryParentName,
     paymentCategoryParentIcon: row.paymentCategoryParentIcon,
+    paymentCategoryBudgetBucket: row.paymentCategoryBudgetBucket,
+    paymentCategoryParentBudgetBucket: row.paymentCategoryParentBudgetBucket,
     installmentCount: row.installmentCount,
     number: row.number,
     amount: row.amount,

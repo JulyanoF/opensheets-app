@@ -2,6 +2,12 @@ import type { BudgetOutput } from "@openmonetis/validators/budgets";
 import type { CategoryOutput } from "@openmonetis/validators/categories";
 import { ApiClientError } from "../../lib/api-client";
 
+export function getEffectiveCategoryBudgetBucket(
+  category: Pick<CategoryOutput, "budgetBucket" | "parentBudgetBucket">,
+) {
+  return category.budgetBucket ?? category.parentBudgetBucket ?? null;
+}
+
 export function getCategoryLabel(category: Pick<CategoryOutput, "name" | "parentName">) {
   return category.parentName ? `${category.parentName} › ${category.name}` : category.name;
 }

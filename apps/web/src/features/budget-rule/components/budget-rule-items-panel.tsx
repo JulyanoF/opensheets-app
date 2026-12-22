@@ -102,6 +102,12 @@ export function BudgetRuleItemsPanel({
 
   async function handleClassify(item: BudgetRuleItemOutput, next: BudgetBucket | null) {
     if (!item.editable || item.targetKind === "pendingDebt") return;
+    if (next === null && item.budgetBucketSource === "category") {
+      toast.info("Classificação vem da categoria", {
+        description: "Para mudar, ajuste a categoria ou escolha outro pilar neste lançamento.",
+      });
+      return;
+    }
     setPendingItemId(item.id);
     try {
       await classifyMutation.mutateAsync({
@@ -158,8 +164,8 @@ export function BudgetRuleItemsPanel({
             Classificação rápida de lançamentos
           </h2>
           <p className="text-pretty text-muted-foreground text-xs">
-            Selecione um pilar para classificar ou toque novamente no ativo para limpar. A marcação
-            é sempre opcional.
+            Selecione um pilar para classificar este lançamento. Sem marcação própria, vale a
+            classificação da categoria ou subcategoria.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
@@ -320,6 +326,11 @@ export function BudgetRuleItemsPanel({
                     {item.type === "transfer" ? (
                       <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                         Transferência
+                      </span>
+                    ) : null}
+                    {item.budgetBucketSource === "category" ? (
+                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                        via categoria
                       </span>
                     ) : null}
                   </div>
