@@ -723,11 +723,23 @@ export function createBankSyncService(
     return [toCandidate(best)];
   }
 
-  /** Description keys the user named themselves; next occurrences auto-create. */
+  /**
+   * Description keys the user named themselves; next occurrences auto-create.
+   * Payroll credits never qualify: the same statement wording carries the
+   * salary, the 13º parcels and vacation pay, so auto-creating the next
+   * occurrence under a name taught by one of them (say, the 13º) would
+   * hijack the following salary payment.
+   */
   async function namedDescriptionKeys(userId: string) {
     const done = await repository.listMatches(userId, ["auto", "confirmed"], 500);
     return new Set(
-      done.filter(isNamedNewMatch).map((match) => bankSyncDescriptionKey(match.description)),
+      done
+        .filter(isNamedNewMatch)
+        .filter(
+          (match) =>
+            !isPayrollCredit(match.description) && !isThirteenthCredit(match.matchedName ?? ""),
+        )
+        .map((match) => bankSyncDescriptionKey(match.description)),
     );
   }
 
@@ -893,7 +905,7 @@ export function createBankSyncService(
             } catch {
               continue;
             }
-            if (canLearnBankDescription(match.description)) {
+            if (canLearnBankDescription(match.description, decision.suggested.name)) {
               await repository.upsertRule(
                 userId,
                 bankSyncDescriptionKey(match.description),
@@ -1289,7 +1301,18 @@ export function createBankSyncService(
           );
           continue;
         }
-        const learned = rules.get(bankSyncDescriptionKey(debit.description));
+        // A learned link pointing at the 13º (or taught by a payroll
+        // description, which salary and 13º share) must never decide the
+        // next credit: the 13º is only itself, decided by its schedule and
+        // date, without touching the salary payments around it. Such a
+        // legacy rule is removed instead of applied.
+        const rawLearned = rules.get(bankSyncDescriptionKey(debit.description));
+        const learned =
+          rawLearned && canLearnBankDescription(debit.description, rawLearned) ? rawLearned : null;
+        if (rawLearned && !learned) {
+          await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
+          rules.delete(bankSyncDescriptionKey(debit.description));
+        }
         let decision = decideBankSyncMatch(debit, available, learned);
         // A random Pix recebido must not auto-settle an expected payday:
         // slot auto-settle needs a salary-like description or a learned link.
@@ -1376,7 +1399,7 @@ export function createBankSyncService(
           if (matched.scheduleSlot)
             fulfilled.add(`${matched.name}|${matched.scheduleSlot.expectedDate}`);
           settled += 1;
-          if (canLearnBankDescription(debit.description)) {
+          if (canLearnBankDescription(debit.description, matched.name)) {
             await repository.upsertRule(
               userId,
               bankSyncDescriptionKey(debit.description),
@@ -1462,6 +1485,11 @@ export function createBankSyncService(
     userId: string,
     reservedIds: ReadonlySet<string> = new Set(),
   ) {
+    // Payroll credits never propagate: equal statement wording covers the
+    // salary, the 13º parcels and vacation pay, so confirming one of them
+    // (the 13º, say) must resolve only that movement — never the equal
+    // pending salary credits, and never the next payments.
+    if (isPayrollCredit(source.description) || isThirteenthCredit(targetName)) return;
     const key = bankSyncDescriptionKey(source.description);
     const equal = (await repository.listMatches(userId, ["pending"], 500))
       .filter(
@@ -1629,7 +1657,7 @@ export function createBankSyncService(
         },
         ownerNames,
       );
-    if (ownTransfer || !canLearnBankDescription(match.description)) {
+    if (ownTransfer || !canLearnBankDescription(match.description, chosen[0].name)) {
       await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
     } else {
       await repository.upsertRule(
@@ -1644,7 +1672,11 @@ export function createBankSyncService(
     });
     // A split across paydays is specific to this credit; a single link
     // teaches the description, so equal pending cases resolve with it.
-    if (!ownTransfer && canLearnBankDescription(match.description) && chosen.length === 1) {
+    if (
+      !ownTransfer &&
+      canLearnBankDescription(match.description, chosen[0].name) &&
+      chosen.length === 1
+    ) {
       await resolveEqualPending(
         match,
         chosen[0].name,
@@ -1738,13 +1770,22 @@ export function createBankSyncService(
       amount,
       cleanInstitutionName(match.sourceBank),
     );
-    await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
+    // Naming a payroll credit (the 13º, say) resolves only this movement:
+    // no learned rule, no named-new marker (which would auto-create the
+    // next occurrence under that name) and no propagation to equal pending
+    // credits, so the salary payments around it are never hijacked.
+    const isolated = !canLearnBankDescription(match.description, name);
+    if (isolated) {
+      await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+    } else {
+      await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
+    }
     await repository.updateMatch(userId, matchId, {
       status: "confirmed",
       matchedName: name,
-      candidates: [namedNewMarker],
+      candidates: isolated ? [] : [namedNewMarker],
     });
-    await resolveEqualPending(match, name, "named", userId);
+    if (!isolated) await resolveEqualPending(match, name, "named", userId);
     return status(userId);
   }
 
@@ -1922,12 +1963,23 @@ function identityTokens(value: string | null | undefined): string[] {
 }
 
 /**
- * A generic bill-payment description ("Pagamento de fatura") identifies no
- * card: learning it would settle every later bill payment, including the
- * other person's card at the same institution, into the same lançamento.
- * Only a description naming the institution/person may be learned.
+ * Descriptions that must never be learned, because the same wording serves
+ * different lançamentos:
+ * - a generic bill-payment description ("Pagamento de fatura") identifies
+ *   no card: learning it would settle every later bill payment, including
+ *   the other person's card at the same institution, into the same
+ *   lançamento. Only a description naming the institution/person may be
+ *   learned.
+ * - a payroll description carries the salary, the 13º parcels and vacation
+ *   pay alike, and a target naming the 13º is a once-a-year parcel: learning
+ *   either would make the 13º rule settle the salary payments before and
+ *   after it. The 13º is only itself — decided by schedule and date,
+ *   never by a learned description, and it teaches nothing to the next
+ *   credits.
  */
-function canLearnBankDescription(description: string) {
+function canLearnBankDescription(description: string, targetName?: string | null) {
+  if (isPayrollCredit(description)) return false;
+  if (targetName && isThirteenthCredit(targetName)) return false;
   if (!isCardBillPayment(description)) return true;
   return identityTokens(description).some(
     (token) => !["pagamento", "pagto", "pago", "adiantamento", "antecipacao", "de"].includes(token),

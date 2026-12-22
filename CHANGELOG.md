@@ -9,6 +9,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- O 13º salário ficou isolado na conciliação bancária: confirmar ou cadastrar um
+  crédito de folha como 13º resolve só aquela movimentação, sem propagar para
+  créditos pendentes com a mesma descrição, sem aprender a descrição do extrato
+  e sem criar os próximos pagamentos com esse nome. Descrição de folha (a mesma
+  do salário, das parcelas do 13º e das férias) nunca vira regra aprendida, e
+  uma regra antiga apontando para o 13º é removida em vez de baixar o salário
+  seguinte.
+
 - Transferência entre contas da mesma titularidade vira uma escolha: na primeira
   vez que uma aparece, o Sincronizar extrato pergunta se quer mostrar ou ocultar
   nos pagamentos aguardando confirmação (inclusive as que uma versão anterior já

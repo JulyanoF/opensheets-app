@@ -934,7 +934,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
   });
 
   it("abbreviated payroll credit in December links the 13º parcel by itself", async () => {
-    const { service, settledAmounts } = setup({
+    const { service, settledAmounts, rules } = setup({
       schedules: [
         salarySchedule,
         {
@@ -964,6 +964,8 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     assert.equal(result.settled, 1);
     assert.equal(result.pending, 0);
     assert.equal(settledAmounts[0]?.id, "income-schedule:sched-13:2026-12-20");
+    // The 13º teaches nothing: no learned rule may settle later salary.
+    assert.deepEqual(rules, []);
   });
 
   it("abbreviated payroll credit creates the 13º income with no 13º schedule", async () => {
@@ -1027,6 +1029,98 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     assert.equal(settledAmounts.length, 1);
     const status = await service.status("user-1");
     assert.equal(status.pending.length, 0);
+  });
+
+  it("confirming the 13º resolves only it: no propagation, no learned rule", async () => {
+    const pendingPayroll = (id: string, amount: string, date: string): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description: "TED C SAL P/ C CORRENTE - DOCTO: 000001",
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "credit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled, rules } = setup({
+      schedules: [salarySchedule],
+      candidates: [],
+      seedMatches: [
+        pendingPayroll("pay-dec-15", "1500.00", "2026-12-15"),
+        pendingPayroll("pay-nov-23", "3100.00", "2026-11-23"),
+        pendingPayroll("pay-dec-03", "3050.00", "2026-12-03"),
+      ],
+    });
+    const result = await service.confirm(
+      "pay-dec-15",
+      ["income-schedule:thirteenth-inferred:2026-12-15"],
+      "user-1",
+    );
+    // Only the confirmed 13º settled; equal pending payroll credits (the
+    // salary payments around it) stay waiting for their own decision.
+    assert.deepEqual(settled, ["income-schedule:thirteenth-inferred:2026-12-15"]);
+    assert.deepEqual(result.pending.map((match) => match.id).sort(), ["pay-dec-03", "pay-nov-23"]);
+    assert.deepEqual(rules, []);
+  });
+
+  it("naming a payroll credit as 13º resolves only it and teaches nothing", async () => {
+    const pendingPayroll = (id: string, amount: string, date: string): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description: "TED C SAL P/ C CORRENTE - DOCTO: 000002",
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "credit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled, rules, matches } = setup({
+      seedMatches: [
+        pendingPayroll("pay-13", "1500.00", "2026-12-15"),
+        pendingPayroll("pay-salary", "3100.00", "2026-12-20"),
+      ],
+    });
+    const result = await service.confirmNamed("pay-13", "13º salário", "user-1");
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 1);
+    assert.deepEqual(
+      result.pending.map((match) => match.id),
+      ["pay-salary"],
+    );
+    assert.deepEqual(rules, []);
+    // No named-new marker: the next payroll credit must not auto-create
+    // another 13º under that name.
+    assert.deepEqual(matches.find((match) => match.id === "pay-13")?.candidates, []);
+  });
+
+  it("a legacy learned rule pointing at the 13º never settles the salary", async () => {
+    const { service, settledAmounts, rules } = setup({
+      schedules: [salarySchedule],
+      seedRules: [{ descriptionKey: "ted sal corrente", targetName: "13º salário" }],
+      debits: [
+        {
+          externalId: "sal-after-13",
+          description: "TED C SAL P/ C CORRENTE",
+          amount: 3100,
+          date: "2026-12-20",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.deepEqual(settledAmounts, [
+      { id: "income-schedule:sched-salary:2026-12-20", amount: 3100, date: "2026-12-20" },
+    ]);
+    assert.deepEqual(rules, []);
   });
 
   it("random pix recebido does not auto-settle an expected payday", async () => {
