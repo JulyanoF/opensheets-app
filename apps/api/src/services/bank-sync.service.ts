@@ -6,12 +6,20 @@ import {
   bankSyncLookbackDays,
   bankSyncToleranceDays,
   decideBankSyncMatch,
+  type IncomeSchedule,
+  type IncomeScheduleSlot,
+  incomeScheduleExpectedDates,
+  incomeScheduleSlots,
+  incomeScheduleSplitRatio,
+  isThirteenthCredit,
+  isVacationCredit,
 } from "@openmonetis/domain/bank-sync";
 import type {
   BankCardBill,
   BankSyncCandidate,
   BankSyncMatch,
   ConnectBankSyncInput,
+  SaveIncomeScheduleInput,
 } from "@openmonetis/validators/bank-sync";
 import { badRequest, notFound } from "../utils/errors";
 
@@ -32,8 +40,21 @@ export type BankSyncMatchRecord = {
   amount: string;
   date: Date;
   status: string;
+  direction: string;
   candidates: unknown[];
   matchedName: string | null;
+};
+
+export type IncomeScheduleRecord = {
+  id: string;
+  userId: string;
+  name: string;
+  kind: string;
+  ruleType: string;
+  days: number[];
+  months: number[];
+  expectedAmount: string | null;
+  personId: string | null;
 };
 
 export type BankSyncRepository = {
@@ -71,6 +92,7 @@ export type BankSyncRepository = {
     amount: string;
     date: Date;
     status: string;
+    direction: string;
     candidates: unknown[];
     matchedName: string | null;
   }): Promise<BankSyncMatchRecord | null>;
@@ -83,6 +105,14 @@ export type BankSyncRepository = {
   ): Promise<BankSyncMatchRecord | null>;
   upsertCardExpenses(userId: string, expenses: BankCardExpenseInput[]): Promise<void>;
   listCardExpenses(userId: string, limit: number): Promise<BankCardExpenseRecord[]>;
+  listIncomeSchedules(userId: string): Promise<IncomeScheduleRecord[]>;
+  insertIncomeSchedule(data: Omit<IncomeScheduleRecord, "id">): Promise<IncomeScheduleRecord>;
+  updateIncomeSchedule(
+    userId: string,
+    id: string,
+    data: Omit<IncomeScheduleRecord, "id" | "userId">,
+  ): Promise<IncomeScheduleRecord | null>;
+  deleteIncomeSchedule(userId: string, id: string): Promise<boolean>;
 };
 
 export type BankCardExpenseInput = {
@@ -138,6 +168,8 @@ type Candidate = BankSyncCandidate & {
   kind: BankSyncCandidateKind;
   alreadySettled?: boolean;
   settledDate?: string | null;
+  /** Expected payday from a "dias de pagamento" schedule; settling creates the income. */
+  scheduleSlot?: IncomeScheduleSlot;
 };
 
 export type BankSyncTransactions = {
@@ -338,12 +370,92 @@ export function createBankSyncService(
     return migrated;
   }
 
+  function toSchedule(record: IncomeScheduleRecord): IncomeSchedule {
+    return {
+      id: record.id,
+      name: record.name,
+      kind: record.kind === "thirteenth" ? "thirteenth" : "salary",
+      ruleType: record.ruleType === "business_day" ? "business_day" : "fixed_days",
+      days: record.days,
+      months: record.months,
+      expectedAmount: record.expectedAmount === null ? null : Number(record.expectedAmount),
+      personId: record.personId,
+    };
+  }
+
+  function presentSchedule(record: IncomeScheduleRecord, today: string) {
+    const schedule = toSchedule(record);
+    const horizon = shiftDate(today, 400);
+    const next =
+      incomeScheduleExpectedDates(schedule, today, horizon).find((date) => date >= today) ?? null;
+    return { ...schedule, nextExpectedDate: next };
+  }
+
+  /** Slot keys already paid by an earlier credit, from matched names "Nome · YYYY-MM-DD". */
+  async function fulfilledSlotKeys(userId: string) {
+    const done = await repository.listMatches(userId, ["auto", "confirmed"], 500);
+    const keys = new Set<string>();
+    for (const match of done) {
+      for (const part of (match.matchedName ?? "").split(" + ")) {
+        const found = part.match(/^(.*) · (\d{4}-\d{2}-\d{2})$/);
+        if (found) keys.add(`${found[1]}|${found[2]}`);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * Expected-payday candidates for a credit: schedules filtered by kind
+   * (13º description only links 13º parcels, salary never links a 13º slot),
+   * skipping slots already paid or already created as a lançamento by hand.
+   */
+  function slotCandidates(
+    schedules: IncomeScheduleRecord[],
+    creditDate: string,
+    description: string,
+    existing: Candidate[],
+    fulfilled: Set<string>,
+  ): Candidate[] {
+    const thirteenth = isThirteenthCredit(description);
+    const slots = incomeScheduleSlots(
+      schedules
+        .map(toSchedule)
+        .filter((schedule) =>
+          thirteenth ? schedule.kind === "thirteenth" : schedule.kind === "salary",
+        ),
+      creditDate,
+    );
+    return slots
+      .filter((slot) => !fulfilled.has(`${slot.name}|${slot.expectedDate}`))
+      .filter(
+        (slot) =>
+          !existing.some(
+            (candidate) =>
+              candidate.kind === "income" &&
+              normalizeSearch(candidate.name) === normalizeSearch(slot.name) &&
+              (candidate.dueDate ?? candidate.purchaseDate) === slot.expectedDate,
+          ),
+      )
+      .map((slot) => ({
+        id: `income-schedule:${slot.scheduleId}:${slot.expectedDate}`,
+        name: slot.name,
+        amount: slot.expectedAmount ?? 0,
+        dueDate: slot.expectedDate,
+        purchaseDate: slot.expectedDate,
+        kind: "income" as const,
+        recordId: null,
+        recurringRuleId: null,
+        scheduleSlot: slot,
+      }));
+  }
+
   async function status(userId: string) {
-    const [storedConnection, pending, recent, cardExpenses] = await Promise.all([
+    const [storedConnection, pending, recent, cardExpenses, schedules] = await Promise.all([
       repository.getConnection(userId),
       repository.listMatches(userId, ["pending"], 50),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
       repository.listCardExpenses(userId, 600),
+      repository.listIncomeSchedules(userId),
     ]);
     const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
     return {
@@ -354,6 +466,7 @@ export function createBankSyncService(
       pending: pending.map(present),
       recent: recent.map(present),
       cardBills: groupCardBills(cardExpenses),
+      incomeSchedules: schedules.map((schedule) => presentSchedule(schedule, toDateString(now()))),
     };
   }
 
@@ -424,6 +537,8 @@ export function createBankSyncService(
       );
       const fresh = debits.filter((debit) => !known.has(debit.externalId));
       const candidates = fresh.length ? await transactions.listUnpaid(userId, month) : [];
+      const schedules = fresh.length ? await repository.listIncomeSchedules(userId) : [];
+      const fulfilled = fresh.length ? await fulfilledSlotKeys(userId) : new Set<string>();
       const rules = new Map(
         (await repository.listRules(userId)).map((rule) => [rule.descriptionKey, rule.targetName]),
       );
@@ -431,12 +546,58 @@ export function createBankSyncService(
       let settled = 0;
       let pending = 0;
       for (const debit of fresh.sort((a, b) => a.date.localeCompare(b.date))) {
-        const available = candidates.filter((candidate) => !reserved.has(candidate.id));
-        const decision = decideBankSyncMatch(
-          debit,
-          available,
-          rules.get(bankSyncDescriptionKey(debit.description)),
+        const slots =
+          debit.direction === "credit"
+            ? slotCandidates(schedules, debit.date, debit.description, candidates, fulfilled)
+            : [];
+        const available = [...candidates, ...slots].filter(
+          (candidate) => !reserved.has(candidate.id),
         );
+        // Férias / bigger-than-usual credit: probably two paydays in one.
+        // Never guess the split; offer the next slots to divide or pick one.
+        const splitSlots = slots.filter((candidate) => {
+          const expected = candidate.scheduleSlot?.expectedAmount;
+          return (
+            isVacationCredit(debit.description) ||
+            (expected !== null &&
+              expected !== undefined &&
+              debit.amount > expected * incomeScheduleSplitRatio)
+          );
+        });
+        const sameSchedule = splitSlots
+          .filter(
+            (candidate) =>
+              candidate.scheduleSlot?.scheduleId === splitSlots[0]?.scheduleSlot?.scheduleId,
+          )
+          .sort((a, b) => a.purchaseDate.localeCompare(b.purchaseDate))
+          .slice(0, 2);
+        if (debit.direction === "credit" && sameSchedule.length >= 2) {
+          pending += 1;
+          await repository.insertMatch(
+            matchData(
+              userId,
+              debit,
+              "pending",
+              sameSchedule.slice(0, 4).map(publicCandidate),
+              null,
+            ),
+          );
+          continue;
+        }
+        const learned = rules.get(bankSyncDescriptionKey(debit.description));
+        let decision = decideBankSyncMatch(debit, available, learned);
+        // A random Pix recebido must not auto-settle an expected payday:
+        // slot auto-settle needs a salary-like description or a learned link.
+        if (
+          decision.automatic &&
+          decision.suggested?.scheduleSlot &&
+          decision.reason !== "learned" &&
+          !/salario|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|ferias|13|decimo/.test(
+            normalizeSearch(debit.description),
+          )
+        ) {
+          decision = { ...decision, automatic: false, suggested: null, status: "multiple" };
+        }
         if (decision.automatic && decision.suggested) {
           const matched = decision.suggested;
           try {
@@ -445,39 +606,24 @@ export function createBankSyncService(
             // One entry refusing settlement must not abort the whole reading:
             // leave it for manual confirmation and keep processing the rest.
             pending += 1;
-            const {
-              recordId: _r,
-              recurringRuleId: _rr,
-              kind: _k,
-              alreadySettled: _as,
-              settledDate: _sd,
-              ...candidate
-            } = matched;
-            await repository.insertMatch(matchData(userId, debit, "pending", [candidate], null));
+            await repository.insertMatch(
+              matchData(userId, debit, "pending", [publicCandidate(matched)], null),
+            );
             continue;
           }
           reserved.add(matched.id);
+          if (matched.scheduleSlot)
+            fulfilled.add(`${matched.name}|${matched.scheduleSlot.expectedDate}`);
           settled += 1;
           await repository.upsertRule(
             userId,
             bankSyncDescriptionKey(debit.description),
             matched.name,
           );
-          await repository.insertMatch(matchData(userId, debit, "auto", [], matched.name));
+          await repository.insertMatch(matchData(userId, debit, "auto", [], matchedLabel(matched)));
         } else if (decision.candidates.length) {
           pending += 1;
-          const optionsForUser = decision.candidates
-            .slice(0, 5)
-            .map(
-              ({
-                recordId: _r,
-                recurringRuleId: _rr,
-                kind: _k,
-                alreadySettled: _as,
-                settledDate: _sd,
-                ...candidate
-              }) => candidate,
-            );
+          const optionsForUser = decision.candidates.slice(0, 5).map(publicCandidate);
           await repository.insertMatch(matchData(userId, debit, "pending", optionsForUser, null));
         } else {
           await repository.insertMatch(matchData(userId, debit, "ignored", [], null));
@@ -509,50 +655,106 @@ export function createBankSyncService(
     const match = await repository.findMatch(userId, matchId);
     if (!match || match.status !== "pending")
       throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
-    const suggestedIds = new Set(
-      (match.candidates as BankSyncCandidate[]).map((candidate) => candidate.id),
-    );
-    const candidates = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
-    const suggestedKinds = new Set(
-      candidates.filter((candidate) => suggestedIds.has(candidate.id)).map((c) => c.kind),
-    );
+    const existing = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
+    const slots =
+      match.direction === "credit"
+        ? slotCandidates(
+            await repository.listIncomeSchedules(userId),
+            toDateString(match.date),
+            match.description,
+            existing,
+            await fulfilledSlotKeys(userId),
+          )
+        : [];
     const term = normalizeSearch(search ?? "");
-    const options = candidates
-      .filter((candidate) => !suggestedKinds.size || suggestedKinds.has(candidate.kind))
+    const options = [...existing, ...slots]
+      .filter((candidate) =>
+        match.direction === "credit" ? candidate.kind === "income" : candidate.kind !== "income",
+      )
       .filter((candidate) => !term || normalizeSearch(candidate.name).includes(term))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
       .slice(0, 50)
-      .map(
-        ({
-          recordId: _r,
-          recurringRuleId: _rr,
-          kind: _k,
-          alreadySettled: _as,
-          settledDate: _sd,
-          ...candidate
-        }) => candidate,
-      );
+      .map(publicCandidate);
     return { options };
   }
 
-  async function confirm(matchId: string, candidateId: string, userId: string) {
+  async function confirm(
+    matchId: string,
+    candidateIds: string[],
+    userId: string,
+    splitAmounts?: number[],
+  ) {
     const match = await repository.findMatch(userId, matchId);
     if (!match || match.status !== "pending")
       throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
-    const candidates = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
-    const candidate = candidates.find((entry) => entry.id === candidateId);
-    if (!candidate) throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
-    await transactions.settle(
-      userId,
-      candidate,
-      toDateString(match.date),
-      Math.abs(Number(match.amount)),
-    );
-    await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), candidate.name);
+    const existing = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
+    const slots =
+      match.direction === "credit"
+        ? slotCandidates(
+            await repository.listIncomeSchedules(userId),
+            toDateString(match.date),
+            match.description,
+            existing,
+            await fulfilledSlotKeys(userId),
+          )
+        : [];
+    const pool = [...existing, ...slots];
+    const chosen = candidateIds.map((candidateId) => {
+      const candidate = pool.find((entry) => entry.id === candidateId);
+      if (!candidate) throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
+      return candidate;
+    });
+    const total = Math.abs(Number(match.amount));
+    const amounts = splitAmounts?.length
+      ? splitAmounts
+      : chosen.length === 1
+        ? [total]
+        : defaultSplitAmounts(chosen, total);
+    if (
+      amounts.length !== chosen.length ||
+      Math.abs(amounts.reduce((sum, value) => sum + value, 0) - total) > 0.01
+    ) {
+      throw badRequest(
+        "A divisão precisa somar o valor que entrou no banco.",
+        "BANK_SYNC_INVALID_SPLIT",
+      );
+    }
+    for (const [index, candidate] of chosen.entries()) {
+      await transactions.settle(userId, candidate, toDateString(match.date), amounts[index]);
+    }
+    await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), chosen[0].name);
     await repository.updateMatch(userId, matchId, {
       status: "confirmed",
-      matchedName: candidate.name,
+      matchedName: chosen.map(matchedLabel).join(" + ").slice(0, 160),
     });
+    return status(userId);
+  }
+
+  async function saveIncomeSchedule(input: SaveIncomeScheduleInput, userId: string, id?: string) {
+    const data = {
+      name: input.name,
+      kind: input.kind,
+      ruleType: input.ruleType,
+      days: [...new Set(input.days)].sort((a, b) => a - b),
+      months: [...new Set(input.months)].sort((a, b) => a - b),
+      expectedAmount:
+        input.expectedAmount === null || input.expectedAmount === undefined
+          ? null
+          : input.expectedAmount.toFixed(2),
+      personId: input.personId ?? null,
+    };
+    if (id) {
+      const updated = await repository.updateIncomeSchedule(userId, id, data);
+      if (!updated) throw notFound("Income schedule not found", "INCOME_SCHEDULE_NOT_FOUND");
+    } else {
+      await repository.insertIncomeSchedule({ userId, ...data });
+    }
+    return status(userId);
+  }
+
+  async function deleteIncomeSchedule(id: string, userId: string) {
+    const removed = await repository.deleteIncomeSchedule(userId, id);
+    if (!removed) throw notFound("Income schedule not found", "INCOME_SCHEDULE_NOT_FOUND");
     return status(userId);
   }
 
@@ -567,7 +769,17 @@ export function createBankSyncService(
     return status(userId);
   }
 
-  return { status, connect, sync, options: listOptions, confirm, ignore, disconnect };
+  return {
+    status,
+    connect,
+    sync,
+    options: listOptions,
+    confirm,
+    ignore,
+    disconnect,
+    saveIncomeSchedule,
+    deleteIncomeSchedule,
+  };
 }
 
 /** Group card purchases by bill, newest bill first, capped for the mobile list. */
@@ -608,6 +820,41 @@ function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
     .slice(0, 6);
 }
 
+function publicCandidate(candidate: Candidate): BankSyncCandidate {
+  return {
+    id: candidate.id,
+    name: candidate.name,
+    amount: candidate.amount,
+    dueDate: candidate.dueDate,
+    purchaseDate: candidate.purchaseDate,
+    kind: candidate.kind,
+  };
+}
+
+/** Slot matches keep the expected date so the slot is never paid twice. */
+function matchedLabel(candidate: Candidate) {
+  return candidate.scheduleSlot
+    ? `${candidate.name} · ${candidate.scheduleSlot.expectedDate}`
+    : candidate.name;
+}
+
+/** Split default: expected amount per payday, remainder on the last one. */
+function defaultSplitAmounts(chosen: Candidate[], total: number) {
+  const expected = chosen.map((candidate) => candidate.scheduleSlot?.expectedAmount ?? null);
+  if (expected.every((value) => value !== null)) {
+    const amounts = expected as number[];
+    const rest = Math.round((total - amounts.reduce((sum, value) => sum + value, 0)) * 100) / 100;
+    amounts[amounts.length - 1] = Math.round((amounts[amounts.length - 1] + rest) * 100) / 100;
+    if (amounts.every((value) => value > 0)) return amounts;
+  }
+  const each = Math.floor((total / chosen.length) * 100) / 100;
+  return chosen.map((_, index) =>
+    index === chosen.length - 1
+      ? Math.round((total - each * (chosen.length - 1)) * 100) / 100
+      : each,
+  );
+}
+
 function matchData(
   userId: string,
   debit: BankDebit,
@@ -622,6 +869,7 @@ function matchData(
     amount: debit.amount.toFixed(2),
     date: new Date(`${debit.date}T12:00:00.000Z`),
     status,
+    direction: debit.direction ?? "debit",
     candidates,
     matchedName,
   };
@@ -634,6 +882,7 @@ function present(record: BankSyncMatchRecord): BankSyncMatch {
     amount: Math.abs(Number(record.amount)),
     date: toDateString(record.date),
     status: record.status as BankSyncMatch["status"],
+    direction: record.direction === "credit" ? "credit" : "debit",
     candidates: record.candidates as BankSyncCandidate[],
     matchedName: record.matchedName,
   };

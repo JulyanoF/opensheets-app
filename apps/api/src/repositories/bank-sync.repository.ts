@@ -1,5 +1,6 @@
 import {
   bankCardExpenses,
+  bankIncomeSchedules,
   bankSyncConnections,
   bankSyncMatches,
   bankSyncRules,
@@ -97,6 +98,7 @@ export const bankSyncRepository: BankSyncRepository = {
           amount: data.amount,
           date: data.date,
           status: data.status,
+          direction: data.direction,
           candidates: data.candidates,
           matchedName: data.matchedName,
         },
@@ -145,6 +147,32 @@ export const bankSyncRepository: BankSyncRepository = {
       .where(eq(bankCardExpenses.userId, userId))
       .orderBy(desc(bankCardExpenses.date), desc(bankCardExpenses.createdAt))
       .limit(limit);
+  },
+  async listIncomeSchedules(userId) {
+    return db
+      .select()
+      .from(bankIncomeSchedules)
+      .where(eq(bankIncomeSchedules.userId, userId))
+      .orderBy(bankIncomeSchedules.createdAt);
+  },
+  async insertIncomeSchedule(data) {
+    const [row] = await db.insert(bankIncomeSchedules).values(data).returning();
+    return row;
+  },
+  async updateIncomeSchedule(userId, id, data) {
+    const [row] = await db
+      .update(bankIncomeSchedules)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(bankIncomeSchedules.userId, userId), eq(bankIncomeSchedules.id, id)))
+      .returning();
+    return row ?? null;
+  },
+  async deleteIncomeSchedule(userId, id) {
+    const rows = await db
+      .delete(bankIncomeSchedules)
+      .where(and(eq(bankIncomeSchedules.userId, userId), eq(bankIncomeSchedules.id, id)))
+      .returning({ id: bankIncomeSchedules.id });
+    return rows.length > 0;
   },
   async updateMatch(userId, id, data) {
     const [row] = await db

@@ -6,6 +6,7 @@ import {
   BankSyncStatusSchema,
   ConfirmBankSyncMatchInputSchema,
   ConnectBankSyncInputSchema,
+  SaveIncomeScheduleInputSchema,
   SyncBankSyncInputSchema,
 } from "@openmonetis/validators/bank-sync";
 import type { createBankSyncService } from "../services/bank-sync.service";
@@ -129,8 +130,10 @@ export function createBankSyncRoute(service: BankSyncService) {
         ok(
           await service.confirm(
             c.req.valid("param").id,
-            c.req.valid("json").candidateId,
+            c.req.valid("json").candidateIds ??
+              (c.req.valid("json").candidateId ? [c.req.valid("json").candidateId as string] : []),
             c.get("userId"),
+            c.req.valid("json").splitAmounts,
           ),
         ),
         200,
@@ -145,6 +148,59 @@ export function createBankSyncRoute(service: BankSyncService) {
       responses: statusResponse,
     }),
     async (c) => c.json(ok(await service.ignore(c.req.valid("param").id, c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "post",
+      path: "/income-schedules",
+      tags: ["Bank sync"],
+      request: {
+        body: {
+          required: true,
+          content: { "application/json": { schema: SaveIncomeScheduleInputSchema } },
+        },
+      },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(ok(await service.saveIncomeSchedule(c.req.valid("json"), c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "put",
+      path: "/income-schedules/{id}",
+      tags: ["Bank sync"],
+      request: {
+        params: idParams,
+        body: {
+          required: true,
+          content: { "application/json": { schema: SaveIncomeScheduleInputSchema } },
+        },
+      },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(
+        ok(
+          await service.saveIncomeSchedule(
+            c.req.valid("json"),
+            c.get("userId"),
+            c.req.valid("param").id,
+          ),
+        ),
+        200,
+      ),
+  );
+  route.openapi(
+    createRoute({
+      method: "delete",
+      path: "/income-schedules/{id}",
+      tags: ["Bank sync"],
+      request: { params: idParams },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(ok(await service.deleteIncomeSchedule(c.req.valid("param").id, c.get("userId"))), 200),
   );
   route.openapi(
     createRoute({ method: "delete", path: "/", tags: ["Bank sync"], responses: statusResponse }),

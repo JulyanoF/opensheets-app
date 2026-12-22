@@ -3246,6 +3246,7 @@ export const bankSyncMatches = pgTable(
     amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
     date: date("date", { mode: "date" }).notNull(),
     status: varchar("status", { length: 20 }).notNull().default("pending"),
+    direction: varchar("direction", { length: 10 }).notNull().default("debit"),
     candidates: jsonb("candidates").$type<unknown[]>().notNull().default([]),
     matchedName: varchar("matched_name", { length: 160 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -3314,5 +3315,41 @@ export const bankCardExpenses = pgTable(
     uniqueIndex("bank_card_expenses_user_external_unique").on(table.userId, table.externalId),
     index("bank_card_expenses_user_bill_idx").on(table.userId, table.billKey, table.date.desc()),
     check("bank_card_expenses_status_check", sql`${table.status} in ('posted', 'pending')`),
+  ],
+);
+
+/**
+ * Income payment schedule ("dias de pagamento"): fixed days (5 e 20) or the
+ * nth business day (quinto dia útil), for salary or 13º parcels (months
+ * restricted). Lets a bank credit link to the right expected date — including
+ * férias adiantadas split across two paydays — without a hand-made lançamento.
+ */
+export const bankIncomeSchedules = pgTable(
+  "bank_income_schedules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 160 }).notNull(),
+    kind: varchar("kind", { length: 20 }).notNull().default("salary"),
+    ruleType: varchar("rule_type", { length: 20 }).notNull().default("fixed_days"),
+    days: jsonb("days").$type<number[]>().notNull(),
+    months: jsonb("months").$type<number[]>().notNull().default([]),
+    expectedAmount: numeric("expected_amount", { precision: 12, scale: 2 }),
+    personId: uuid("person_id").references(() => people.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index("bank_income_schedules_user_idx").on(table.userId),
+    check("bank_income_schedules_kind_check", sql`${table.kind} in ('salary', 'thirteenth')`),
+    check(
+      "bank_income_schedules_rule_type_check",
+      sql`${table.ruleType} in ('fixed_days', 'business_day')`,
+    ),
   ],
 );

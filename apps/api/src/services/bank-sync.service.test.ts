@@ -6,12 +6,27 @@ import {
   createBankSyncService,
 } from "./bank-sync.service";
 
-function setup(options: { failSettleFor?: string } = {}) {
+function setup(
+  options: {
+    failSettleFor?: string;
+    debits?: Array<{
+      externalId: string;
+      description: string;
+      amount: number;
+      date: string;
+      direction?: "debit" | "credit";
+    }>;
+    schedules?: Array<Record<string, unknown>>;
+  } = {},
+) {
   const matches: BankSyncMatchRecord[] = [];
   let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
   const settled: string[] = [];
   const rules: Array<{ descriptionKey: string; targetName: string }> = [];
   const cardExpenses: Array<Record<string, unknown> & { externalId: string }> = [];
+  const schedules: Array<Record<string, unknown> & { id: string }> = (options.schedules ??
+    []) as never;
+  const settledAmounts: Array<{ id: string; amount: number; date: string }> = [];
   const repository: BankSyncRepository = {
     async getConnection() {
       return connection ? { ...connection, lastSyncAt: null, lastError: null } : null;
@@ -70,6 +85,26 @@ function setup(options: { failSettleFor?: string } = {}) {
     async listCardExpenses() {
       return cardExpenses as never;
     },
+    async listIncomeSchedules() {
+      return schedules as never;
+    },
+    async insertIncomeSchedule(data) {
+      const record = { ...data, id: `schedule-${schedules.length + 1}` };
+      schedules.push(record as never);
+      return record as never;
+    },
+    async updateIncomeSchedule(_userId, id, data) {
+      const record = schedules.find((entry) => entry.id === id);
+      if (!record) return null;
+      Object.assign(record, data);
+      return record as never;
+    },
+    async deleteIncomeSchedule(_userId, id) {
+      const index = schedules.findIndex((entry) => entry.id === id);
+      if (index < 0) return false;
+      schedules.splice(index, 1);
+      return true;
+    },
     async updateMatch(_userId, id, data) {
       const match = matches.find((entry) => entry.id === id);
       if (!match) return null;
@@ -124,9 +159,10 @@ function setup(options: { failSettleFor?: string } = {}) {
           },
         ];
       },
-      async settle(_userId, candidate) {
+      async settle(_userId, candidate, date, amount) {
         if (candidate.id === options.failSettleFor) throw new Error("Invalid settlement");
         settled.push(candidate.id);
+        settledAmounts.push({ id: candidate.id, amount, date });
       },
     },
     {
@@ -161,7 +197,7 @@ function setup(options: { failSettleFor?: string } = {}) {
                 billDueDate: "2027-01-20",
               },
             ],
-            debits: [
+            debits: options.debits ?? [
               {
                 externalId: "tx-1",
                 description: "PAGAMENTO ENERGIA ELETRICA",
@@ -180,6 +216,8 @@ function setup(options: { failSettleFor?: string } = {}) {
     service,
     matches,
     settled,
+    settledAmounts,
+    schedules,
     rules,
     getConnection: () => connection,
     setConnection: (value: typeof connection) => {
@@ -221,7 +259,7 @@ describe("bank sync service", () => {
     assert.equal(status.cardBills[1]?.expenses[0]?.installmentNumber, 2);
     assert.equal(status.cardBills[1]?.expenses[0]?.totalInstallments, 6);
 
-    const confirmed = await service.confirm(status.pending[0]!.id, "b", "user-1");
+    const confirmed = await service.confirm(status.pending[0]!.id, ["b"], "user-1");
     assert.equal(confirmed.pending.length, 0);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "b"]);
   });
@@ -244,7 +282,7 @@ describe("bank sync service", () => {
     const all = await service.options(pending.id, "user-1");
     assert.ok(all.options.some((option) => option.id === "a"));
     assert.ok(all.options.some((option) => option.id === "c"));
-    const confirmed = await service.confirm(pending.id, "c", "user-1");
+    const confirmed = await service.confirm(pending.id, ["c"], "user-1");
     assert.equal(confirmed.pending.length, 0);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "c"]);
     assert.ok(rules.some((rule) => rule.targetName === "Internet"));
@@ -322,5 +360,156 @@ describe("bank sync manual month", () => {
     assert.equal(december.pending, 1);
     assert.equal(matches.length, before);
     await assert.rejects(() => service.sync("user-1", "2027-01"), /mês atual/);
+  });
+});
+
+const salarySchedule = {
+  id: "sched-salary",
+  userId: "user-1",
+  name: "Salário Julyano",
+  kind: "salary",
+  ruleType: "fixed_days",
+  days: [5, 20],
+  months: [],
+  expectedAmount: "3000.00",
+  personId: null,
+};
+
+describe("bank sync income schedules (dias de pagamento)", () => {
+  it("salary credit on day 5 links to the expected payday and creates the income", async () => {
+    const { service, settledAmounts } = setup({
+      schedules: [salarySchedule],
+      debits: [
+        {
+          externalId: "sal-1",
+          description: "CREDITO SALARIO NEXT",
+          amount: 3100.55,
+          date: "2026-12-05",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.deepEqual(settledAmounts, [
+      { id: "income-schedule:sched-salary:2026-12-05", amount: 3100.55, date: "2026-12-05" },
+    ]);
+    const status = await service.status("user-1");
+    assert.equal(status.incomeSchedules[0]?.nextExpectedDate, "2027-01-05");
+    assert.equal(status.recent[0]?.matchedName, "Salário Julyano · 2026-12-05");
+    assert.equal(status.recent[0]?.direction, "credit");
+  });
+
+  it("férias credit bigger than usual asks to split across the next two paydays", async () => {
+    const { service, settledAmounts } = setup({
+      schedules: [salarySchedule],
+      debits: [
+        {
+          externalId: "ferias-1",
+          description: "ADIANTAMENTO FERIAS",
+          amount: 6200,
+          date: "2027-01-02",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 1);
+    const status = await service.status("user-1");
+    assert.deepEqual(
+      status.pending[0]?.candidates.map((candidate) => candidate.dueDate),
+      ["2027-01-05", "2027-01-20"],
+    );
+    const confirmed = await service.confirm(
+      status.pending[0]!.id,
+      status.pending[0]!.candidates.map((candidate) => candidate.id),
+      "user-1",
+    );
+    assert.equal(confirmed.pending.length, 0);
+    // Expected 3000 on the first payday, remainder on the second.
+    assert.deepEqual(
+      settledAmounts.map((entry) => entry.amount),
+      [3000, 3200],
+    );
+  });
+
+  it("13º credit links the thirteenth parcel, not the salary payday", async () => {
+    const { service, settledAmounts } = setup({
+      schedules: [
+        salarySchedule,
+        {
+          ...salarySchedule,
+          id: "sched-13",
+          name: "13º Julyano",
+          kind: "thirteenth",
+          days: [20],
+          months: [11, 12],
+          expectedAmount: "1500.00",
+        },
+      ],
+      debits: [
+        {
+          externalId: "decimo-1",
+          description: "CREDITO 13 SALARIO",
+          amount: 1480,
+          date: "2026-12-20",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(settledAmounts[0]?.id, "income-schedule:sched-13:2026-12-20");
+  });
+
+  it("random pix recebido does not auto-settle an expected payday", async () => {
+    const { service } = setup({
+      schedules: [salarySchedule],
+      debits: [
+        {
+          externalId: "pix-1",
+          description: "PIX RECEBIDO FULANO",
+          amount: 3000,
+          date: "2026-12-05",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 1);
+  });
+
+  it("saves a fifth-business-day schedule and reports the next expected date", async () => {
+    const { service } = setup({ debits: [] });
+    const status = await service.saveIncomeSchedule(
+      {
+        name: "Salário Bárbara",
+        kind: "salary",
+        ruleType: "business_day",
+        days: [5],
+        months: [],
+        expectedAmount: 3200,
+        personId: null,
+      },
+      "user-1",
+    );
+    assert.equal(status.incomeSchedules.length, 1);
+    assert.equal(status.incomeSchedules[0]?.nextExpectedDate, "2027-01-07");
+    const removed = await service.deleteIncomeSchedule(status.incomeSchedules[0]!.id, "user-1");
+    assert.equal(removed.incomeSchedules.length, 0);
   });
 });

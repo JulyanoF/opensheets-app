@@ -29,6 +29,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   gastos que a compõem (descrição, data, parcela quando houver e compras ainda em aberto).
   Pagamento da fatura e estornos não entram como gasto.
 
+- Dias de pagamento (receitas): em Ajustes → Integrações → Banco conectado dá para cadastrar
+  quando cada receita cai — dias fixos (ex.: 5 e 20), dia útil do mês (ex.: quinto dia útil) ou
+  as parcelas do 13º nos seus meses — com valor esperado e pessoa opcionais. O crédito do
+  banco vincula na data esperada certa e cria a receita já recebida com o valor real, mesmo sem
+  lançamento criado à mão; crédito maior que o esperado ou de férias pede confirmação e pode
+  ser dividido entre os dois próximos dias de pagamento, e o 13º só vincula nas suas parcelas.
 - Conta compartilhada: um segundo login pode ser vinculado como membro e passa a ver, criar,
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes
   próprios. O vínculo é feito em Ajustes → Integrações com código de uso único válido por 24 horas (revogável), ou pelo operador com `pnpm db:shared-account`;

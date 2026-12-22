@@ -3,6 +3,7 @@ import type {
   BankSyncResult,
   BankSyncStatus,
   ConnectBankSyncInput,
+  SaveIncomeScheduleInput,
 } from "@openmonetis/validators/bank-sync";
 import { requestApi } from "@/lib/api-client";
 
@@ -29,11 +30,29 @@ export function getBankSyncMatchOptions(id: string, search: string) {
   const query = search.trim() ? `?q=${encodeURIComponent(search.trim())}` : "";
   return request<BankSyncMatchOptions>(`/bank-sync/matches/${id}/options${query}`);
 }
-export function confirmBankSyncMatch(id: string, candidateId: string) {
+export function confirmBankSyncMatch(
+  id: string,
+  candidateId: string | string[],
+  splitAmounts?: number[],
+) {
   return request<BankSyncStatus>(`/bank-sync/matches/${id}/confirm`, {
     method: "POST",
-    body: JSON.stringify({ candidateId }),
+    body: JSON.stringify(
+      Array.isArray(candidateId) ? { candidateIds: candidateId, splitAmounts } : { candidateId },
+    ),
   });
+}
+export function saveIncomeSchedule(input: SaveIncomeScheduleInput, id?: string) {
+  return request<BankSyncStatus>(
+    id ? `/bank-sync/income-schedules/${id}` : "/bank-sync/income-schedules",
+    {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+export function deleteIncomeSchedule(id: string) {
+  return request<BankSyncStatus>(`/bank-sync/income-schedules/${id}`, { method: "DELETE" });
 }
 export function ignoreBankSyncMatch(id: string) {
   return request<BankSyncStatus>(`/bank-sync/matches/${id}/ignore`, { method: "POST" });

@@ -379,6 +379,13 @@
       "when": 1797948175528,
       "tag": "0053_bank_card_expenses",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797948687966,
+      "tag": "0054_bank_income_schedules",
+      "breakpoints": true
     }
   ]
 }

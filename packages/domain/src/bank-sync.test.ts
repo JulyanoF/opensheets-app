@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { bankSyncDescriptionKey, decideBankSyncMatch } from "./bank-sync";
+import {
+  bankSyncDescriptionKey,
+  decideBankSyncMatch,
+  incomeScheduleExpectedDates,
+} from "./bank-sync";
 
 const candidate = (
   id: string,
@@ -320,5 +324,50 @@ describe("decideBankSyncMatch already baixado in December", () => {
     );
     assert.equal(d.automatic, true);
     assert.equal(d.suggested?.id, "apto-dez");
+  });
+});
+
+describe("income schedule expected dates", () => {
+  const base = {
+    id: "s1",
+    name: "Salário",
+    kind: "salary" as const,
+    ruleType: "fixed_days" as const,
+    days: [5, 20],
+    months: [],
+    expectedAmount: 3000,
+    personId: null,
+  };
+  it("fixed days 5 and 20 every month", () => {
+    assert.deepEqual(incomeScheduleExpectedDates(base, "2026-12-01", "2027-01-31"), [
+      "2026-12-05",
+      "2026-12-20",
+      "2027-01-05",
+      "2027-01-20",
+    ]);
+  });
+  it("fifth business day skips weekends", () => {
+    assert.deepEqual(
+      incomeScheduleExpectedDates(
+        { ...base, ruleType: "business_day", days: [5] },
+        "2027-01-01",
+        "2027-01-31",
+      ),
+      ["2027-01-07"],
+    );
+  });
+  it("thirteenth only in its parcel months, day clamped to month end", () => {
+    assert.deepEqual(
+      incomeScheduleExpectedDates(
+        { ...base, kind: "thirteenth", days: [30], months: [11, 12] },
+        "2026-10-01",
+        "2027-02-28",
+      ),
+      ["2026-11-30", "2026-12-30"],
+    );
+    assert.deepEqual(
+      incomeScheduleExpectedDates({ ...base, days: [31] }, "2027-02-01", "2027-02-28"),
+      ["2027-02-28"],
+    );
   });
 });

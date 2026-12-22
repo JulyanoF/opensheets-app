@@ -48,10 +48,132 @@ export type BankSyncDecision<T extends BankSyncMatchCandidate> = {
     | "none";
 };
 
+/**
+ * Income payment schedule ("dias de pagamento"): when salary/13º is expected,
+ * so a bank credit can be linked to the right expected date even when the
+ * user never created the income lançamento by hand. Fixed days (5 and 20) or
+ * the nth business day of the month (quinto dia útil). Thirteenth salary is
+ * the same schedule restricted to its parcel months (e.g. November/December).
+ */
+export const incomeScheduleKinds = ["salary", "thirteenth"] as const;
+export type IncomeScheduleKind = (typeof incomeScheduleKinds)[number];
+export const incomeScheduleRuleTypes = ["fixed_days", "business_day"] as const;
+export type IncomeScheduleRuleType = (typeof incomeScheduleRuleTypes)[number];
+
+export type IncomeSchedule = {
+  id: string;
+  name: string;
+  kind: IncomeScheduleKind;
+  ruleType: IncomeScheduleRuleType;
+  /** Fixed days of month (1-31), or [nth] for business_day (1-23). */
+  days: number[];
+  /** Months the schedule applies to (1-12); empty = every month. */
+  months: number[];
+  expectedAmount: number | null;
+  personId: string | null;
+};
+
+export type IncomeScheduleSlot = {
+  scheduleId: string;
+  name: string;
+  kind: IncomeScheduleKind;
+  expectedDate: string;
+  expectedAmount: number | null;
+  personId: string | null;
+};
+
+/** A credit this much above the expected amount is probably two payments in one (férias). */
+export const incomeScheduleSplitRatio = 1.4;
+
+function pad(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function monthDates(year: number, month: number, schedule: IncomeSchedule): string[] {
+  if (schedule.months.length && !schedule.months.includes(month)) return [];
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (schedule.ruleType === "business_day") {
+    const nth = schedule.days[0] ?? 1;
+    let seen = 0;
+    for (let day = 1; day <= lastDay; day += 1) {
+      const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+      if (weekday === 0 || weekday === 6) continue;
+      seen += 1;
+      if (seen === nth) return [`${year}-${pad(month)}-${pad(day)}`];
+    }
+    return [];
+  }
+  return [...new Set(schedule.days.map((day) => Math.min(day, lastDay)))]
+    .sort((a, b) => a - b)
+    .map((day) => `${year}-${pad(month)}-${pad(day)}`);
+}
+
+/** Expected payment dates of a schedule inside [from, to] (inclusive, YYYY-MM-DD). */
+export function incomeScheduleExpectedDates(
+  schedule: IncomeSchedule,
+  from: string,
+  to: string,
+): string[] {
+  const dates: string[] = [];
+  const [fromYear, fromMonth] = from.split("-").map(Number);
+  const [toYear, toMonth] = to.split("-").map(Number);
+  for (
+    let cursor = Date.UTC(fromYear, fromMonth - 1, 1);
+    cursor <= Date.UTC(toYear, toMonth - 1, 1);
+    cursor = Date.UTC(new Date(cursor).getUTCFullYear(), new Date(cursor).getUTCMonth() + 1, 1)
+  ) {
+    const date = new Date(cursor);
+    for (const expected of monthDates(date.getUTCFullYear(), date.getUTCMonth() + 1, schedule)) {
+      if (expected >= from && expected <= to) dates.push(expected);
+    }
+  }
+  return dates;
+}
+
+/**
+ * Slots a credit on `creditDate` could pay: up to 10 days late, or paid early
+ * (férias adianta o pagamento) up to 45 days before the expected date, so the
+ * next two paydays are both offered for splitting one bigger credit.
+ */
+export function incomeScheduleSlots(
+  schedules: readonly IncomeSchedule[],
+  creditDate: string,
+): IncomeScheduleSlot[] {
+  const shift = (days: number) => {
+    const date = new Date(`${creditDate}T00:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+  return schedules.flatMap((schedule) =>
+    incomeScheduleExpectedDates(schedule, shift(-bankSyncToleranceDays), shift(45)).map(
+      (expectedDate) => ({
+        scheduleId: schedule.id,
+        name: schedule.name,
+        kind: schedule.kind,
+        expectedDate,
+        expectedAmount: schedule.expectedAmount,
+        personId: schedule.personId,
+      }),
+    ),
+  );
+}
+
 const invoicePattern = /fatura|cartao|cartão|credito|crédito/;
 const transferPattern = /transfer|pix|caixa|debito automatico|débito automático|apartamento/;
 const incomePattern =
   /salario|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|credito em conta|ted recebida|pix recebido/;
+const thirteenthPattern = /13|decimo terceiro|gratificacao natalina/;
+const vacationPattern = /ferias|adiantamento/;
+
+/** Credit description says it is the 13º (two parcels at year end). */
+export function isThirteenthCredit(description: string) {
+  return thirteenthPattern.test(normalize(description));
+}
+
+/** Credit description says férias/adiantamento: next payday may not come. */
+export function isVacationCredit(description: string) {
+  return vacationPattern.test(normalize(description));
+}
 
 function normalize(value: string) {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");

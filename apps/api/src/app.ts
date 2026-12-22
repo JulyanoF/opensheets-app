@@ -471,7 +471,42 @@ const bankSyncRoute = createBankSyncRoute(
         );
       },
       async settle(userId, candidate, date, amount) {
-        if (candidate.recurringRuleId) {
+        if (candidate.scheduleSlot) {
+          // Expected payday with no hand-made lançamento: create the income
+          // already received, in the expected month, with the real amount.
+          const personId =
+            candidate.scheduleSlot.personId ??
+            (await peopleRepository.findAdminByUserId(userId))?.id;
+          if (!personId) throw new Error("Person not found for income schedule");
+          const created = await transactionsService.createTransaction({
+            userId,
+            type: "income",
+            condition: "single",
+            paymentMethod: "bank_transfer",
+            name: candidate.name,
+            amount,
+            purchaseDate: candidate.scheduleSlot.expectedDate,
+            dueDate: candidate.scheduleSlot.expectedDate,
+            settledDate: date,
+            isSettled: true,
+            personId,
+            note:
+              candidate.scheduleSlot.kind === "thirteenth"
+                ? "13º vinculado pelo extrato do banco"
+                : "Receita vinculada pelo extrato do banco (dias de pagamento)",
+          });
+          // Record the real received amount as settled, so later readings
+          // never treat this income as still waiting for its real value.
+          if (created.recordId) {
+            await transactionsService.settleTransactions(
+              [created.recordId],
+              userId,
+              true,
+              date,
+              amount,
+            );
+          }
+        } else if (candidate.recurringRuleId) {
           await transactionsService.settleRecurringOccurrence(
             candidate.recurringRuleId,
             candidate.purchaseDate,

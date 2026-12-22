@@ -1,4 +1,4 @@
-import type { BankSyncMatch } from "@openmonetis/validators/bank-sync";
+import type { BankIncomeSchedule, BankSyncMatch } from "@openmonetis/validators/bank-sync";
 import { useQuery } from "@tanstack/react-query";
 import { Landmark, LoaderCircle, RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -7,12 +7,15 @@ import { SettingsSection } from "@/components/settings-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { peopleQueryOptions } from "@/features/people/people.queries";
 import { formatCurrency } from "@/lib/money-presentation";
 import {
   useConfirmBankSyncMatchMutation,
   useConnectBankSyncMutation,
+  useDeleteIncomeScheduleMutation,
   useDisconnectBankSyncMutation,
   useIgnoreBankSyncMatchMutation,
+  useSaveIncomeScheduleMutation,
   useSyncBankMutation,
 } from "../bank-sync.mutations";
 import { bankSyncMatchOptionsQueryOptions, bankSyncQueryOptions } from "../bank-sync.queries";
@@ -197,6 +200,8 @@ export function BankSyncSettings() {
           </>
         )}
 
+        <IncomeSchedules schedules={status?.incomeSchedules ?? []} run={run} />
+
         {status?.pending.length ? (
           <div className="grid gap-3">
             <h3 className="font-medium text-sm">Pagamentos aguardando confirmação</h3>
@@ -206,10 +211,12 @@ export function BankSyncSettings() {
                 match={match}
                 confirming={confirm.isPending}
                 ignoring={ignore.isPending}
-                onConfirm={(candidateId) =>
+                onConfirm={(candidateId: string | string[]) =>
                   run(
                     () => confirm.mutateAsync({ id: match.id, candidateId }),
-                    "Lançamento marcado como pago.",
+                    match.direction === "credit"
+                      ? "Receita vinculada."
+                      : "Lançamento marcado como pago.",
                   )
                 }
                 onIgnore={() => run(() => ignore.mutateAsync(match.id), "Pagamento ignorado.")}
@@ -286,7 +293,7 @@ function PendingMatch({
   match: BankSyncMatch;
   confirming: boolean;
   ignoring: boolean;
-  onConfirm: (candidateId: string) => void;
+  onConfirm: (candidateId: string | string[]) => void;
   onIgnore: () => void;
 }) {
   const [choosingOther, setChoosingOther] = useState(false);
@@ -300,7 +307,11 @@ function PendingMatch({
         <strong>{formatCurrency(match.amount)}</strong> em{" "}
         {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")} — {match.description}
       </p>
-      <p className="text-muted-foreground text-sm">Qual lançamento foi esse pagamento?</p>
+      <p className="text-muted-foreground text-sm">
+        {match.direction === "credit"
+          ? "Qual receita foi essa entrada? Se adiantou dois pagamentos (férias), divida entre os dois dias."
+          : "Qual lançamento foi esse pagamento?"}
+      </p>
       <div className="flex flex-wrap gap-2">
         {match.candidates.map((candidate) => (
           <Button
@@ -310,8 +321,21 @@ function PendingMatch({
             onClick={() => onConfirm(candidate.id)}
           >
             {candidate.name}
+            {candidate.dueDate
+              ? ` · ${new Date(`${candidate.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
+              : ""}
           </Button>
         ))}
+        {match.direction === "credit" && match.candidates.length >= 2 ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={confirming}
+            onClick={() => onConfirm(match.candidates.slice(0, 2).map((candidate) => candidate.id))}
+          >
+            Dividir entre os dois dias
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="outline"
@@ -364,6 +388,248 @@ function PendingMatch({
           )}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+const selectClassName =
+  "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+function parseNumberList(value: string) {
+  return value
+    .split(/[\s,;]+/)
+    .map((part) => Number(part))
+    .filter((part) => Number.isInteger(part) && part > 0);
+}
+
+function scheduleSummary(schedule: BankIncomeSchedule) {
+  const rule =
+    schedule.ruleType === "business_day"
+      ? `${schedule.days[0]}º dia útil`
+      : `dia${schedule.days.length > 1 ? "s" : ""} ${schedule.days.join(" e ")}`;
+  const months = schedule.months.length ? ` · meses ${schedule.months.join(", ")}` : "";
+  const next = schedule.nextExpectedDate
+    ? ` · próximo ${new Date(`${schedule.nextExpectedDate}T12:00:00`).toLocaleDateString("pt-BR")}`
+    : "";
+  return `${schedule.kind === "thirteenth" ? "13º" : "Salário"} · ${rule}${months}${next}`;
+}
+
+/**
+ * "Dias de pagamento": cadastra quando a receita cai (dia 5 e 20, quinto dia
+ * útil, parcelas do 13º) para o crédito do banco vincular na data certa,
+ * inclusive férias adiantadas divididas entre dois dias.
+ */
+function IncomeSchedules({
+  schedules,
+  run,
+}: {
+  schedules: BankIncomeSchedule[];
+  run: (action: () => Promise<unknown>, success: string) => Promise<void>;
+}) {
+  const people = useQuery(peopleQueryOptions());
+  const save = useSaveIncomeScheduleMutation();
+  const remove = useDeleteIncomeScheduleMutation();
+  const [editingId, setEditingId] = useState<string | undefined>(undefined);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"salary" | "thirteenth">("salary");
+  const [ruleType, setRuleType] = useState<"fixed_days" | "business_day">("fixed_days");
+  const [days, setDays] = useState("5, 20");
+  const [months, setMonths] = useState("11, 12");
+  const [expectedAmount, setExpectedAmount] = useState("");
+  const [personId, setPersonId] = useState("");
+
+  function edit(schedule: BankIncomeSchedule) {
+    setEditingId(schedule.id);
+    setName(schedule.name);
+    setKind(schedule.kind);
+    setRuleType(schedule.ruleType);
+    setDays(schedule.days.join(", "));
+    setMonths(schedule.months.join(", ") || "11, 12");
+    setExpectedAmount(schedule.expectedAmount ? String(schedule.expectedAmount) : "");
+    setPersonId(schedule.personId ?? "");
+  }
+
+  function reset() {
+    setEditingId(undefined);
+    setName("");
+    setKind("salary");
+    setRuleType("fixed_days");
+    setDays("5, 20");
+    setMonths("11, 12");
+    setExpectedAmount("");
+    setPersonId("");
+  }
+
+  const parsedDays = parseNumberList(days);
+  const valid =
+    name.trim().length > 0 &&
+    parsedDays.length > 0 &&
+    (ruleType === "fixed_days" || parsedDays.length === 1);
+
+  return (
+    <div className="grid gap-3 rounded-lg border p-3">
+      <div className="grid gap-1">
+        <h3 className="font-medium text-sm">Dias de pagamento (receitas)</h3>
+        <p className="text-muted-foreground text-sm">
+          Cadastre quando cada receita cai — dia 5 e 20, quinto dia útil ou as parcelas do 13º. O
+          crédito do banco vincula na data certa, mesmo sem lançamento criado à mão. Férias que
+          adiantam o pagamento podem ser divididas entre os dois dias.
+        </p>
+      </div>
+      {schedules.length ? (
+        <div className="grid gap-2">
+          {schedules.map((schedule) => (
+            <div
+              key={schedule.id}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2"
+            >
+              <span className="min-w-0 text-sm">
+                <strong>{schedule.name}</strong>
+                <span className="block text-muted-foreground text-xs">
+                  {scheduleSummary(schedule)}
+                  {schedule.expectedAmount
+                    ? ` · esperado ${formatCurrency(schedule.expectedAmount)}`
+                    : ""}
+                </span>
+              </span>
+              <span className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => edit(schedule)}>
+                  Editar
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={remove.isPending}
+                  onClick={() =>
+                    run(() => remove.mutateAsync(schedule.id), "Dia de pagamento removido.")
+                  }
+                >
+                  Remover
+                </Button>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="grid gap-3">
+        <div className="grid gap-1.5">
+          <Label htmlFor="income-schedule-name">Nome da receita</Label>
+          <Input
+            id="income-schedule-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Ex.: Salário Julyano"
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="income-schedule-kind">Tipo</Label>
+            <select
+              id="income-schedule-kind"
+              className={selectClassName}
+              value={kind}
+              onChange={(event) => setKind(event.target.value as "salary" | "thirteenth")}
+            >
+              <option value="salary">Salário / receita mensal</option>
+              <option value="thirteenth">13º (duas parcelas)</option>
+            </select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="income-schedule-rule">Regra do dia</Label>
+            <select
+              id="income-schedule-rule"
+              className={selectClassName}
+              value={ruleType}
+              onChange={(event) => setRuleType(event.target.value as "fixed_days" | "business_day")}
+            >
+              <option value="fixed_days">Dias fixos do mês</option>
+              <option value="business_day">Dia útil do mês</option>
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="income-schedule-days">
+              {ruleType === "business_day" ? "Qual dia útil (ex.: 5)" : "Dias (ex.: 5, 20)"}
+            </Label>
+            <Input
+              id="income-schedule-days"
+              value={days}
+              onChange={(event) => setDays(event.target.value)}
+              inputMode="numeric"
+            />
+          </div>
+          {kind === "thirteenth" ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="income-schedule-months">Meses das parcelas (ex.: 11, 12)</Label>
+              <Input
+                id="income-schedule-months"
+                value={months}
+                onChange={(event) => setMonths(event.target.value)}
+                inputMode="numeric"
+              />
+            </div>
+          ) : null}
+          <div className="grid gap-1.5">
+            <Label htmlFor="income-schedule-amount">Valor esperado (opcional)</Label>
+            <Input
+              id="income-schedule-amount"
+              value={expectedAmount}
+              onChange={(event) => setExpectedAmount(event.target.value)}
+              inputMode="decimal"
+              placeholder="Ex.: 3000"
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="income-schedule-person">Pessoa (opcional)</Label>
+            <select
+              id="income-schedule-person"
+              className={selectClassName}
+              value={personId}
+              onChange={(event) => setPersonId(event.target.value)}
+            >
+              <option value="">Conta principal</option>
+              {(people.data ?? []).map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={save.isPending || !valid}
+            onClick={() =>
+              run(async () => {
+                await save.mutateAsync({
+                  id: editingId,
+                  input: {
+                    name: name.trim(),
+                    kind,
+                    ruleType,
+                    days: parsedDays,
+                    months: kind === "thirteenth" ? parseNumberList(months) : [],
+                    expectedAmount: expectedAmount
+                      ? Number(expectedAmount.replace(",", "."))
+                      : null,
+                    personId: personId || null,
+                  },
+                });
+                reset();
+              }, "Dia de pagamento salvo.")
+            }
+          >
+            {save.isPending ? <LoaderCircle className="animate-spin" /> : null}
+            {editingId ? "Salvar alterações" : "Cadastrar dia de pagamento"}
+          </Button>
+          {editingId ? (
+            <Button variant="outline" onClick={reset}>
+              Cancelar edição
+            </Button>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

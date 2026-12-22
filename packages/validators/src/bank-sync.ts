@@ -15,6 +15,7 @@ export const BankSyncCandidateSchema = z.object({
   amount: z.number(),
   dueDate: z.string().nullable(),
   purchaseDate: z.string(),
+  kind: z.enum(["expense", "invoice", "transfer", "income"]).optional(),
 });
 export type BankSyncCandidate = z.infer<typeof BankSyncCandidateSchema>;
 
@@ -24,6 +25,7 @@ export const BankSyncMatchSchema = z.object({
   amount: z.number(),
   date: z.string(),
   status: z.enum(["pending", "auto", "confirmed", "ignored"]),
+  direction: z.enum(["debit", "credit"]).default("debit"),
   candidates: z.array(BankSyncCandidateSchema),
   matchedName: z.string().nullable(),
 });
@@ -58,7 +60,21 @@ export const BankSyncStatusSchema = z.object({
   pending: z.array(BankSyncMatchSchema),
   recent: z.array(BankSyncMatchSchema),
   cardBills: z.array(BankCardBillSchema),
+  incomeSchedules: z.array(
+    z.object({
+      id: z.string().uuid(),
+      name: z.string(),
+      kind: z.enum(["salary", "thirteenth"]),
+      ruleType: z.enum(["fixed_days", "business_day"]),
+      days: z.array(z.number().int()),
+      months: z.array(z.number().int()),
+      expectedAmount: z.number().nullable(),
+      personId: z.string().uuid().nullable(),
+      nextExpectedDate: z.string().nullable(),
+    }),
+  ),
 });
+export type BankIncomeSchedule = z.infer<typeof BankSyncStatusSchema>["incomeSchedules"][number];
 export type BankSyncStatus = z.infer<typeof BankSyncStatusSchema>;
 
 export const SyncBankSyncInputSchema = z
@@ -87,6 +103,34 @@ export const BankSyncMatchOptionsSchema = z.object({
 export type BankSyncMatchOptions = z.infer<typeof BankSyncMatchOptionsSchema>;
 
 export const ConfirmBankSyncMatchInputSchema = z
-  .object({ candidateId: z.string().min(1).max(300) })
+  .object({
+    candidateId: z.string().min(1).max(300).optional(),
+    /** Split one credit across two expected paydays (férias adiantadas). */
+    candidateIds: z.array(z.string().min(1).max(300)).min(1).max(4).optional(),
+    splitAmounts: z.array(z.number().positive().multipleOf(0.01)).max(4).optional(),
+  })
+  .refine((value) => value.candidateId || value.candidateIds?.length, {
+    message: "candidateId or candidateIds is required",
+  })
   .openapi("ConfirmBankSyncMatchInput");
 export type ConfirmBankSyncMatchInput = z.infer<typeof ConfirmBankSyncMatchInputSchema>;
+
+/** "Dias de pagamento": fixed days (5 e 20) or nth business day (quinto dia útil). */
+export const SaveIncomeScheduleInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    kind: z.enum(["salary", "thirteenth"]).default("salary"),
+    ruleType: z.enum(["fixed_days", "business_day"]),
+    days: z.array(z.number().int().min(1).max(31)).min(1).max(4),
+    months: z.array(z.number().int().min(1).max(12)).max(12).default([]),
+    expectedAmount: z.number().positive().multipleOf(0.01).nullable().optional(),
+    personId: z.string().uuid().nullable().optional(),
+  })
+  .refine((value) => value.ruleType !== "business_day" || value.days.length === 1, {
+    message: "business_day takes a single nth day",
+  })
+  .refine((value) => value.ruleType !== "business_day" || (value.days[0] ?? 99) <= 23, {
+    message: "business day must be between 1 and 23",
+  })
+  .openapi("SaveIncomeScheduleInput");
+export type SaveIncomeScheduleInput = z.infer<typeof SaveIncomeScheduleInputSchema>;
