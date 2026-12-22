@@ -584,4 +584,25 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     const removed = await service.deleteIncomeSchedule(status.incomeSchedules[0]!.id, "user-1");
     assert.equal(removed.incomeSchedules.length, 0);
   });
+
+  it("statement entry shows how the expense came in the bank statement", async () => {
+    const { service } = setup();
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const found = await service.statementEntry("user-1", {
+      name: "Energia",
+      amount: 150,
+      date: "2026-12-20",
+    });
+    assert.equal(found.entry?.description, "PAGAMENTO ENERGIA ELETRICA");
+    assert.equal(found.entry?.status, "auto");
+    const missing = await service.statementEntry("user-1", {
+      name: "Energia",
+      amount: 150,
+      date: "2026-11-20",
+    });
+    assert.equal(missing.entry, null);
+  });
 });

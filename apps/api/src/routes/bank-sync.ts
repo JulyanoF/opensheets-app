@@ -3,6 +3,8 @@ import { ok } from "@openmonetis/shared/api";
 import {
   BankCardBillForTransactionSchema,
   BankCardBillQuerySchema,
+  BankStatementEntryForTransactionSchema,
+  BankStatementEntryQuerySchema,
   BankSyncMatchOptionsSchema,
   BankSyncResultSchema,
   BankSyncStatusSchema,
@@ -57,6 +59,17 @@ const cardBillResponse = {
   },
   ...errors,
 } as const;
+const statementEntryResponse = {
+  200: {
+    description: "Bank statement entry behind one settled lançamento",
+    content: {
+      "application/json": {
+        schema: z.object({ data: BankStatementEntryForTransactionSchema, error: z.null() }),
+      },
+    },
+  },
+  ...errors,
+} as const;
 const idParams = z.object({ id: z.string().uuid() });
 const optionsResponse = {
   200: {
@@ -86,6 +99,17 @@ export function createBankSyncRoute(service: BankSyncService) {
       responses: cardBillResponse,
     }),
     async (c) => c.json(ok(await service.cardBill(c.get("userId"), c.req.valid("query"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "get",
+      path: "/statement-entry",
+      tags: ["Bank sync"],
+      request: { query: BankStatementEntryQuerySchema },
+      responses: statementEntryResponse,
+    }),
+    async (c) =>
+      c.json(ok(await service.statementEntry(c.get("userId"), c.req.valid("query"))), 200),
   );
   route.openapi(
     createRoute({

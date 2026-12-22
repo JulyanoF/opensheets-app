@@ -17,6 +17,7 @@ import {
 import type {
   BankCardBill,
   BankCardBillQuery,
+  BankStatementEntryQuery,
   BankSyncCandidate,
   BankSyncMatch,
   ConnectBankSyncInput,
@@ -527,6 +528,38 @@ export function createBankSyncService(
     return { bill: best && best.score > 0 && best.score > (second?.score ?? 0) ? best.bill : null };
   }
 
+  /**
+   * How this lançamento came in the bank statement (descrição como vem no
+   * extrato), shown as observation in its detail so the user can see what
+   * it was linked to. Identified by matched name + settlement date, with
+   * the settled amount breaking ties (split credits keep the full amount).
+   */
+  async function statementEntry(userId: string, query: BankStatementEntryQuery) {
+    const matches = await repository.listMatches(userId, ["auto", "confirmed"], 600);
+    const name = normalizeSearch(query.name);
+    const named = matches.filter((match) => {
+      if (!match.matchedName || toDateString(match.date) !== query.date) return false;
+      return match.matchedName
+        .split(" + ")
+        .some(
+          (part) => normalizeSearch(part) === name || normalizeSearch(part).startsWith(`${name} `),
+        );
+    });
+    const exact = named.filter(
+      (match) => Math.abs(Math.abs(Number(match.amount)) - query.amount) < 0.005,
+    );
+    const found = exact[0] ?? (named.length === 1 ? named[0] : null);
+    if (!found) return { entry: null };
+    return {
+      entry: {
+        description: found.description,
+        amount: Math.abs(Number(found.amount)),
+        date: toDateString(found.date),
+        status: found.status as "auto" | "confirmed",
+      },
+    };
+  }
+
   async function connect(input: ConnectBankSyncInput, userId: string) {
     await repository.upsertConnection({
       userId,
@@ -829,6 +862,7 @@ export function createBankSyncService(
   return {
     status,
     cardBill,
+    statementEntry,
     connect,
     sync,
     options: listOptions,

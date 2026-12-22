@@ -269,11 +269,29 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     );
 
   // Learned link: this description was confirmed for that lançamento before.
+  // It only settles alone when the amount is plausible for that lançamento:
+  // a generic "Transferência enviada pelo Pix <próprio nome>" learned once
+  // must not auto-settle Vivo (expected R$ 38) with a R$ 70 Pix to himself.
+  // Variable bills identified in the description (Copel) may swing more;
+  // placeholder/invoice amounts are dynamic by design. Otherwise the
+  // learned entry is offered for confirmation instead of guessed.
   if (learnedTargetName) {
     const learned = inWindow.filter(
       (candidate) => normalize(candidate.name) === normalize(learnedTargetName),
     );
-    if (learned.length === 1) return decision("single", true, learned[0], learned, "learned");
+    if (learned.length === 1) {
+      const [only] = learned;
+      const expected = Math.abs(only.amount);
+      const plausible =
+        direction === "credit" ||
+        expected <= 1 ||
+        only.kind === "invoice" ||
+        Math.abs(expected - target.amount) <= expected * bankSyncApproximateToleranceRatio ||
+        (getDescriptionSimilarity(target.description, only.name) > 0 &&
+          Math.abs(expected - target.amount) <= expected * 0.6);
+      if (plausible) return decision("single", true, only, learned, "learned");
+      return decision("multiple", false, null, learned, "ambiguous");
+    }
     if (learned.length > 1) return decision("multiple", false, null, learned, "ambiguous");
   }
 

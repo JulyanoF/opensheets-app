@@ -89,6 +89,29 @@ export const BankCardBillForTransactionSchema = z.object({
 });
 export type BankCardBillForTransaction = z.infer<typeof BankCardBillForTransactionSchema>;
 
+/** The settled lançamento the user opened; the API finds its bank statement entry. */
+export const BankStatementEntryQuerySchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  amount: z.coerce.number().positive(),
+  date: z.iso.date(),
+});
+export type BankStatementEntryQuery = z.infer<typeof BankStatementEntryQuerySchema>;
+
+/** How the expense came in the bank statement, shown as observation in the lançamento. */
+export const BankStatementEntryForTransactionSchema = z.object({
+  entry: z
+    .object({
+      description: z.string(),
+      amount: z.number(),
+      date: z.string(),
+      status: z.enum(["auto", "confirmed"]),
+    })
+    .nullable(),
+});
+export type BankStatementEntryForTransaction = z.infer<
+  typeof BankStatementEntryForTransactionSchema
+>;
+
 export type BankIncomeSchedule = z.infer<typeof BankSyncStatusSchema>["incomeSchedules"][number];
 export type BankSyncStatus = z.infer<typeof BankSyncStatusSchema>;
 

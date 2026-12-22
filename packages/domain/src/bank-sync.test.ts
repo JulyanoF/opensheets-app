@@ -102,6 +102,24 @@ describe("decideBankSyncMatch", () => {
     assert.equal(d.reason, "learned");
   });
 
+  it("learned generic Pix does not auto-settle Vivo with implausible amount", () => {
+    // Real case: Pix de R$ 70 para ele mesmo casou sozinho com Vivo Julyano
+    // (esperado R$ 38) por regra aprendida genérica; o boleto real de R$ 38
+    // depois foi parar no mês seguinte.
+    const d = decideBankSyncMatch(
+      {
+        amount: 70,
+        date: "2026-12-06",
+        description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+      },
+      [candidate("vivo", "Vivo Julyano", 38, "expense", "2026-12-20")],
+      "Vivo Julyano",
+    );
+    assert.equal(d.automatic, false);
+    assert.equal(d.status, "multiple");
+    assert.equal(d.candidates[0]?.id, "vivo");
+  });
+
   it("description key drops numbers", () => {
     assert.equal(bankSyncDescriptionKey("DEB AUTOMATICO COPEL 123456 789"), "deb automatico copel");
   });

@@ -9,6 +9,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Observação do vínculo no lançamento baixado pelo banco: o detalhe mostra **Como veio no
+  extrato** (descrição como vem no extrato, data, valor e se o vínculo foi automático ou
+  confirmado), para saber com qual movimentação o lançamento foi baixado.
+- Vínculo aprendido não baixa mais sozinho com valor implausível para o lançamento (ex.: Pix
+  genérico de R$ 70 para o próprio nome casando com a Vivo de R$ 38): nesses casos o
+  lançamento aprendido é oferecido para confirmação em vez de chutado.
+
 - Banco conectado (Meu Pluggy / Open Finance, somente leitura e sem custo para contas próprias):
   em Ajustes → Integrações o usuário conecta o banco, o extrato é lido ao abrir Lançamentos ou
   pelo botão **Ler extrato agora**, e pagamentos feitos no banco marcam o lançamento como pago

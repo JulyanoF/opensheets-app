@@ -1,6 +1,11 @@
 import type { TransactionOutput } from "@openmonetis/validators/transactions";
 import { queryOptions } from "@tanstack/react-query";
-import { getBankCardBill, getBankSyncMatchOptions, getBankSyncStatus } from "./bank-sync.api";
+import {
+  getBankCardBill,
+  getBankStatementEntry,
+  getBankSyncMatchOptions,
+  getBankSyncStatus,
+} from "./bank-sync.api";
 
 export const bankSyncKeys = { all: ["bank-sync"] as const };
 
@@ -35,5 +40,19 @@ export function bankCardBillQueryOptions(detail: TransactionOutput) {
     queryKey: [...bankSyncKeys.all, "card-bill", query] as const,
     queryFn: () => getBankCardBill(query),
     enabled,
+  });
+}
+
+/** Bank statement entry behind the settled lançamento being opened. */
+export function bankStatementEntryQueryOptions(detail: TransactionOutput) {
+  const query = {
+    name: detail.name,
+    amount: detail.settledAmount ?? 0,
+    date: detail.settledDate ?? "",
+  };
+  return queryOptions({
+    queryKey: [...bankSyncKeys.all, "statement-entry", query] as const,
+    queryFn: () => getBankStatementEntry(query),
+    enabled: Boolean(detail.settledAmount && detail.settledDate),
   });
 }

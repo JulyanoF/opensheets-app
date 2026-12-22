@@ -1,6 +1,8 @@
 import type {
   BankCardBillForTransaction,
   BankCardBillQuery,
+  BankStatementEntryForTransaction,
+  BankStatementEntryQuery,
   BankSyncMatchOptions,
   BankSyncResult,
   BankSyncStatus,
@@ -23,6 +25,16 @@ export function getBankCardBill(query: BankCardBillQuery) {
   if (query.personName) params.set("personName", query.personName);
   if (query.cardName) params.set("cardName", query.cardName);
   return request<BankCardBillForTransaction>(`/bank-sync/card-bill?${params.toString()}`);
+}
+export function getBankStatementEntry(query: BankStatementEntryQuery) {
+  const params = new URLSearchParams({
+    name: query.name,
+    amount: String(query.amount),
+    date: query.date,
+  });
+  return request<BankStatementEntryForTransaction>(
+    `/bank-sync/statement-entry?${params.toString()}`,
+  );
 }
 export function connectBankSync(input: ConnectBankSyncInput) {
   return request<BankSyncResult>("/bank-sync/connect", {
