@@ -392,21 +392,42 @@ export const pluggyGateway: BankSyncGateway = {
   },
 };
 
+/** The aggregator connector is not a bank and must never show as origin. */
+function isAggregatorName(value: string | null | undefined): boolean {
+  return /^(meu\s?pluggy|pluggy|open finance)$/i.test(value?.trim() ?? "");
+}
+
+/**
+ * Display name for an origin institution: aggregators become null (unknown
+ * origin, eligible for backfill) and long legal names collapse to the
+ * institution people recognise.
+ */
+function cleanInstitutionName(value: string | null | undefined): string | null {
+  const name = value?.trim();
+  if (!name || isAggregatorName(name)) return null;
+  if (/nu\s?pagamentos|nuconta/i.test(name)) return "Nubank";
+  if (/banco digital next/i.test(name)) return "Next";
+  return name
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .replace(/\s*-\s*institui[cç][aã]o de pagamento.*$/i, "")
+    .trim()
+    .slice(0, 160);
+}
+
 /** Institution behind an account; aggregator connectors are never a bank. */
 function institutionName(
   connectorName: string | null,
   account: { name?: string | null; marketingName?: string | null },
 ): string | null {
-  const connector = connectorName?.trim();
-  if (connector && !/^(meu\s?pluggy|pluggy|open finance)$/i.test(connector))
-    return connector.slice(0, 160);
+  const connector = cleanInstitutionName(connectorName);
+  if (connector) return connector;
   for (const value of [account.marketingName, account.name]) {
     const name = value?.trim();
     if (!name) continue;
     const tokens = identityTokens(name);
     // Generic product names ("Conta Corrente", "Mastercard Black") do not
     // identify an institution; showing the aggregator would be worse.
-    if (tokens.length) return name.slice(0, 160);
+    if (tokens.length) return cleanInstitutionName(name);
   }
   return null;
 }
@@ -663,7 +684,16 @@ export function createBankSyncService(
     const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
     let pending = initialPending;
     let recent = initialRecent;
-    const missingSource = [...pending, ...recent].filter((match) => !match.sourceBank);
+    // Rows synced before the institution was resolved stored the aggregator
+    // name itself as origin; that is missing data, not a bank. The display
+    // window is only the newest 50 pending, so backfill scans every pending
+    // row — otherwise older rows would keep the wrong origin forever.
+    const allPending = connection
+      ? await repository.listMatches(userId, ["pending"], 500)
+      : pending;
+    const missingSource = [...allPending, ...recent].filter(
+      (match) => !cleanInstitutionName(match.sourceBank),
+    );
     if (connection && missingSource.length && repository.updateMatchSources) {
       const signature = missingSource
         .map((match) => match.externalId)
@@ -689,11 +719,12 @@ export function createBankSyncService(
           const missingIds = new Set(missingSource.map((match) => match.externalId));
           await repository.updateMatchSources(
             userId,
-            read.debits.flatMap((debit) =>
-              debit.sourceBank && missingIds.has(debit.externalId)
-                ? [{ externalId: debit.externalId, sourceBank: debit.sourceBank }]
-                : [],
-            ),
+            read.debits.flatMap((debit) => {
+              const sourceBank = cleanInstitutionName(debit.sourceBank);
+              return sourceBank && missingIds.has(debit.externalId)
+                ? [{ externalId: debit.externalId, sourceBank }]
+                : [];
+            }),
           );
           [pending, recent] = await Promise.all([
             repository.listMatches(userId, ["pending"], 50),
@@ -742,7 +773,7 @@ export function createBankSyncService(
               date,
               description: match.description,
               direction: "debit",
-              sourceBank: match.sourceBank,
+              sourceBank: cleanInstitutionName(match.sourceBank),
             },
             candidatesByMonth.get(month) ?? [],
             rules.get(bankSyncDescriptionKey(match.description)),
@@ -754,7 +785,7 @@ export function createBankSyncService(
                 decision.suggested,
                 date,
                 Math.abs(Number(match.amount)),
-                match.sourceBank,
+                cleanInstitutionName(match.sourceBank),
               );
             } catch {
               continue;
@@ -965,9 +996,10 @@ export function createBankSyncService(
       // showing old rows without the bank until they are resolved.
       await repository.updateMatchSources?.(
         userId,
-        debits.flatMap((debit) =>
-          debit.sourceBank ? [{ externalId: debit.externalId, sourceBank: debit.sourceBank }] : [],
-        ),
+        debits.flatMap((debit) => {
+          const sourceBank = cleanInstitutionName(debit.sourceBank);
+          return sourceBank ? [{ externalId: debit.externalId, sourceBank }] : [];
+        }),
       );
       // Card purchases reach further back than the statement window (the
       // gateway already bounds them); only the manual month's end applies.
@@ -979,7 +1011,7 @@ export function createBankSyncService(
           cardExpenses.map((expense) => ({
             externalId: expense.externalId,
             cardName: expense.cardName,
-            sourceBank: expense.sourceBank ?? null,
+            sourceBank: cleanInstitutionName(expense.sourceBank),
             personId: matchOwnerPersonId(expense.ownerName, owners),
             description: expense.description,
             amount: expense.amount.toFixed(2),
@@ -1155,7 +1187,13 @@ export function createBankSyncService(
             statementDescription: debit.description,
           };
           try {
-            await transactions.settle(userId, named, debit.date, debit.amount, debit.sourceBank);
+            await transactions.settle(
+              userId,
+              named,
+              debit.date,
+              debit.amount,
+              cleanInstitutionName(debit.sourceBank),
+            );
             settled += 1;
             await repository.insertMatch(
               matchData(userId, debit, "auto", [namedNewMarker], learned),
@@ -1168,7 +1206,13 @@ export function createBankSyncService(
         if (decision.automatic && decision.suggested) {
           const matched = decision.suggested;
           try {
-            await transactions.settle(userId, matched, debit.date, debit.amount, debit.sourceBank);
+            await transactions.settle(
+              userId,
+              matched,
+              debit.date,
+              debit.amount,
+              cleanInstitutionName(debit.sourceBank),
+            );
           } catch {
             // One entry refusing settlement must not abort the whole reading:
             // leave it for manual confirmation and keep processing the rest.
@@ -1307,7 +1351,7 @@ export function createBankSyncService(
             },
             date,
             amount,
-            match.sourceBank,
+            cleanInstitutionName(match.sourceBank),
           );
           await repository.updateMatch(userId, match.id, {
             status: "confirmed",
@@ -1344,7 +1388,7 @@ export function createBankSyncService(
                 date,
                 description: match.description,
                 direction: match.direction === "credit" ? "credit" : "debit",
-                sourceBank: match.sourceBank,
+                sourceBank: cleanInstitutionName(match.sourceBank),
               },
               sameName,
               targetName,
@@ -1356,7 +1400,13 @@ export function createBankSyncService(
                 Math.abs(a.amount - amount) - Math.abs(b.amount - amount),
             )[0];
         if (!candidate) continue;
-        await transactions.settle(userId, candidate, date, amount, match.sourceBank);
+        await transactions.settle(
+          userId,
+          candidate,
+          date,
+          amount,
+          cleanInstitutionName(match.sourceBank),
+        );
         reserved.add(candidate.id);
         await repository.updateMatch(userId, match.id, {
           status: "confirmed",
@@ -1421,7 +1471,7 @@ export function createBankSyncService(
         candidate,
         toDateString(match.date),
         amounts[index],
-        match.sourceBank,
+        cleanInstitutionName(match.sourceBank),
       );
     }
     // A manually confirmed own-account transfer (legacy pending) settles the
@@ -1541,7 +1591,7 @@ export function createBankSyncService(
       },
       date,
       amount,
-      match.sourceBank,
+      cleanInstitutionName(match.sourceBank),
     );
     await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
     await repository.updateMatch(userId, matchId, {
@@ -1811,7 +1861,7 @@ function matchData(
     date: new Date(`${debit.date}T12:00:00.000Z`),
     status,
     direction: debit.direction ?? "debit",
-    sourceBank: debit.sourceBank ?? null,
+    sourceBank: cleanInstitutionName(debit.sourceBank),
     candidates,
     matchedName,
   };
@@ -1825,7 +1875,7 @@ function present(record: BankSyncMatchRecord): BankSyncMatch {
     date: toDateString(record.date),
     status: record.status as BankSyncMatch["status"],
     direction: record.direction === "credit" ? "credit" : "debit",
-    sourceBank: record.sourceBank ?? null,
+    sourceBank: cleanInstitutionName(record.sourceBank),
     candidates: record.candidates as BankSyncCandidate[],
     matchedName: record.matchedName,
   };

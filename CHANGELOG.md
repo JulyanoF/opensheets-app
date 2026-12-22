@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Banco de origem dos pagamentos aguardando confirmação: movimentações antigas que
+  gravaram o nome do agregador como origem são tratadas como origem faltante e recebem
+  a instituição real retroativamente ao abrir a sincronização, em todos os pendentes
+  (não só nos exibidos). O agregador nunca é mostrado como banco, e nomes jurídicos
+  longos da instituição são encurtados para o nome reconhecível.
 - Em conta compartilhada, a baixa pelo extrato escolhe a conta financeira pela instituição
   e pela pessoa do lançamento: duas pessoas com conta no mesmo banco não têm os valores
   baixados na conta uma da outra, e conta ambígua não é chutada.

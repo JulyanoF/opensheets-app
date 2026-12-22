@@ -1514,4 +1514,68 @@ describe("bank sync card bill payments and source backfill", () => {
     assert.equal(status.pending[0]?.sourceBank, "Banco Alfa");
     assert.equal(matches[0]?.sourceBank, "Banco Alfa");
   });
+
+  it("backfills pending rows that stored the aggregator name as origin", async () => {
+    const { service, matches } = setup({
+      seedMatches: [
+        {
+          id: "match-aggregator",
+          userId: "user-1",
+          externalId: "tx-aggregator",
+          description: "PIX RECEBIDO EMPRESA EXEMPLO",
+          amount: "1000.00",
+          date: new Date("2026-12-15T12:00:00.000Z"),
+          status: "pending",
+          direction: "credit",
+          sourceBank: "MeuPluggy",
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+      debits: [
+        {
+          externalId: "tx-aggregator",
+          description: "PIX RECEBIDO EMPRESA EXEMPLO",
+          amount: 1000,
+          date: "2026-12-15",
+          direction: "credit",
+          sourceBank: "Banco Digital Exemplo",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.pending[0]?.sourceBank, "Banco Digital Exemplo");
+    assert.equal(matches[0]?.sourceBank, "Banco Digital Exemplo");
+  });
+
+  it("never presents the aggregator as origin bank", async () => {
+    const { service } = setup({
+      seedMatches: [
+        {
+          id: "match-aggregator-only",
+          userId: "user-1",
+          externalId: "tx-unknown-origin",
+          description: "PIX RECEBIDO",
+          amount: "100.00",
+          date: new Date("2026-12-15T12:00:00.000Z"),
+          status: "pending",
+          direction: "credit",
+          sourceBank: "MeuPluggy",
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+      debits: [],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.pending[0]?.sourceBank, null);
+  });
 });
