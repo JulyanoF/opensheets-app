@@ -9,6 +9,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Cliente de consultas repete requisição com erro só uma vez, em vez do padrão
+  de três: um endpoint falhando não dispara mais quatro requisições em cascata
+  disputando a única conexão do pool por instância.
 - Busca de lançamento existente nos pagamentos aguardando confirmação não faz
   mais uma requisição por letra: as opções são buscadas uma vez e filtradas
   localmente com debounce enquanto digita.

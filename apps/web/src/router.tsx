@@ -19,7 +19,18 @@ export type RouterContext = {
 export function getRouter() {
   const router = createTanStackRouter({
     routeTree,
-    context: { queryClient: new QueryClient() } satisfies RouterContext,
+    context: {
+      queryClient: new QueryClient({
+        defaultOptions: {
+          queries: {
+            // Default is 3 retries: one failing endpoint (notifications,
+            // releases) fired 4 requests and queued behind the single
+            // pooled DB connection per instance, cascading 500s.
+            retry: 1,
+          },
+        },
+      }),
+    } satisfies RouterContext,
 
     scrollRestoration: true,
     defaultViewTransition: getNavigationViewTransition(),
