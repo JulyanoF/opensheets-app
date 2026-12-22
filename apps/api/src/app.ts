@@ -1,5 +1,6 @@
 import { OpenAPIHono, z } from "@hono/zod-openapi";
 import { aiDiagnosisTransactionsLimit } from "@openmonetis/domain/ai-data-sharing";
+import { selectBankSyncAccountId } from "@openmonetis/domain/bank-sync";
 import { addMonthsToPeriod } from "@openmonetis/domain/transactions";
 import { ok } from "@openmonetis/shared/api";
 import { ListTransactionsQuerySchema } from "@openmonetis/validators/transactions";
@@ -412,40 +413,22 @@ const inboxService = createInboxService(inboxRepository, {
   rulesRepository: inboxRulesRepository,
 });
 const inboxRoute = createInboxRoute(inboxService, { idempotency: idempotencyService });
-// Every bank movement belongs to the financial account of its origin bank:
-// match an existing account by institution name (accents/case/generic words
-// ignored) and create it on first sight, so a new connected bank never
-// leaves its entries account-less or on the wrong account.
-const bankAccountNameKey = (value: string) =>
-  value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(
-      /\b(banco|conta|corrente|pagamentos|pagamento|instituicao|financeira|s\.?a\.?)\b/g,
-      " ",
-    )
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .replace(/\s+/g, " ");
-async function resolveBankAccountId(userId: string, sourceBank?: string | null) {
+// Every bank movement belongs to the financial account of its origin bank
+// and person: in a shared account two people can hold accounts at the same
+// institution, so the entry person distinguishes them. A new connected bank
+// creates its account on first sight; an ambiguous same-bank account is
+// left unresolved instead of settling onto the other person's account.
+async function resolveBankAccountId(
+  userId: string,
+  sourceBank?: string | null,
+  personName?: string | null,
+) {
   const name = sourceBank?.trim().slice(0, 120);
-  // An aggregator connector is not a bank account.
   if (!name || /^(meu\s?pluggy|pluggy|open finance)$/i.test(name)) return undefined;
-  const key = bankAccountNameKey(name);
-  if (!key) return undefined;
-  const accounts = (await accountsRepository.listByUser(userId)).filter(
-    (account) => !account.isArchived,
-  );
-  const exact = accounts.find((account) => bankAccountNameKey(account.name) === key);
-  if (exact) return exact.id;
-  const contained = accounts
-    .filter((account) => {
-      const accountKey = bankAccountNameKey(account.name);
-      return accountKey && (key.includes(accountKey) || accountKey.includes(key));
-    })
-    .sort((a, b) => a.name.length - b.name.length);
-  if (contained[0]) return contained[0].id;
+  const accounts = await accountsRepository.listByUser(userId);
+  const selected = selectBankSyncAccountId(accounts, name, personName);
+  if (selected) return selected;
+  if (selected === null) return undefined;
   const created = await accountsService.create(
     {
       name,
@@ -537,7 +520,7 @@ const bankSyncRoute = createBankSyncRoute(
         return people.map((person) => ({ id: person.id, name: person.name }));
       },
       async settle(userId, candidate, date, amount, sourceBank) {
-        const accountId = await resolveBankAccountId(userId, sourceBank);
+        const accountId = await resolveBankAccountId(userId, sourceBank, candidate.personName);
         // A further partial/advance payment toward a card bill accumulates
         // on the same entry instead of replacing the sum already paid.
         const effectiveAmount =

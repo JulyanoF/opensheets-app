@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Em conta compartilhada, a baixa pelo extrato escolhe a conta financeira pela instituição
+  e pela pessoa do lançamento: duas pessoas com conta no mesmo banco não têm os valores
+  baixados na conta uma da outra, e conta ambígua não é chutada.
+
 - Vínculo de categorias e subcategorias de despesa à regra 50/30/20 em Organização →
   Categorias: sem marcação própria no lançamento, o relatório usa a da subcategoria ou
   herda a da categoria principal; marcação explícita no lançamento continua vencendo.

@@ -668,3 +668,65 @@ function decision<T extends BankSyncMatchCandidate>(
 ): BankSyncDecision<T> {
   return { status, automatic, suggested: suggested ?? null, candidates, reason };
 }
+
+export type BankSyncAccountCandidate = {
+  id: string;
+  name: string;
+  isArchived?: boolean;
+};
+
+const bankAccountNameKey = (value: string) =>
+  normalize(value)
+    .replace(
+      /\b(banco|conta|corrente|pagamentos|pagamento|instituicao|financeira|s\.?a\.?)\b/g,
+      " ",
+    )
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+
+/**
+ * Picks the financial account for a bank movement. Institution alone is not
+ * identity in a shared account: two people can hold accounts at the same
+ * bank, distinguished by the person in the account name. When the person
+ * does not distinguish between same-bank accounts, return null rather than
+ * settling onto the other person's account. Undefined means no account at
+ * that institution exists yet (the caller may create one); an aggregator
+ * name is also undefined and must never become an account.
+ */
+export function selectBankSyncAccountId(
+  accounts: readonly BankSyncAccountCandidate[],
+  sourceBank?: string | null,
+  personName?: string | null,
+): string | null | undefined {
+  const name = sourceBank?.trim().slice(0, 120);
+  // An aggregator connector is not a bank account.
+  if (!name || /^(meu\s?pluggy|pluggy|open finance)$/i.test(name)) return undefined;
+  const key = bankAccountNameKey(name);
+  if (!key) return undefined;
+
+  const contained = accounts.filter((account) => {
+    if (account.isArchived) return false;
+    const accountKey = bankAccountNameKey(account.name);
+    return accountKey && (key.includes(accountKey) || accountKey.includes(key));
+  });
+  if (!contained.length) return undefined;
+  if (contained.length === 1) return contained[0].id;
+
+  const personTokens = new Set(nameTokens(personName).filter((token) => token.length > 2));
+  if (personTokens.size) {
+    const scored = contained
+      .map((account) => ({
+        account,
+        score: nameTokens(account.name).filter((token) => personTokens.has(token)).length,
+      }))
+      .sort((a, b) => b.score - a.score || a.account.name.length - b.account.name.length);
+    if (scored[0].score > 0 && scored[0].score > (scored[1]?.score ?? 0)) {
+      return scored[0].account.id;
+    }
+    if (scored[0].score > 0) return null;
+  }
+
+  const exact = contained.filter((account) => bankAccountNameKey(account.name) === key);
+  return exact.length === 1 ? exact[0].id : null;
+}

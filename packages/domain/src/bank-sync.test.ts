@@ -6,6 +6,7 @@ import {
   incomeScheduleExpectedDates,
   isOwnBankTransfer,
   neutralOwnTransferIds,
+  selectBankSyncAccountId,
 } from "./bank-sync";
 
 const candidate = (
@@ -607,5 +608,28 @@ describe("own-account transfers are neutral", () => {
       ["João"],
     );
     assert.deepEqual([...ids].sort(), ["in", "out"]);
+  });
+});
+
+describe("selectBankSyncAccountId", () => {
+  const accounts = [
+    { id: "joao", name: "Banco Alfa João" },
+    { id: "maria", name: "Banco Alfa Maria" },
+    { id: "beta", name: "Banco Beta João" },
+  ];
+
+  it("same bank, different people: the entry person picks the account", () => {
+    assert.equal(selectBankSyncAccountId(accounts, "Banco Alfa", "Maria Souza"), "maria");
+    assert.equal(selectBankSyncAccountId(accounts, "Banco Alfa", "João Silva"), "joao");
+  });
+
+  it("same bank without a distinguishing person does not guess", () => {
+    assert.equal(selectBankSyncAccountId(accounts, "Banco Alfa"), null);
+    assert.equal(selectBankSyncAccountId(accounts, "Banco Alfa", "Ana Souza"), null);
+  });
+
+  it("single account at the institution still resolves, aggregator never does", () => {
+    assert.equal(selectBankSyncAccountId(accounts, "Banco Beta"), "beta");
+    assert.equal(selectBankSyncAccountId(accounts, "MeuPluggy", "Maria Souza"), undefined);
   });
 });
