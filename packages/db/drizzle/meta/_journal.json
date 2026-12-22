@@ -393,6 +393,13 @@
       "when": 1797953548905,
       "tag": "0055_bank_tables_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797955991461,
+      "tag": "0056_bank_sync_source_bank",
+      "breakpoints": true
     }
   ]
 }

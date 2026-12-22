@@ -26,6 +26,8 @@ export const BankSyncMatchSchema = z.object({
   date: z.string(),
   status: z.enum(["pending", "auto", "confirmed", "ignored"]),
   direction: z.enum(["debit", "credit"]).default("debit"),
+  /** Origin bank/institution of the movement, when the provider reports it. */
+  sourceBank: z.string().nullable().default(null),
   candidates: z.array(BankSyncCandidateSchema),
   matchedName: z.string().nullable(),
 });

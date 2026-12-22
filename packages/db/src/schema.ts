@@ -3247,6 +3247,7 @@ export const bankSyncMatches = pgTable(
     date: date("date", { mode: "date" }).notNull(),
     status: varchar("status", { length: 20 }).notNull().default("pending"),
     direction: varchar("direction", { length: 10 }).notNull().default("debit"),
+    sourceBank: varchar("source_bank", { length: 160 }),
     candidates: jsonb("candidates").$type<unknown[]>().notNull().default([]),
     matchedName: varchar("matched_name", { length: 160 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

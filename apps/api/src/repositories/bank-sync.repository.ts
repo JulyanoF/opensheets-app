@@ -105,12 +105,26 @@ export const bankSyncRepository: BankSyncRepository = {
           date: data.date,
           status: data.status,
           direction: data.direction,
+          sourceBank: data.sourceBank,
           candidates: data.candidates,
           matchedName: data.matchedName,
         },
       })
       .returning();
     return row ?? null;
+  },
+  async updateMatchSources(userId, sources) {
+    for (const source of sources) {
+      await db
+        .update(bankSyncMatches)
+        .set({ sourceBank: source.sourceBank, updatedAt: new Date() })
+        .where(
+          and(
+            eq(bankSyncMatches.userId, userId),
+            eq(bankSyncMatches.externalId, source.externalId),
+          ),
+        );
+    }
   },
   async listRules(userId) {
     return db.select().from(bankSyncRules).where(eq(bankSyncRules.userId, userId));

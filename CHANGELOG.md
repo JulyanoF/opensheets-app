@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Banco de origem em Integrações: cada movimentação aguardando confirmação e cada lançamento
+  marcado como pago pelo banco mostram de qual banco ela veio (instituição da conexão Meu
+  Pluggy, ex.: Next ou Nubank). Movimentações já pendentes recebem o banco de origem na
+  próxima leitura do extrato.
 - Correção no **Cadastrar nome novo** e nos dias de pagamento: o lançamento criado já baixado
   com o valor real não é baixado uma segunda vez (era o erro "Este lançamento já foi baixado"
   ao vincular em Integrações, que mantinha a pendência e duplicava o lançamento a cada
