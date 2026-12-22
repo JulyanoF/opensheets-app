@@ -412,6 +412,51 @@ const inboxService = createInboxService(inboxRepository, {
   rulesRepository: inboxRulesRepository,
 });
 const inboxRoute = createInboxRoute(inboxService, { idempotency: idempotencyService });
+// Every bank movement belongs to the financial account of its origin bank:
+// match an existing account by institution name (accents/case/generic words
+// ignored) and create it on first sight, so a new connected bank never
+// leaves its entries account-less or on the wrong account.
+const bankAccountNameKey = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(
+      /\b(banco|conta|corrente|pagamentos|pagamento|instituicao|financeira|s\.?a\.?)\b/g,
+      " ",
+    )
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+async function resolveBankAccountId(userId: string, sourceBank?: string | null) {
+  const name = sourceBank?.trim().slice(0, 120);
+  if (!name) return undefined;
+  const key = bankAccountNameKey(name);
+  if (!key) return undefined;
+  const accounts = (await accountsRepository.listByUser(userId)).filter(
+    (account) => !account.isArchived,
+  );
+  const exact = accounts.find((account) => bankAccountNameKey(account.name) === key);
+  if (exact) return exact.id;
+  const contained = accounts
+    .filter((account) => {
+      const accountKey = bankAccountNameKey(account.name);
+      return accountKey && (key.includes(accountKey) || accountKey.includes(key));
+    })
+    .sort((a, b) => a.name.length - b.name.length);
+  if (contained[0]) return contained[0].id;
+  const created = await accountsService.create(
+    {
+      name,
+      type: "checking",
+      excludeFromBalance: false,
+      allowNegativeBalance: false,
+      note: "Conta criada automaticamente pela leitura do extrato",
+    },
+    userId,
+  );
+  return created.id;
+}
 const bankSyncRoute = createBankSyncRoute(
   createBankSyncService(
     bankSyncRepository,
@@ -438,10 +483,14 @@ const bankSyncRoute = createBankSyncRoute(
           page.items
             .filter(
               (item) =>
-                // Unpaid, plus already baixado without the real bank amount
-                // (December marked paid before connecting the bank).
+                // Unpaid, plus entries already settled without the real bank
+                // amount, plus settled card bills (a further partial/advance
+                // payment toward the same or next bill still links there).
                 (item.isSettled === false ||
-                  (item.isSettled === true && item.settledAmount == null)) &&
+                  (item.isSettled === true && item.settledAmount == null) ||
+                  (item.isSettled === true &&
+                    item.type === "expense" &&
+                    (item.origin === "invoicePayment" || /fatura|cart/i.test(item.name)))) &&
                 (item.type === "transfer" ||
                   item.type === "income" ||
                   (item.type === "expense" &&
@@ -459,6 +508,7 @@ const bankSyncRoute = createBankSyncRoute(
               recurringRuleId: item.recurringRuleId,
               alreadySettled: item.isSettled === true,
               settledDate: item.settledDate ?? null,
+              settledAmount: item.settledAmount ?? null,
               kind:
                 item.type === "income"
                   ? ("income" as const)
@@ -474,9 +524,18 @@ const bankSyncRoute = createBankSyncRoute(
         const people = await peopleRepository.listByUser(userId);
         return people.map((person) => person.name).filter(Boolean);
       },
-      async settle(userId, candidate, date, amount) {
+      async settle(userId, candidate, date, amount, sourceBank) {
+        const accountId = await resolveBankAccountId(userId, sourceBank);
+        // A further partial/advance payment toward a card bill accumulates
+        // on the same entry instead of replacing the sum already paid.
+        const effectiveAmount =
+          candidate.kind === "invoice" &&
+          candidate.alreadySettled &&
+          candidate.settledAmount != null
+            ? Math.round((candidate.settledAmount + amount) * 100) / 100
+            : amount;
         if (candidate.customName) {
-          // Name the user registered for this bank description (ex.: "Água"):
+          // Name the user registered for this bank description:
           // create the lançamento já baixado, category Outros, with the
           // statement description in the note. Next occurrences of the same
           // description enter alone with this name.
@@ -512,6 +571,7 @@ const bankSyncRoute = createBankSyncRoute(
             settledDate: date,
             isSettled: true,
             personId,
+            accountId,
             categoryId: category?.id,
             note: description
               ? `Como veio no extrato: ${description}`
@@ -538,6 +598,7 @@ const bankSyncRoute = createBankSyncRoute(
             settledDate: date,
             isSettled: true,
             personId,
+            accountId,
             note:
               candidate.scheduleSlot.kind === "thirteenth"
                 ? "13º vinculado pelo extrato do banco"
@@ -550,7 +611,12 @@ const bankSyncRoute = createBankSyncRoute(
             userId,
             true,
             date,
-            amount,
+            effectiveAmount,
+            accountId,
+            undefined,
+            candidate.kind === "invoice" &&
+              candidate.alreadySettled &&
+              candidate.settledAmount != null,
           );
         } else if (candidate.recordId) {
           await transactionsService.settleTransactions(
@@ -558,7 +624,12 @@ const bankSyncRoute = createBankSyncRoute(
             userId,
             true,
             date,
-            amount,
+            effectiveAmount,
+            accountId,
+            undefined,
+            candidate.kind === "invoice" &&
+              candidate.alreadySettled &&
+              candidate.settledAmount != null,
           );
         }
       },

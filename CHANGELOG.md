@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Lançamento baixado pelo extrato fica vinculado à conta financeira do banco de origem:
+  a conta existente é encontrada pelo nome da instituição e, se ainda não existir, é
+  criada automaticamente na primeira movimentação daquele banco. Vale para baixa
+  automática, confirmação manual, nome novo e receita de dia de pagamento.
+
 - Ao vincular uma movimentação aguardando confirmação a uma despesa existente ou cadastrar
   um nome novo para ela em Integrações, os outros casos pendentes com a mesma descrição do
   extrato são vinculados automaticamente também, cada um no lançamento do seu mês ou com o
@@ -18,8 +23,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   importação.
 - Banco de origem em Integrações: cada movimentação aguardando confirmação e cada lançamento
   marcado como pago pelo banco mostram de qual banco ela veio (instituição da conexão Meu
-  Pluggy). Movimentações já pendentes recebem o banco de origem na
-  próxima leitura do extrato.
+  Pluggy). Movimentações pendentes de antes desse campo recebem o banco de origem ao abrir
+  Integrações, sem precisar importar o extrato de novo.
+- Pagamento de fatura de cartão de crédito no extrato não vira despesa nova: vincula ao
+  lançamento do cartão já cadastrado. Pagamento parcial acumula no mesmo lançamento,
+  adiantamento depois do vencimento anterior vai para a fatura do próximo ciclo ainda aberta,
+  e a perna de crédito na conta que recebe é neutra. Pendência antiga desse tipo é
+  reavaliada na próxima leitura.
 - Correção no **Cadastrar nome novo** e nos dias de pagamento: o lançamento criado já baixado
   com o valor real não é baixado uma segunda vez (era o erro "Este lançamento já foi baixado"
   ao vincular em Integrações, que mantinha a pendência e duplicava o lançamento a cada

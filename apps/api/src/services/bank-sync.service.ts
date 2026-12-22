@@ -11,6 +11,7 @@ import {
   incomeScheduleExpectedDates,
   incomeScheduleSlots,
   incomeScheduleSplitRatio,
+  isCardBillPayment,
   isOwnBankTransfer,
   isThirteenthCredit,
   isVacationCredit,
@@ -195,7 +196,13 @@ type Candidate = BankSyncCandidate & {
 
 export type BankSyncTransactions = {
   listUnpaid(userId: string, month?: string): Promise<Candidate[]>;
-  settle(userId: string, candidate: Candidate, date: string, amount: number): Promise<void>;
+  settle(
+    userId: string,
+    candidate: Candidate,
+    date: string,
+    amount: number,
+    sourceBank?: string | null,
+  ): Promise<void>;
   /** Names of the account owners (people), to spot own-account transfers. */
   listOwnerNames?(userId: string): Promise<string[]>;
 };
@@ -235,8 +242,17 @@ export const pluggyGateway: BankSyncGateway = {
       try {
         const item = await pluggyJson<{
           connector?: { name?: string | null } | null;
+          connectorId?: number | string | null;
+          connectorName?: string | null;
         }>(`/items/${encodeURIComponent(itemId)}`, { headers });
-        connectorName = item.connector?.name?.trim() || null;
+        connectorName = item.connector?.name?.trim() || item.connectorName?.trim() || null;
+        if (!connectorName && item.connectorId != null) {
+          const connector = await pluggyJson<{ name?: string | null }>(
+            `/connectors/${encodeURIComponent(String(item.connectorId))}`,
+            { headers },
+          );
+          connectorName = connector.name?.trim() || null;
+        }
       } catch {
         // Origin is presentation; the statement reading must not fail for it.
       }
@@ -389,6 +405,10 @@ export function createBankSyncService(
   const gateway = options.gateway ?? pluggyGateway;
   const now = options.now ?? (() => new Date());
   const key = createHash("sha256").update(options.secret).digest();
+  // Legacy pending rows predate source_bank. Opening Integrations backfills
+  // them from the provider once; the cooldown keeps a provider that reports
+  // no institution from being called on every status read.
+  const sourceBackfillAttempts = new Map<string, { signature: string; at: number }>();
 
   // AES-256-GCM with a random IV per value. The "v1." prefix marks ciphertext so
   // legacy plaintext rows (client ID / item IDs saved before encryption) can be
@@ -534,13 +554,57 @@ export function createBankSyncService(
   }
 
   async function status(userId: string) {
-    const [storedConnection, pending, recent, schedules] = await Promise.all([
+    const [storedConnection, initialPending, initialRecent, schedules] = await Promise.all([
       repository.getConnection(userId),
       repository.listMatches(userId, ["pending"], 50),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
       repository.listIncomeSchedules(userId),
     ]);
     const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
+    let pending = initialPending;
+    let recent = initialRecent;
+    const missingSource = [...pending, ...recent].filter((match) => !match.sourceBank);
+    if (connection && missingSource.length && repository.updateMatchSources) {
+      const signature = missingSource
+        .map((match) => match.externalId)
+        .sort()
+        .join(",");
+      const attempt = sourceBackfillAttempts.get(userId);
+      const cooldownMs = 10 * 60_000;
+      if (
+        !attempt ||
+        attempt.signature !== signature ||
+        now().getTime() - attempt.at > cooldownMs
+      ) {
+        sourceBackfillAttempts.set(userId, { signature, at: now().getTime() });
+        try {
+          const oldest = missingSource.map((match) => toDateString(match.date)).sort()[0];
+          const read = await gateway.listDebits({
+            clientId: decrypt(connection.clientIdEncrypted),
+            clientSecret: decrypt(connection.clientSecretEncrypted),
+            itemIds: connection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
+            dateFrom: oldest,
+            dateTo: toDateString(now()),
+          });
+          const missingIds = new Set(missingSource.map((match) => match.externalId));
+          await repository.updateMatchSources(
+            userId,
+            read.debits.flatMap((debit) =>
+              debit.sourceBank && missingIds.has(debit.externalId)
+                ? [{ externalId: debit.externalId, sourceBank: debit.sourceBank }]
+                : [],
+            ),
+          );
+          [pending, recent] = await Promise.all([
+            repository.listMatches(userId, ["pending"], 50),
+            repository.listMatches(userId, ["auto", "confirmed"], 10),
+          ]);
+        } catch {
+          // Presentation backfill must never break the Integrations screen;
+          // the next statement reading still stamps the origin bank.
+        }
+      }
+    }
     return {
       connected: connection !== null,
       itemCount: connection?.itemIdsEncrypted.length ?? 0,
@@ -572,8 +636,8 @@ export function createBankSyncService(
         (bill.dueDate === null && targetMonth >= currentMonth),
     );
     if (!candidates.length) {
-      // The lançamento month and the fatura due month can differ by one
-      // (fatura named by the purchase month, due at the start of the next):
+      // The entry month and the bill due month can differ by one
+      // (bill named by the purchase month, due at the start of the next):
       // fall back to the neighbouring months and let the score decide.
       candidates = bills.filter((bill) => {
         if (!bill.dueDate) return false;
@@ -596,8 +660,8 @@ export function createBankSyncService(
   }
 
   /**
-   * How this lançamento came in the bank statement (descrição como vem no
-   * extrato), shown as observation in its detail so the user can see what
+   * How this entry came in the bank statement, shown as an observation
+   * in its detail so the user can see what
    * it was linked to. Identified by matched name + settlement date, with
    * the settled amount breaking ties (split credits keep the full amount).
    */
@@ -647,8 +711,7 @@ export function createBankSyncService(
         throw badRequest("Escolha um mês até o mês atual.", "BANK_SYNC_INVALID_MONTH");
       }
       // Manual month: read that month's statement, reaching back the early
-      // tolerance (bills paid weeks before the due date, e.g. Conta de luz due
-      // 20/12 paid 28/11) and forward the normal tolerance for late payments,
+      // tolerance (bills paid weeks before the due date) and forward the normal tolerance for late payments,
       // and reprocess ignored/pending rows. Normal reading keeps the recent
       // lookback window.
       const dateFrom = month
@@ -707,12 +770,22 @@ export function createBankSyncService(
           await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
         }
       }
-      // Clear a pending own transfer left from before this rule existed.
-      for (const pendingMatch of await repository.listMatches(userId, ["pending"], 500)) {
+      // Clear pending rows left from before these rules existed: own-account
+      // transfers and the credit leg of a card bill payment are neutral.
+      const pendingBefore = await repository.listMatches(userId, ["pending"], 500);
+      for (const pendingMatch of pendingBefore) {
         if (neutralIds.has(pendingMatch.externalId)) {
           await repository.updateMatch(userId, pendingMatch.id, {
             status: "ignored",
             matchedName: "Transferência entre contas próprias",
+          });
+        } else if (
+          pendingMatch.direction === "credit" &&
+          isCardBillPayment(pendingMatch.description)
+        ) {
+          await repository.updateMatch(userId, pendingMatch.id, {
+            status: "ignored",
+            matchedName: "Pagamento de fatura do cartão",
           });
         }
       }
@@ -721,6 +794,15 @@ export function createBankSyncService(
         debits.map((debit) => debit.externalId),
         month !== undefined,
       );
+      // A pending card bill payment is re-decided on every reading: the card
+      // entry may only now be identifiable (partial/advance toward the open
+      // bill), and it must never sit waiting as a would-be new expense.
+      const pendingBillPaymentIds = new Set(
+        pendingBefore
+          .filter((match) => match.direction !== "credit" && isCardBillPayment(match.description))
+          .map((match) => match.externalId),
+      );
+      for (const externalId of pendingBillPaymentIds) known.delete(externalId);
       const fresh = debits.filter((debit) => !known.has(debit.externalId));
       const candidates = fresh.length ? await transactions.listUnpaid(userId, month) : [];
       const schedules = fresh.length ? await repository.listIncomeSchedules(userId) : [];
@@ -739,6 +821,12 @@ export function createBankSyncService(
           );
           continue;
         }
+        if (debit.direction === "credit" && isCardBillPayment(debit.description)) {
+          await repository.insertMatch(
+            matchData(userId, debit, "ignored", [], "Pagamento de fatura do cartão"),
+          );
+          continue;
+        }
         const slots =
           debit.direction === "credit"
             ? slotCandidates(schedules, debit.date, debit.description, candidates, fulfilled)
@@ -746,7 +834,7 @@ export function createBankSyncService(
         const available = [...candidates, ...slots].filter(
           (candidate) => !reserved.has(candidate.id),
         );
-        // Férias / bigger-than-usual credit: probably two paydays in one.
+        // Vacation / bigger-than-usual credit: probably two paydays in one.
         // Never guess the split; offer the next slots to divide or pick one.
         const splitSlots = slots.filter((candidate) => {
           const expected = candidate.scheduleSlot?.expectedAmount;
@@ -798,6 +886,7 @@ export function createBankSyncService(
         // nothing existing was suggested, so a real lançamento never loses.
         if (
           !decision.automatic &&
+          !isCardBillPayment(debit.description) &&
           learned &&
           namedKeys.has(descriptionKey) &&
           !available.some(
@@ -817,7 +906,7 @@ export function createBankSyncService(
             statementDescription: debit.description,
           };
           try {
-            await transactions.settle(userId, named, debit.date, debit.amount);
+            await transactions.settle(userId, named, debit.date, debit.amount, debit.sourceBank);
             settled += 1;
             await repository.insertMatch(
               matchData(userId, debit, "auto", [namedNewMarker], learned),
@@ -830,7 +919,7 @@ export function createBankSyncService(
         if (decision.automatic && decision.suggested) {
           const matched = decision.suggested;
           try {
-            await transactions.settle(userId, matched, debit.date, debit.amount);
+            await transactions.settle(userId, matched, debit.date, debit.amount, debit.sourceBank);
           } catch {
             // One entry refusing settlement must not abort the whole reading:
             // leave it for manual confirmation and keep processing the rest.
@@ -840,7 +929,15 @@ export function createBankSyncService(
             );
             continue;
           }
-          reserved.add(matched.id);
+          if (matched.kind === "invoice" && isCardBillPayment(debit.description)) {
+            // Partial/advance payments toward the same bill accumulate; a
+            // second payment in the same reading must still find the entry.
+            matched.alreadySettled = true;
+            matched.settledDate = debit.date;
+            matched.settledAmount = (matched.settledAmount ?? 0) + debit.amount;
+          } else {
+            reserved.add(matched.id);
+          }
           if (matched.scheduleSlot)
             fulfilled.add(`${matched.name}|${matched.scheduleSlot.expectedDate}`);
           settled += 1;
@@ -853,7 +950,7 @@ export function createBankSyncService(
         } else {
           // No clear lançamento: wait for the user to link an existing one,
           // register a new name for it, or ignore it. Ignoring silently
-          // would hide real gastos (centralizar todos os gastos).
+          // would hide real expenses.
           pending += 1;
           const optionsForUser = decision.candidates.slice(0, 5).map(publicCandidate);
           await repository.insertMatch(matchData(userId, debit, "pending", optionsForUser, null));
@@ -956,6 +1053,7 @@ export function createBankSyncService(
             },
             date,
             amount,
+            match.sourceBank,
           );
           await repository.updateMatch(userId, match.id, {
             status: "confirmed",
@@ -975,22 +1073,35 @@ export function createBankSyncService(
                 await fulfilledSlotKeys(userId),
               )
             : [];
-        const candidate = [...existing, ...slots]
-          .filter(
-            (entry) =>
-              !reserved.has(entry.id) &&
-              normalizeSearch(entry.name) === normalizeSearch(targetName) &&
-              (match.direction === "credit" ? entry.kind === "income" : entry.kind !== "income") &&
-              (!entry.alreadySettled || entry.settledDate === date),
-          )
-          .sort(
-            (a, b) =>
-              Math.abs(Date.parse(a.dueDate ?? a.purchaseDate) - Date.parse(date)) -
-                Math.abs(Date.parse(b.dueDate ?? b.purchaseDate) - Date.parse(date)) ||
-              Math.abs(a.amount - amount) - Math.abs(b.amount - amount),
-          )[0];
+        const sameName = [...existing, ...slots].filter(
+          (entry) =>
+            !reserved.has(entry.id) &&
+            normalizeSearch(entry.name) === normalizeSearch(targetName) &&
+            (match.direction === "credit" ? entry.kind === "income" : entry.kind !== "income") &&
+            (!entry.alreadySettled ||
+              entry.settledDate === date ||
+              (entry.kind === "invoice" && isCardBillPayment(match.description))),
+        );
+        const candidate = isCardBillPayment(match.description)
+          ? (decideBankSyncMatch(
+              {
+                amount,
+                date,
+                description: match.description,
+                direction: match.direction === "credit" ? "credit" : "debit",
+                sourceBank: match.sourceBank,
+              },
+              sameName,
+              targetName,
+            ).suggested ?? undefined)
+          : sameName.sort(
+              (a, b) =>
+                Math.abs(Date.parse(a.dueDate ?? a.purchaseDate) - Date.parse(date)) -
+                  Math.abs(Date.parse(b.dueDate ?? b.purchaseDate) - Date.parse(date)) ||
+                Math.abs(a.amount - amount) - Math.abs(b.amount - amount),
+            )[0];
         if (!candidate) continue;
-        await transactions.settle(userId, candidate, date, amount);
+        await transactions.settle(userId, candidate, date, amount, match.sourceBank);
         reserved.add(candidate.id);
         await repository.updateMatch(userId, match.id, {
           status: "confirmed",
@@ -1049,7 +1160,13 @@ export function createBankSyncService(
       );
     }
     for (const [index, candidate] of chosen.entries()) {
-      await transactions.settle(userId, candidate, toDateString(match.date), amounts[index]);
+      await transactions.settle(
+        userId,
+        candidate,
+        toDateString(match.date),
+        amounts[index],
+        match.sourceBank,
+      );
     }
     // A manually confirmed own-account transfer (legacy pending) settles the
     // chosen lançamento, but its generic description must not be learned:
@@ -1129,6 +1246,12 @@ export function createBankSyncService(
     const match = await repository.findMatch(userId, matchId);
     if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
     if (match.status !== "pending") return status(userId);
+    if (isCardBillPayment(match.description)) {
+      throw badRequest(
+        "Pagamento de fatura não vira despesa nova: vincule ao lançamento do cartão ou ignore.",
+        "BANK_SYNC_CARD_BILL_PAYMENT",
+      );
+    }
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
     if (
       isOwnBankTransfer(
@@ -1162,6 +1285,7 @@ export function createBankSyncService(
       },
       date,
       amount,
+      match.sourceBank,
     );
     await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
     await repository.updateMatch(userId, matchId, {
@@ -1278,6 +1402,7 @@ function publicCandidate(candidate: Candidate): BankSyncCandidate {
     dueDate: candidate.dueDate,
     purchaseDate: candidate.purchaseDate,
     kind: candidate.kind,
+    settledAmount: candidate.settledAmount ?? null,
   };
 }
 

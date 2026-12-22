@@ -32,7 +32,10 @@ function setup(
       purchaseDate: string;
       recordId: string | null;
       recurringRuleId: string | null;
-      kind: "expense" | "income";
+      kind: "expense" | "income" | "invoice" | "transfer";
+      alreadySettled?: boolean;
+      settledDate?: string | null;
+      settledAmount?: number | null;
     }>;
   } = {},
 ) {
@@ -46,6 +49,7 @@ function setup(
   const schedules: Array<Record<string, unknown> & { id: string }> = (options.schedules ??
     []) as never;
   const settledAmounts: Array<{ id: string; amount: number; date: string }> = [];
+  const settledSources: Array<{ id: string; sourceBank: string | null | undefined }> = [];
   const repository: BankSyncRepository = {
     async getConnection() {
       return connection ? { ...connection, lastSyncAt: null, lastError: null } : null;
@@ -194,10 +198,11 @@ function setup(
       async listOwnerNames() {
         return options.ownerNames ?? [];
       },
-      async settle(_userId, candidate, date, amount) {
+      async settle(_userId, candidate, date, amount, sourceBank) {
         if (candidate.id === options.failSettleFor) throw new Error("Invalid settlement");
         settled.push(candidate.id);
         settledAmounts.push({ id: candidate.id, amount, date });
+        settledSources.push({ id: candidate.id, sourceBank });
       },
     },
     {
@@ -252,6 +257,7 @@ function setup(
     matches,
     settled,
     settledAmounts,
+    settledSources,
     schedules,
     rules,
     getConnection: () => connection,
@@ -715,7 +721,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
       debits: [
         {
           externalId: "sal-1",
-          description: "CREDITO SALARIO NEXT",
+          description: "CREDITO SALARIO BANCO",
           amount: 3100.55,
           date: "2026-12-05",
           direction: "credit",
@@ -736,7 +742,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     assert.equal(status.recent[0]?.direction, "credit");
   });
 
-  it("férias credit bigger than usual asks to split across the next two paydays", async () => {
+  it("vacation credit bigger than usual asks to split across the next two paydays", async () => {
     const { service, settledAmounts } = setup({
       schedules: [salarySchedule],
       debits: [
@@ -780,7 +786,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
         {
           ...salarySchedule,
           id: "sched-13",
-          name: "13º João",
+          name: "13º salário",
           kind: "thirteenth",
           days: [20],
           months: [11, 12],
@@ -1027,5 +1033,219 @@ describe("bank sync own-account transfers", () => {
       "Banco A",
       "Banco B",
     ]);
+  });
+});
+
+describe("bank sync card bill payments and source backfill", () => {
+  const cardCandidates = [
+    {
+      id: "card-dec",
+      name: "Cartão principal",
+      amount: 1,
+      dueDate: "2026-12-20",
+      purchaseDate: "2026-12-20",
+      recordId: null,
+      recurringRuleId: "card-rule",
+      kind: "invoice" as const,
+      alreadySettled: true,
+      settledDate: "2026-12-15",
+      settledAmount: 900,
+    },
+    {
+      id: "card-jan",
+      name: "Cartão principal",
+      amount: 1,
+      dueDate: "2027-01-20",
+      purchaseDate: "2027-01-20",
+      recordId: null,
+      recurringRuleId: "card-rule",
+      kind: "invoice" as const,
+    },
+  ];
+
+  it("advance bill payment links the next cycle and its credit leg is neutral", async () => {
+    const { service, settledAmounts, matches } = setup({
+      candidates: cardCandidates,
+      debits: [
+        {
+          externalId: "bill-advance",
+          description: "Pagamento de fatura (Banco Alfa)",
+          amount: 300,
+          date: "2026-12-22",
+          direction: "debit",
+          sourceBank: "Banco Alfa",
+        },
+        {
+          externalId: "bill-credit",
+          description: "Pagamento de fatura",
+          amount: 300,
+          date: "2026-12-22",
+          direction: "credit",
+          sourceBank: "Banco Alfa",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.deepEqual(settledAmounts, [{ id: "card-jan", amount: 300, date: "2026-12-22" }]);
+    assert.equal(matches.find((match) => match.externalId === "bill-credit")?.status, "ignored");
+  });
+
+  it("passes the origin bank to settlement so the entry links to that account", async () => {
+    const { service, settledSources } = setup({
+      debits: [
+        {
+          externalId: "tx-bank",
+          description: "PAGAMENTO ENERGIA ELETRICA",
+          amount: 150,
+          date: "2026-12-20",
+          sourceBank: "Banco Beta",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.deepEqual(settledSources, [{ id: "rule-1:2026-12-20", sourceBank: "Banco Beta" }]);
+  });
+
+  it("two partial payments in one reading accumulate on the same bill entry", async () => {
+    const candidates = [
+      {
+        id: "card-dec",
+        name: "Cartão principal",
+        amount: 1,
+        dueDate: "2026-12-20",
+        purchaseDate: "2026-12-20",
+        recordId: null,
+        recurringRuleId: "card-rule",
+        kind: "invoice" as const,
+      },
+      cardCandidates[1],
+    ];
+    const { service, settledAmounts } = setup({
+      candidates,
+      debits: [
+        {
+          externalId: "bill-part-1",
+          description: "Pagamento de fatura",
+          amount: 400,
+          date: "2026-12-10",
+          direction: "debit",
+        },
+        {
+          externalId: "bill-part-2",
+          description: "Pagamento de fatura",
+          amount: 250,
+          date: "2026-12-18",
+          direction: "debit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 2);
+    assert.deepEqual(
+      settledAmounts.map((entry) => [entry.id, entry.amount]),
+      [
+        ["card-dec", 400],
+        ["card-dec", 250],
+      ],
+    );
+    assert.equal(candidates[0].settledAmount, 650);
+  });
+
+  it("pending bill payment is re-decided on the next reading instead of waiting", async () => {
+    const { service, settledAmounts, matches } = setup({
+      candidates: cardCandidates,
+      seedMatches: [
+        {
+          id: "match-bill",
+          userId: "user-1",
+          externalId: "bill-advance",
+          description: "Pagamento de fatura (Banco Alfa)",
+          amount: "300.00",
+          date: new Date("2026-12-22T12:00:00.000Z"),
+          status: "pending",
+          direction: "debit",
+          sourceBank: null,
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+      debits: [
+        {
+          externalId: "bill-advance",
+          description: "Pagamento de fatura (Banco Alfa)",
+          amount: 300,
+          date: "2026-12-22",
+          direction: "debit",
+          sourceBank: "Banco Alfa",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.deepEqual(settledAmounts, [{ id: "card-jan", amount: 300, date: "2026-12-22" }]);
+    assert.equal(matches[0]?.status, "auto");
+    assert.equal(matches[0]?.sourceBank, "Banco Alfa");
+  });
+
+  it("bill payment cannot be registered as a new named expense", async () => {
+    const { service, matches } = setup({ debits: [] });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    matches.push({
+      id: "match-bill-named",
+      userId: "user-1",
+      externalId: "bill-named",
+      description: "Pagamento de fatura",
+      amount: "300.00",
+      date: new Date("2026-12-22T12:00:00.000Z"),
+      status: "pending",
+      direction: "debit",
+      sourceBank: "Banco Alfa",
+      candidates: [],
+      matchedName: null,
+    });
+    await assert.rejects(service.confirmNamed("match-bill-named", "Fatura nova", "user-1"), {
+      code: "BANK_SYNC_CARD_BILL_PAYMENT",
+    });
+  });
+
+  it("opening status backfills the origin bank on legacy pending rows", async () => {
+    const { service, matches } = setup({
+      debits: [
+        {
+          externalId: "tx-legacy",
+          description: "PIX ENVIADO LOJA",
+          amount: 500,
+          date: "2026-11-10",
+          sourceBank: "Banco Alfa",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    // Simulate a row created before source_bank existed.
+    matches[0].sourceBank = null;
+    const status = await service.status("user-1");
+    assert.equal(status.pending[0]?.sourceBank, "Banco Alfa");
+    assert.equal(matches[0]?.sourceBank, "Banco Alfa");
   });
 });
