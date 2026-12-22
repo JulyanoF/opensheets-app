@@ -90,3 +90,9 @@ export function ignoreBankSyncMatch(id: string) {
 export function disconnectBankSync() {
   return request<BankSyncStatus>("/bank-sync", { method: "DELETE" });
 }
+export function setOwnTransfersVisibility(visibility: "hide" | "show") {
+  return request<BankSyncStatus>("/bank-sync/own-transfers-visibility", {
+    method: "PUT",
+    body: JSON.stringify({ visibility }),
+  });
+}

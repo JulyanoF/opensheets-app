@@ -7,6 +7,7 @@ import {
   ignoreBankSyncMatch,
   nameBankSyncMatch,
   saveIncomeSchedule,
+  setOwnTransfersVisibility,
   syncBank,
 } from "./bank-sync.api";
 import { bankSyncKeys } from "./bank-sync.queries";
@@ -43,3 +44,5 @@ export const useNameBankSyncMatchMutation = () =>
   useBankSyncMutation(({ id, name }: { id: string; name: string }) => nameBankSyncMatch(id, name));
 export const useIgnoreBankSyncMatchMutation = () => useBankSyncMutation(ignoreBankSyncMatch);
 export const useDisconnectBankSyncMutation = () => useBankSyncMutation(disconnectBankSync);
+export const useSetOwnTransfersVisibilityMutation = () =>
+  useBankSyncMutation(setOwnTransfersVisibility);

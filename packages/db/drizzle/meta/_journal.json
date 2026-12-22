@@ -414,6 +414,13 @@
       "when": 1797960469012,
       "tag": "0058_category_budget_bucket",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797975246454,
+      "tag": "0059_bank_sync_own_transfers_visibility",
+      "breakpoints": true
     }
   ]
 }

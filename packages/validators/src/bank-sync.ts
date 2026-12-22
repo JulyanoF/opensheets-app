@@ -30,6 +30,8 @@ export const BankSyncMatchSchema = z.object({
   direction: z.enum(["debit", "credit"]).default("debit"),
   /** Origin bank/institution of the movement, when the provider reports it. */
   sourceBank: z.string().nullable().default(null),
+  /** Transfer between accounts of the same holder, shown only when the user asked to see them. */
+  ownTransfer: z.boolean().default(false),
   candidates: z.array(BankSyncCandidateSchema),
   matchedName: z.string().nullable(),
 });
@@ -63,6 +65,16 @@ export const BankSyncStatusSchema = z.object({
   itemCount: z.number().int(),
   lastSyncAt: z.string().nullable(),
   lastError: z.string().nullable(),
+  /**
+   * Saved choice for transfers between the holder's own accounts in the
+   * confirmation list; null = not chosen yet, ask on first appearance.
+   */
+  ownTransfersVisibility: z.enum(["hide", "show"]).nullable().default(null),
+  /**
+   * Own-account transfers waiting on that first choice (kept out of
+   * `pending` until the user picks show or hide); 0 once chosen.
+   */
+  ownTransfersPendingCount: z.number().int().default(0),
   pending: z.array(BankSyncMatchSchema),
   recent: z.array(BankSyncMatchSchema),
   incomeSchedules: z.array(
@@ -122,6 +134,14 @@ export type BankStatementEntryForTransaction = z.infer<
 
 export type BankIncomeSchedule = z.infer<typeof BankSyncStatusSchema>["incomeSchedules"][number];
 export type BankSyncStatus = z.infer<typeof BankSyncStatusSchema>;
+
+/** Show or hide transfers between the holder's own accounts in confirmations. */
+export const SetOwnTransfersVisibilityInputSchema = z
+  .object({
+    visibility: z.enum(["hide", "show"]),
+  })
+  .openapi("SetOwnTransfersVisibilityInput");
+export type SetOwnTransfersVisibilityInput = z.infer<typeof SetOwnTransfersVisibilityInputSchema>;
 
 export const SyncBankSyncInputSchema = z
   .object({

@@ -34,6 +34,12 @@ export const bankSyncRepository: BankSyncRepository = {
       .returning();
     return row;
   },
+  async updateOwnTransfersVisibility(userId, visibility) {
+    await db
+      .update(bankSyncConnections)
+      .set({ ownTransfersVisibility: visibility, updatedAt: new Date() })
+      .where(eq(bankSyncConnections.userId, userId));
+  },
   async updateConnectionCredentials(userId, data) {
     await db
       .update(bankSyncConnections)

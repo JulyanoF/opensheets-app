@@ -23,6 +23,7 @@ function setup(
     cardExpenses?: Array<Record<string, unknown>>;
     ownerNames?: string[];
     owners?: Array<{ id: string; name: string }>;
+    ownTransfersVisibility?: "hide" | "show" | null;
     seedRules?: Array<{ descriptionKey: string; targetName: string }>;
     seedMatches?: BankSyncMatchRecord[];
     candidates?: Array<{
@@ -45,6 +46,7 @@ function setup(
 ) {
   const matches: BankSyncMatchRecord[] = [...(options.seedMatches ?? [])];
   let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
+  let ownTransfersVisibility = options.ownTransfersVisibility ?? null;
   const settled: string[] = [];
   const rules: Array<{ descriptionKey: string; targetName: string }> = [
     ...(options.seedRules ?? []),
@@ -56,11 +58,16 @@ function setup(
   const settledSources: Array<{ id: string; sourceBank: string | null | undefined }> = [];
   const repository: BankSyncRepository = {
     async getConnection() {
-      return connection ? { ...connection, lastSyncAt: null, lastError: null } : null;
+      return connection
+        ? { ...connection, lastSyncAt: null, lastError: null, ownTransfersVisibility }
+        : null;
     },
     async upsertConnection(data) {
       connection = data;
-      return { ...data, lastSyncAt: null, lastError: null };
+      return { ...data, lastSyncAt: null, lastError: null, ownTransfersVisibility };
+    },
+    async updateOwnTransfersVisibility(_userId, visibility) {
+      ownTransfersVisibility = visibility;
     },
     async updateConnectionCredentials(_userId, data) {
       if (connection) Object.assign(connection, data);
@@ -1086,8 +1093,9 @@ describe("bank sync income schedules (dias de pagamento)", () => {
 });
 
 describe("bank sync own-account transfers", () => {
-  it("Own transfer settles nothing, waits for nothing and unlearns the generic rule", async () => {
+  it("with hide chosen, own transfer settles nothing, waits for nothing and unlearns the generic rule", async () => {
     const { service, settled, rules, matches } = setup({
+      ownTransfersVisibility: "hide",
       ownerNames: ["João", "Maria"],
       seedRules: [
         {
@@ -1128,8 +1136,9 @@ describe("bank sync own-account transfers", () => {
     assert.equal(status.pending.length, 0);
   });
 
-  it("legacy own-transfer pending is cleared on status, without a new reading", async () => {
+  it("with hide chosen, legacy own-transfer pending is cleared on status, without a new reading", async () => {
     const { service, matches } = setup({
+      ownTransfersVisibility: "hide",
       ownerNames: ["João", "Maria"],
       debits: [],
     });
@@ -1173,8 +1182,9 @@ describe("bank sync own-account transfers", () => {
     assert.equal(matches.find((match) => match.id === "legacy-own-out")?.status, "ignored");
   });
 
-  it("own credit does not settle an expected payday", async () => {
+  it("with hide chosen, own credit does not settle an expected payday", async () => {
     const { service, settledAmounts } = setup({
+      ownTransfersVisibility: "hide",
       ownerNames: ["João"],
       schedules: [salarySchedule],
       debits: [
@@ -1196,8 +1206,9 @@ describe("bank sync own-account transfers", () => {
     assert.deepEqual(settledAmounts, []);
   });
 
-  it("payer equal to receiver is neutral even when the description is generic", async () => {
+  it("with hide chosen, payer equal to receiver is neutral even when the description is generic", async () => {
     const { service, settled, rules } = setup({
+      ownTransfersVisibility: "hide",
       debits: [
         {
           externalId: "ted-own",
@@ -1243,6 +1254,335 @@ describe("bank sync own-account transfers", () => {
     assert.deepEqual(settled, ["b"]);
     assert.deepEqual(rules, []);
   });
+  it("without a saved choice, the first own transfer asks instead of vanishing", async () => {
+    const { service, settled, rules, matches } = setup({
+      ownerNames: ["João", "Maria"],
+      seedRules: [
+        {
+          descriptionKey: "transferencia enviada pelo pix joao silva",
+          targetName: "Telefonia",
+        },
+      ],
+      debits: [
+        {
+          externalId: "own-out",
+          description: "Transferência enviada pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+        {
+          externalId: "own-in",
+          description: "Transferência recebida pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "credit",
+        },
+        {
+          externalId: "loja",
+          description: "PIX ENVIADO LOJA EXEMPLO",
+          amount: 500,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.deepEqual(settled, []);
+    assert.deepEqual(rules, []);
+    // Nothing was silently neutralized: both legs wait on the choice.
+    assert.deepEqual(
+      matches.filter((match) => match.externalId.startsWith("own-")).map((match) => match.status),
+      ["pending", "pending"],
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.ownTransfersVisibility, null);
+    assert.equal(status.ownTransfersPendingCount, 2);
+    // Kept out of the confirmation list until the user picks show or hide;
+    // the ordinary pending movement is unaffected.
+    assert.deepEqual(
+      status.pending.map((match) => match.description),
+      ["PIX ENVIADO LOJA EXEMPLO"],
+    );
+  });
+
+  it("without a saved choice, legacy pendings and recently neutralized rows ask, untouched", async () => {
+    const { service, matches } = setup({ ownerNames: ["João", "Maria"], debits: [] });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const base = {
+      userId: "user-1",
+      description: "Transferência Pix enviada - João Silva",
+      amount: "200.00",
+      direction: "debit",
+      sourceBank: "Banco Alfa",
+      candidates: [],
+    };
+    matches.push(
+      {
+        ...base,
+        id: "legacy-own-pending",
+        externalId: "legacy-own-pending-tx",
+        date: new Date("2026-12-20T12:00:00.000Z"),
+        status: "pending",
+        matchedName: null,
+      },
+      {
+        ...base,
+        id: "neutralized-recent",
+        externalId: "neutralized-recent-tx",
+        date: new Date("2026-12-19T12:00:00.000Z"),
+        status: "ignored",
+        matchedName: "Transferência entre contas próprias",
+      },
+      {
+        ...base,
+        id: "neutralized-old",
+        externalId: "neutralized-old-tx",
+        date: new Date("2026-09-01T12:00:00.000Z"),
+        status: "ignored",
+        matchedName: "Transferência entre contas próprias",
+      },
+      {
+        ...base,
+        id: "user-ignored",
+        externalId: "user-ignored-tx",
+        date: new Date("2026-12-19T12:00:00.000Z"),
+        status: "ignored",
+        matchedName: "Ignorado pelo usuário",
+      },
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.ownTransfersVisibility, null);
+    // Pending + recently neutralized ask; old and user-ignored do not.
+    assert.equal(status.ownTransfersPendingCount, 2);
+    assert.deepEqual(status.pending, []);
+    assert.equal(matches.find((match) => match.id === "legacy-own-pending")?.status, "pending");
+  });
+
+  it("choosing hide at the prompt clears the waiting transfers at once", async () => {
+    const { service, matches } = setup({
+      ownerNames: ["João"],
+      debits: [
+        {
+          externalId: "own-out",
+          description: "Transferência enviada pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal((await service.status("user-1")).ownTransfersPendingCount, 1);
+    const status = await service.setOwnTransfersVisibility("hide", "user-1");
+    assert.equal(status.ownTransfersVisibility, "hide");
+    assert.equal(status.ownTransfersPendingCount, 0);
+    assert.deepEqual(status.pending, []);
+    assert.equal(matches[0]?.status, "ignored");
+    // Later readings keep hiding without asking again.
+    const again = await service.sync("user-1");
+    assert.equal(again.pending, 0);
+    assert.equal(matches[0]?.status, "ignored");
+  });
+
+  it("choosing show at the prompt lists them as normal pendings, without learning", async () => {
+    const { service, settled, rules, matches } = setup({
+      ownerNames: ["João"],
+      debits: [
+        {
+          externalId: "own-out",
+          description: "Transferência enviada pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    // An equal own transfer also waiting: confirming one must not resolve
+    // the other through a learned link.
+    matches.push({
+      id: "own-out-2",
+      userId: "user-1",
+      externalId: "own-out-2-tx",
+      description: "Transferência enviada pelo Pix João Silva",
+      amount: "200.00",
+      date: new Date("2026-12-21T12:00:00.000Z"),
+      status: "pending",
+      direction: "debit",
+      sourceBank: "Banco Beta",
+      candidates: [{ ownTransfer: true }],
+      matchedName: null,
+    });
+    const status = await service.setOwnTransfersVisibility("show", "user-1");
+    assert.equal(status.ownTransfersVisibility, "show");
+    assert.equal(status.ownTransfersPendingCount, 0);
+    assert.equal(status.pending.length, 2);
+    assert.ok(status.pending.every((match) => match.ownTransfer));
+    // The internal marker never leaks as a selectable candidate.
+    assert.ok(
+      status.pending.every((match) =>
+        match.candidates.every((candidate) => typeof candidate.id === "string"),
+      ),
+    );
+    const first = status.pending.find((match) => match.id !== "own-out-2");
+    assert.ok(first);
+    await service.confirm(first.id, ["b"], "user-1");
+    assert.deepEqual(settled, ["b"]);
+    assert.deepEqual(rules, []);
+    assert.equal(matches.find((match) => match.id === "own-out-2")?.status, "pending");
+  });
+
+  it("choosing show brings back recently neutralized transfers, never user-ignored or old ones", async () => {
+    const { service, matches } = setup({ ownerNames: ["João"], debits: [] });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const base = {
+      userId: "user-1",
+      description: "Transferência Pix enviada - João Silva",
+      amount: "200.00",
+      direction: "debit",
+      sourceBank: "Banco Alfa",
+      candidates: [],
+      status: "ignored",
+    };
+    matches.push(
+      {
+        ...base,
+        id: "neutralized-recent",
+        externalId: "neutralized-recent-tx",
+        date: new Date("2026-12-19T12:00:00.000Z"),
+        matchedName: "Transferência entre contas próprias",
+      },
+      {
+        ...base,
+        id: "neutralized-old",
+        externalId: "neutralized-old-tx",
+        date: new Date("2026-09-01T12:00:00.000Z"),
+        matchedName: "Transferência entre contas próprias",
+      },
+      {
+        ...base,
+        id: "user-ignored",
+        externalId: "user-ignored-tx",
+        date: new Date("2026-12-19T12:00:00.000Z"),
+        matchedName: "Ignorado pelo usuário",
+      },
+    );
+    const status = await service.setOwnTransfersVisibility("show", "user-1");
+    assert.deepEqual(
+      status.pending.map((match) => match.id),
+      ["neutralized-recent"],
+    );
+    assert.equal(status.pending[0]?.ownTransfer, true);
+    assert.equal(matches.find((match) => match.id === "neutralized-old")?.status, "ignored");
+    assert.equal(matches.find((match) => match.id === "user-ignored")?.status, "ignored");
+  });
+
+  it("with show chosen, a learned rule never auto-settles an own transfer", async () => {
+    const { service, settled, rules } = setup({
+      ownTransfersVisibility: "show",
+      ownerNames: ["João"],
+      seedRules: [
+        {
+          descriptionKey: "transferencia enviada pelo pix joao silva",
+          targetName: "Condominio",
+        },
+      ],
+      debits: [
+        {
+          externalId: "own-out",
+          description: "Transferência enviada pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 1);
+    assert.deepEqual(settled, []);
+    assert.deepEqual(rules, []);
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 1);
+    assert.equal(status.pending[0]?.ownTransfer, true);
+  });
+
+  it("with show chosen, an own credit waits instead of settling an expected payday", async () => {
+    const { service, settledAmounts } = setup({
+      ownTransfersVisibility: "show",
+      ownerNames: ["João"],
+      schedules: [salarySchedule],
+      debits: [
+        {
+          externalId: "own-credit",
+          description: "Transferência recebida pelo Pix João Silva",
+          amount: 3000,
+          date: "2026-12-05",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 0);
+    assert.equal(result.pending, 1);
+    assert.deepEqual(settledAmounts, []);
+  });
+
+  it("toggling hide then show in settings applies immediately both ways", async () => {
+    const { service, matches } = setup({
+      ownTransfersVisibility: "hide",
+      ownerNames: ["João"],
+      debits: [
+        {
+          externalId: "own-out",
+          description: "Transferência enviada pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+          direction: "debit",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(matches[0]?.status, "ignored");
+    const shown = await service.setOwnTransfersVisibility("show", "user-1");
+    assert.equal(shown.pending.length, 1);
+    assert.equal(shown.pending[0]?.ownTransfer, true);
+    const hidden = await service.setOwnTransfersVisibility("hide", "user-1");
+    assert.deepEqual(hidden.pending, []);
+    assert.equal(matches[0]?.status, "ignored");
+  });
+
+  it("saving the choice without a bank connection fails", async () => {
+    const { service } = setup({ debits: [] });
+    await assert.rejects(service.setOwnTransfersVisibility("hide", "user-1"));
+  });
+
   it("shows the origin bank and backfills it on an already pending movement", async () => {
     const { service, matches } = setup({
       seedMatches: [

@@ -17,6 +17,7 @@ import {
   isThirteenthCredit,
   isVacationCredit,
   neutralOwnTransferIds,
+  type OwnTransfersVisibility,
 } from "@openmonetis/domain/bank-sync";
 import type {
   BankCardBill,
@@ -36,6 +37,8 @@ export type BankSyncConnectionRecord = {
   itemIdsEncrypted: string[];
   lastSyncAt: Date | null;
   lastError: string | null;
+  /** Show/hide own-account transfers in confirmations; null = not chosen yet. */
+  ownTransfersVisibility: OwnTransfersVisibility | null;
 };
 
 export type BankSyncMatchRecord = {
@@ -67,8 +70,9 @@ export type IncomeScheduleRecord = {
 export type BankSyncRepository = {
   getConnection(userId: string): Promise<BankSyncConnectionRecord | null>;
   upsertConnection(
-    data: Omit<BankSyncConnectionRecord, "lastSyncAt" | "lastError">,
+    data: Omit<BankSyncConnectionRecord, "lastSyncAt" | "lastError" | "ownTransfersVisibility">,
   ): Promise<BankSyncConnectionRecord>;
+  updateOwnTransfersVisibility(userId: string, visibility: OwnTransfersVisibility): Promise<void>;
   updateConnectionCredentials(
     userId: string,
     data: Pick<
@@ -228,6 +232,12 @@ export const bankSyncUserIgnoredName = "Ignorado pelo usuário";
  * purchase without fixed dates). Stored in the existing jsonb
  * candidates column, so no schema change is needed. */
 const namedNewMarker = { namedNew: true } as const;
+/** matchedName marker: neutralized own-account transfer (not a user ignore). */
+export const ownTransferMatchedName = "Transferência entre contas próprias";
+/** candidates marker on a pending own-account transfer, so detection that
+ * needed payer/receiver data at reading time survives in the stored row.
+ * Same jsonb column as the named-new marker; stripped before presenting. */
+const ownTransferMarker = { ownTransfer: true } as const;
 
 function isNamedNewMatch(match: BankSyncMatchRecord) {
   return match.candidates.some(
@@ -236,6 +246,50 @@ function isNamedNewMatch(match: BankSyncMatchRecord) {
       candidate !== null &&
       (candidate as { namedNew?: unknown }).namedNew === true,
   );
+}
+
+function isOwnTransferMatch(match: BankSyncMatchRecord) {
+  return match.candidates.some(
+    (candidate) =>
+      typeof candidate === "object" &&
+      candidate !== null &&
+      (candidate as { ownTransfer?: unknown }).ownTransfer === true,
+  );
+}
+
+function isMarkerCandidate(candidate: unknown) {
+  return (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    ((candidate as { namedNew?: unknown }).namedNew === true ||
+      (candidate as { ownTransfer?: unknown }).ownTransfer === true)
+  );
+}
+
+/**
+ * Pending rows that are transfers between accounts of the same holder:
+ * marked at reading time, or re-detected from the stored description for
+ * rows synced before the marker (or the detection wording) existed.
+ */
+function detectOwnPendingIds(
+  pendingMatches: readonly BankSyncMatchRecord[],
+  ownerNames: readonly string[],
+) {
+  const neutral = neutralOwnTransferIds(
+    pendingMatches.map((match) => ({
+      externalId: match.externalId,
+      amount: Math.abs(Number(match.amount)),
+      date: toDateString(match.date),
+      description: match.description,
+      direction: match.direction === "credit" ? ("credit" as const) : ("debit" as const),
+    })),
+    ownerNames,
+  );
+  const ids = new Set<string>();
+  for (const match of pendingMatches) {
+    if (isOwnTransferMatch(match) || neutral.has(match.externalId)) ids.add(match.id);
+  }
+  return ids;
 }
 
 export const pluggyGateway: BankSyncGateway = {
@@ -739,44 +793,50 @@ export function createBankSyncService(
         }
       }
     }
-    // A pending transfer between accounts of the same holder must not sit
-    // in "aguardando confirmação" either: rows synced before the detection
-    // covered their wording (or outside the reading window) are cleared
-    // from the stored description when the sync screen opens, without
-    // needing a new statement reading.
-    if (connection && allPending.length) {
+    // Transfers between accounts of the same holder follow the saved
+    // choice: "hide" clears them from "aguardando confirmação" when the
+    // sync screen opens (rows synced before the detection covered their
+    // wording, or outside the reading window, included), "show" lists them
+    // like any other pending, and no choice yet keeps them out of the list
+    // and asks — the first appearance is never decided silently.
+    const ownTransfersVisibility = connection?.ownTransfersVisibility ?? null;
+    let ownPendingIds = new Set<string>();
+    let ownTransfersPendingCount = 0;
+    if (connection && (allPending.length || ownTransfersVisibility === null)) {
       try {
         const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
-        const neutralPending = neutralOwnTransferIds(
-          allPending.map((match) => ({
-            externalId: match.externalId,
-            amount: Math.abs(Number(match.amount)),
-            date: toDateString(match.date),
-            description: match.description,
-            direction: match.direction === "credit" ? ("credit" as const) : ("debit" as const),
-          })),
-          ownerNames,
-        );
-        let cleared = false;
-        for (const match of allPending) {
-          if (!neutralPending.has(match.externalId)) continue;
-          await repository.updateMatch(userId, match.id, {
-            status: "ignored",
-            matchedName: "Transferência entre contas próprias",
-            candidates: [],
-          });
-          await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
-          cleared = true;
-        }
-        if (cleared) {
+        ownPendingIds = detectOwnPendingIds(allPending, ownerNames);
+        if (ownTransfersVisibility === "hide" && ownPendingIds.size) {
+          for (const match of allPending) {
+            if (!ownPendingIds.has(match.id)) continue;
+            await repository.updateMatch(userId, match.id, {
+              status: "ignored",
+              matchedName: ownTransferMatchedName,
+              candidates: [],
+            });
+            await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+          }
           [pending, recent] = await Promise.all([
             repository.listMatches(userId, ["pending"], 50),
             repository.listMatches(userId, ["auto", "confirmed"], 10),
           ]);
+          ownPendingIds = new Set();
+        } else if (ownTransfersVisibility === null) {
+          // Rows an earlier version already neutralized before asking still
+          // count as the first appearance, inside the reading window, so
+          // the question is asked instead of the transfers just vanishing.
+          const since = shiftDate(toDateString(now()), -bankSyncLookbackDays);
+          const neutralized = (await repository.listMatches(userId, ["ignored"], 500)).filter(
+            (match) =>
+              match.matchedName === ownTransferMatchedName && toDateString(match.date) >= since,
+          );
+          ownTransfersPendingCount = ownPendingIds.size + neutralized.length;
         }
       } catch {
-        // Clearing must never break the sync screen; the next statement
-        // reading still neutralizes own-account transfers.
+        // This must never break the sync screen; the next statement
+        // reading still applies the saved choice to own-account transfers.
+        ownPendingIds = new Set();
+        ownTransfersPendingCount = 0;
       }
     }
     // A pending card bill payment must not sit in "aguardando confirmação"
@@ -872,8 +932,14 @@ export function createBankSyncService(
       itemCount: connection?.itemIdsEncrypted.length ?? 0,
       lastSyncAt: connection?.lastSyncAt?.toISOString() ?? null,
       lastError: connection?.lastError ?? null,
-      pending: pending.map(present),
-      recent: recent.map(present),
+      ownTransfersVisibility,
+      ownTransfersPendingCount,
+      // While the choice is open, own-account transfers stay out of the
+      // confirmation list; the prompt count above is what surfaces them.
+      pending: pending
+        .filter((match) => ownTransfersVisibility !== null || !ownPendingIds.has(match.id))
+        .map((match) => present(match, ownPendingIds)),
+      recent: recent.map((match) => present(match)),
       incomeSchedules: schedules.map((schedule) => presentSchedule(schedule, toDateString(now()))),
     };
   }
@@ -1070,10 +1136,13 @@ export function createBankSyncService(
         );
       }
       const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
-      // Own-account transfers are neutral: money only changed pockets. They
-      // never settle expense/income, never wait for confirmation and never
-      // teach a learned link; a generic rule learned from one before is
-      // removed so it cannot settle a later transfer by itself.
+      const ownTransfersVisibility = connection.ownTransfersVisibility ?? null;
+      // Own-account transfers only changed pockets: they never settle
+      // expense/income by themselves and never teach a learned link; a
+      // generic rule learned from one before is removed so it cannot
+      // settle a later transfer. Whether they wait for confirmation is
+      // the user's saved choice — with no choice yet they wait, and the
+      // sync screen asks instead of hiding them silently.
       const neutralIds = neutralOwnTransferIds(debits, ownerNames);
       for (const debit of debits) {
         if (neutralIds.has(debit.externalId)) {
@@ -1081,22 +1150,26 @@ export function createBankSyncService(
         }
       }
       // Clear pending rows left from before these rules existed: own-account
-      // transfers and the credit leg of a card bill payment are neutral.
+      // transfers (only when the user chose to hide them) and the credit
+      // leg of a card bill payment are neutral.
       const pendingBefore = await repository.listMatches(userId, ["pending"], 500);
       for (const pendingMatch of pendingBefore) {
         if (
-          neutralIds.has(pendingMatch.externalId) ||
-          isOwnBankTransfer(
-            {
-              description: pendingMatch.description,
-              direction: pendingMatch.direction === "credit" ? "credit" : "debit",
-            },
-            ownerNames,
-          )
+          ownTransfersVisibility === "hide" &&
+          (neutralIds.has(pendingMatch.externalId) ||
+            isOwnTransferMatch(pendingMatch) ||
+            isOwnBankTransfer(
+              {
+                description: pendingMatch.description,
+                direction: pendingMatch.direction === "credit" ? "credit" : "debit",
+              },
+              ownerNames,
+            ))
         ) {
           await repository.updateMatch(userId, pendingMatch.id, {
             status: "ignored",
-            matchedName: "Transferência entre contas próprias",
+            matchedName: ownTransferMatchedName,
+            candidates: [],
           });
         } else if (
           pendingMatch.direction === "credit" &&
@@ -1143,9 +1216,26 @@ export function createBankSyncService(
       let pending = 0;
       for (const debit of fresh.sort((a, b) => a.date.localeCompare(b.date))) {
         if (neutralIds.has(debit.externalId)) {
-          await repository.insertMatch(
-            matchData(userId, debit, "ignored", [], "Transferência entre contas próprias"),
-          );
+          if (ownTransfersVisibility === "hide") {
+            await repository.insertMatch(
+              matchData(userId, debit, "ignored", [], ownTransferMatchedName),
+            );
+          } else {
+            // No choice yet, or chosen "show": waits for the user like any
+            // other movement, but never auto-settles (no learned link, no
+            // payday slot) — suggestions only, marked as own-account.
+            pending += 1;
+            const suggestions = decideBankSyncMatch(
+              debit,
+              candidates.filter((candidate) => !reserved.has(candidate.id)),
+              null,
+            )
+              .candidates.slice(0, 5)
+              .map(publicCandidate);
+            await repository.insertMatch(
+              matchData(userId, debit, "pending", [ownTransferMarker, ...suggestions], null),
+            );
+          }
           continue;
         }
         if (debit.direction === "credit" && isCardBillPayment(debit.description)) {
@@ -1530,13 +1620,15 @@ export function createBankSyncService(
     // chosen lançamento, but its generic description must not be learned:
     // the next such transfer may serve a completely different purpose.
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
-    const ownTransfer = isOwnBankTransfer(
-      {
-        description: match.description,
-        direction: match.direction === "credit" ? "credit" : "debit",
-      },
-      ownerNames,
-    );
+    const ownTransfer =
+      isOwnTransferMatch(match) ||
+      isOwnBankTransfer(
+        {
+          description: match.description,
+          direction: match.direction === "credit" ? "credit" : "debit",
+        },
+        ownerNames,
+      );
     if (ownTransfer || !canLearnBankDescription(match.description)) {
       await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
     } else {
@@ -1612,6 +1704,7 @@ export function createBankSyncService(
     }
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
     if (
+      isOwnTransferMatch(match) ||
       isOwnBankTransfer(
         {
           description: match.description,
@@ -1666,6 +1759,46 @@ export function createBankSyncService(
     return status(userId);
   }
 
+  /**
+   * Save the show/hide choice for own-account transfers and apply it at
+   * once: "hide" clears the ones waiting for confirmation; "show" brings
+   * back the recently neutralized ones (inside the reading window) as
+   * normal pendings. A movement the user explicitly ignored never returns.
+   */
+  async function setOwnTransfersVisibility(visibility: OwnTransfersVisibility, userId: string) {
+    const connection = await repository.getConnection(userId);
+    if (!connection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+    await repository.updateOwnTransfersVisibility(userId, visibility);
+    if (visibility === "hide") {
+      const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+      const pendingMatches = await repository.listMatches(userId, ["pending"], 500);
+      const ownIds = detectOwnPendingIds(pendingMatches, ownerNames);
+      for (const match of pendingMatches) {
+        if (!ownIds.has(match.id)) continue;
+        await repository.updateMatch(userId, match.id, {
+          status: "ignored",
+          matchedName: ownTransferMatchedName,
+          candidates: [],
+        });
+        await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+      }
+    } else {
+      const since = shiftDate(toDateString(now()), -bankSyncLookbackDays);
+      const neutralized = (await repository.listMatches(userId, ["ignored"], 500)).filter(
+        (match) =>
+          match.matchedName === ownTransferMatchedName && toDateString(match.date) >= since,
+      );
+      for (const match of neutralized) {
+        await repository.updateMatch(userId, match.id, {
+          status: "pending",
+          matchedName: null,
+          candidates: [ownTransferMarker],
+        });
+      }
+    }
+    return status(userId);
+  }
+
   async function disconnect(userId: string) {
     await repository.deleteConnection(userId);
     return status(userId);
@@ -1684,6 +1817,7 @@ export function createBankSyncService(
     disconnect,
     saveIncomeSchedule,
     deleteIncomeSchedule,
+    setOwnTransfersVisibility,
   };
 }
 
@@ -1919,7 +2053,7 @@ function matchData(
   };
 }
 
-function present(record: BankSyncMatchRecord): BankSyncMatch {
+function present(record: BankSyncMatchRecord, ownPendingIds?: ReadonlySet<string>): BankSyncMatch {
   return {
     id: record.id,
     description: record.description,
@@ -1928,7 +2062,10 @@ function present(record: BankSyncMatchRecord): BankSyncMatch {
     status: record.status as BankSyncMatch["status"],
     direction: record.direction === "credit" ? "credit" : "debit",
     sourceBank: cleanInstitutionName(record.sourceBank),
-    candidates: record.candidates as BankSyncCandidate[],
+    ownTransfer: isOwnTransferMatch(record) || (ownPendingIds?.has(record.id) ?? false),
+    candidates: record.candidates.filter(
+      (candidate) => !isMarkerCandidate(candidate),
+    ) as BankSyncCandidate[],
     matchedName: record.matchedName,
   };
 }

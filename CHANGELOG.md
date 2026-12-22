@@ -9,10 +9,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
-- Transferência entre contas da mesma titularidade não aparece mais em pagamentos
-  aguardando confirmação: pendentes antigos são desconsiderados ao abrir a
-  sincronização, sem precisar de nova leitura do extrato, e a detecção cobre as
-  redações variadas das instituições e o titular da conta conectada.
+- Transferência entre contas da mesma titularidade vira uma escolha: na primeira
+  vez que uma aparece, o Sincronizar extrato pergunta se quer mostrar ou ocultar
+  nos pagamentos aguardando confirmação (inclusive as que uma versão anterior já
+  tinha desconsiderado), e a escolha pode ser mudada depois em Ajustes →
+  Integrações. Ocultar desconsidera as pendentes ao abrir a sincronização, sem
+  precisar de nova leitura do extrato; mostrar lista como qualquer movimentação,
+  sem baixar lançamento sozinha nem aprender vínculo genérico. A detecção cobre
+  as redações variadas das instituições e o titular da conta conectada.
 
 - Busca de lançamento existente em movimentação aguardando confirmação sem resultado
   (por exemplo, nome já baixado por outra movimentação, que não pode ser baixado duas

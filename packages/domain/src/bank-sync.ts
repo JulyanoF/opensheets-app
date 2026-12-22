@@ -3,6 +3,13 @@ import { getDescriptionSimilarity } from "./reconciliation";
 export const bankSyncProviders = ["pluggy"] as const;
 export const bankSyncMatchStatuses = ["pending", "auto", "confirmed", "ignored"] as const;
 export type BankSyncMatchStatus = (typeof bankSyncMatchStatuses)[number];
+/**
+ * Whether transfers between the holder's own accounts wait for confirmation
+ * ("show") or are neutralized without asking ("hide"). No saved choice yet
+ * (null) means: ask on the first appearance instead of deciding silently.
+ */
+export const ownTransfersVisibilities = ["hide", "show"] as const;
+export type OwnTransfersVisibility = (typeof ownTransfersVisibilities)[number];
 export const bankSyncToleranceDays = 10;
 /**
  * Bills are often paid as soon as the boleto arrives, weeks before the due

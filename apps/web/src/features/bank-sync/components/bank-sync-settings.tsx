@@ -16,6 +16,7 @@ import {
   useSaveIncomeScheduleMutation,
 } from "../bank-sync.mutations";
 import { bankSyncQueryOptions } from "../bank-sync.queries";
+import { OwnTransfersVisibilityToggle } from "./own-transfers-visibility";
 
 export function BankSyncSettings() {
   const query = useQuery(bankSyncQueryOptions());
@@ -57,6 +58,7 @@ export function BankSyncSettings() {
               Sincronizar o extrato e confirmar pagamentos pendentes fica na página de Lançamentos,
               no botão Sincronizar extrato. Aqui é só a configuração da conexão.
             </p>
+            <OwnTransfersVisibilityToggle current={status.ownTransfersVisibility} />
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"

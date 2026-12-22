@@ -12,6 +12,7 @@ import {
   ConnectBankSyncInputSchema,
   NameBankSyncMatchInputSchema,
   SaveIncomeScheduleInputSchema,
+  SetOwnTransfersVisibilityInputSchema,
   SyncBankSyncInputSchema,
 } from "@openmonetis/validators/bank-sync";
 import type { createBankSyncService } from "../services/bank-sync.service";
@@ -275,6 +276,27 @@ export function createBankSyncRoute(service: BankSyncService) {
     }),
     async (c) =>
       c.json(ok(await service.deleteIncomeSchedule(c.req.valid("param").id, c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "put",
+      path: "/own-transfers-visibility",
+      tags: ["Bank sync"],
+      request: {
+        body: {
+          required: true,
+          content: { "application/json": { schema: SetOwnTransfersVisibilityInputSchema } },
+        },
+      },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(
+        ok(
+          await service.setOwnTransfersVisibility(c.req.valid("json").visibility, c.get("userId")),
+        ),
+        200,
+      ),
   );
   route.openapi(
     createRoute({ method: "delete", path: "/", tags: ["Bank sync"], responses: statusResponse }),

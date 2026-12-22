@@ -23,6 +23,7 @@ import {
   useSyncBankMutation,
 } from "../bank-sync.mutations";
 import { bankSyncMatchOptionsQueryOptions, bankSyncQueryOptions } from "../bank-sync.queries";
+import { OwnTransfersPrompt } from "./own-transfers-visibility";
 
 /**
  * Sincronização do extrato na página de Lançamentos: ler agora, ler um mês
@@ -45,6 +46,11 @@ export function BankSyncTransactionsButton() {
   });
   const status = query.data;
   const pendingCount = status?.pending.length ?? 0;
+  // Own-account transfers waiting on the first show/hide choice count as
+  // pendentes on the button, so the question is not missed.
+  const ownTransfersAwaitingChoice =
+    status?.ownTransfersVisibility === null ? (status?.ownTransfersPendingCount ?? 0) : 0;
+  const badgeCount = pendingCount + ownTransfersAwaitingChoice;
 
   async function run(action: () => Promise<unknown>, success: string) {
     try {
@@ -84,9 +90,9 @@ export function BankSyncTransactionsButton() {
       >
         <RefreshCw aria-hidden="true" />
         Sincronizar extrato
-        {pendingCount ? (
+        {badgeCount ? (
           <span className="rounded-full bg-brand px-2 py-0.5 text-brand-foreground text-xs">
-            {pendingCount} pendente{pendingCount > 1 ? "s" : ""}
+            {badgeCount} pendente{badgeCount > 1 ? "s" : ""}
           </span>
         ) : null}
       </Button>
@@ -155,6 +161,9 @@ export function BankSyncTransactionsButton() {
                   </Button>
                 </div>
               </div>
+              {ownTransfersAwaitingChoice ? (
+                <OwnTransfersPrompt count={ownTransfersAwaitingChoice} />
+              ) : null}
               {pendingCount ? (
                 <div className="grid gap-3">
                   <Button
@@ -199,7 +208,7 @@ export function BankSyncTransactionsButton() {
                       ))
                     : null}
                 </div>
-              ) : (
+              ) : ownTransfersAwaitingChoice ? null : (
                 <p className="text-muted-foreground text-sm">
                   Nenhum pagamento aguardando confirmação.
                 </p>
@@ -257,6 +266,12 @@ function PendingMatch({
       {match.sourceBank ? (
         <p className="text-muted-foreground text-sm">Banco de origem: {match.sourceBank}</p>
       ) : null}
+      {match.ownTransfer ? (
+        <p className="text-muted-foreground text-sm">
+          Transferência entre contas próprias — só mudou de bolso. Vincule a um lançamento se ela
+          pagou alguma conta, ou ignore.
+        </p>
+      ) : null}
       <p className="text-muted-foreground text-sm">
         {match.direction === "credit"
           ? "Qual receita foi essa entrada? Se adiantou dois pagamentos, divida entre os dois dias."
@@ -286,14 +301,16 @@ function PendingMatch({
             Dividir entre os dois dias
           </Button>
         ) : null}
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={namingNew}
-          onClick={() => setNamingNew((value) => !value)}
-        >
-          Cadastrar nome novo
-        </Button>
+        {match.ownTransfer ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={namingNew}
+            onClick={() => setNamingNew((value) => !value)}
+          >
+            Cadastrar nome novo
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"

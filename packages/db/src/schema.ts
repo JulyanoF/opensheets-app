@@ -3223,22 +3223,40 @@ export const sharedAccountInvitesRelations = relations(sharedAccountInvites, ({ 
  * item IDs are stored encrypted by the API and never returned to clients. Column names keep
  * the original names; legacy plaintext rows are re-encrypted by the API on first read.
  */
-export const bankSyncConnections = pgTable("bank_sync_connections", {
-  userId: uuid("user_id")
-    .primaryKey()
-    .references(() => user.id, { onDelete: "cascade" }),
-  provider: varchar("provider", { length: 30 }).notNull().default("pluggy"),
-  clientIdEncrypted: text("client_id").notNull(),
-  clientSecretEncrypted: text("client_secret_encrypted").notNull(),
-  itemIdsEncrypted: jsonb("item_ids").$type<string[]>().notNull(),
-  lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
-  lastError: varchar("last_error", { length: 300 }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow()
-    .$onUpdate(() => new Date()),
-});
+export const bankSyncConnections = pgTable(
+  "bank_sync_connections",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => user.id, { onDelete: "cascade" }),
+    provider: varchar("provider", { length: 30 }).notNull().default("pluggy"),
+    clientIdEncrypted: text("client_id").notNull(),
+    clientSecretEncrypted: text("client_secret_encrypted").notNull(),
+    itemIdsEncrypted: jsonb("item_ids").$type<string[]>().notNull(),
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    lastError: varchar("last_error", { length: 300 }),
+    /**
+     * Show/hide transfers between the holder's own accounts among the
+     * movements awaiting confirmation. Null = not chosen yet; the first
+     * such transfer asks instead of being silently neutralized. Scoped to
+     * the data owner, so linked members share the same choice and pendings.
+     */
+    ownTransfersVisibility: varchar("own_transfers_visibility", { length: 10 }).$type<
+      "hide" | "show"
+    >(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    check(
+      "bank_sync_connections_own_transfers_visibility_check",
+      sql`${table.ownTransfersVisibility} is null or ${table.ownTransfersVisibility} in ('hide', 'show')`,
+    ),
+  ],
+);
 
 export const bankSyncMatches = pgTable(
   "bank_sync_matches",
