@@ -1,96 +1,179 @@
-# Dockerfile para Next.js 16 com multi-stage build otimizado
+# syntax=docker/dockerfile:1.7
 
-# ============================================
-# Stage 1: Instalação de dependências
-# ============================================
-FROM node:22-alpine AS deps
+ARG NODE_VERSION=22.23.4
+ARG CLAUDE_CODE_VERSION=2.1.316
+ARG CODEX_VERSION=0.165.0
+# Antigravity CLI 1.4.12, from Google's release manifest; the SHA-512 it publishes was checked
+# before pinning these SHA-256 digests.
+ARG ANTIGRAVITY_CLI_RELEASE=1.4.12-4768735748292608
+ARG ANTIGRAVITY_CLI_SHA256_AMD64=3368d1923fc869f21ec8fce83252a8c96c89283aac9393958ac91fbf7a3949e4
+ARG ANTIGRAVITY_CLI_SHA256_ARM64=30dd61ebe1f0a8829057ea2de29dad08c710dd972ce4c02949f51e632135a86b
 
-# Instalar pnpm globalmente
-RUN corepack enable && corepack prepare pnpm@latest --activate
+FROM node:${NODE_VERSION}-bookworm-slim AS workspace
 
-WORKDIR /app
+ENV PNPM_HOME=/pnpm
+ENV PATH=${PNPM_HOME}:${PATH}
+ENV PNPM_CONFIG_INJECT_WORKSPACE_PACKAGES=true
+ENV NODE_OPTIONS=--max-old-space-size=1536
 
-# Copiar apenas arquivos de dependências para aproveitar cache
-COPY package.json pnpm-lock.yaml* ./
+RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 
-# Instalar dependências (production + dev para o build)
-RUN pnpm install --frozen-lockfile
+WORKDIR /workspace
 
-# ============================================
-# Stage 2: Build da aplicação
-# ============================================
-FROM node:22-alpine AS builder
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/ai/package.json apps/ai/package.json
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY packages/db/package.json packages/db/package.json
+COPY packages/domain/package.json packages/domain/package.json
+COPY packages/shared/package.json packages/shared/package.json
+COPY packages/validators/package.json packages/validators/package.json
 
-# Instalar pnpm globalmente
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN --mount=type=cache,id=openmonetis-pnpm,target=/pnpm/store,sharing=locked \
+    pnpm install --lockfile-only --no-frozen-lockfile \
+    && pnpm install --frozen-lockfile
 
-WORKDIR /app
-
-# Copiar dependências instaladas do stage anterior
-COPY --from=deps /app/node_modules ./node_modules
-
-# Copiar todo o código fonte
 COPY . .
 
-# Variáveis de ambiente necessárias para o build
-# DATABASE_URL será fornecida em runtime, mas precisa estar definida para validação
-ENV NEXT_TELEMETRY_DISABLED=1 \
-    NODE_ENV=production
+RUN --mount=type=cache,id=openmonetis-pnpm,target=/pnpm/store,sharing=locked \
+    pnpm install --offline --frozen-lockfile
 
-# Build da aplicação Next.js
-# Nota: Se houver erros de tipo, ajuste typescript.ignoreBuildErrors no next.config.ts
-RUN pnpm build
+FROM workspace AS api-deployment
 
-# ============================================
-# Stage 3: Runtime (produção)
-# ============================================
-FROM node:22-alpine AS runner
+RUN --mount=type=cache,id=openmonetis-pnpm,target=/pnpm/store,sharing=locked \
+    pnpm --filter @openmonetis/api build \
+    && pnpm --filter @openmonetis/api deploy --prod /opt/openmonetis/api
 
-# Instalar pnpm globalmente
-RUN corepack enable && corepack prepare pnpm@latest --activate
+FROM workspace AS ai-deployment
+
+RUN --mount=type=cache,id=openmonetis-pnpm,target=/pnpm/store,sharing=locked \
+    pnpm --filter @openmonetis/ai build \
+    && pnpm --filter @openmonetis/ai deploy --prod /opt/openmonetis/ai
+
+FROM workspace AS web-deployment
+
+RUN --mount=type=cache,id=openmonetis-pnpm,target=/pnpm/store,sharing=locked \
+    pnpm --filter @openmonetis/web build \
+    && pnpm --filter @openmonetis/web deploy --prod /opt/openmonetis/web
+
+FROM workspace AS migrator-deployment
+
+RUN --mount=type=cache,id=openmonetis-pnpm,target=/pnpm/store,sharing=locked \
+    pnpm --filter @openmonetis/db build \
+    && pnpm --filter @openmonetis/db deploy /opt/openmonetis/migrator
+
+FROM node:${NODE_VERSION}-bookworm-slim AS api
+
+ENV NODE_ENV=production
+ENV API_PORT=7001
 
 WORKDIR /app
 
-# Criar usuário não-root para segurança
-RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 nextjs
+COPY --from=api-deployment --chown=node:node /opt/openmonetis/api ./
+COPY --chown=node:node CHANGELOG.md /CHANGELOG.md
+# Bank logos and the app icon embedded in the report emails, from the web's public folder.
+COPY --chown=node:node apps/web/public/logos ./email-assets/logos
+COPY --chown=node:node apps/web/public/icon-192.png ./email-assets/icon-192.png
+ENV EMAIL_ASSETS_DIR=/app/email-assets
 
-# Copiar apenas arquivos necessários para produção
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/pnpm-lock.yaml ./pnpm-lock.yaml
+USER node
 
-# Copiar arquivos de build do Next.js
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+EXPOSE 7001
 
-# Copiar arquivos do Drizzle (migrations e schema)
-COPY --from=builder --chown=nextjs:nodejs /app/drizzle ./drizzle
-COPY --from=builder --chown=nextjs:nodejs /app/drizzle.config.ts ./drizzle.config.ts
-COPY --from=builder --chown=nextjs:nodejs /app/db ./db
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:7001/health').then((response) => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
 
-# Copiar node_modules para ter drizzle-kit disponível para migrations
-COPY --from=builder --chown=nextjs:nodejs /app/node_modules ./node_modules
+CMD ["node", "--import", "tsx", "src/index.ts"]
 
-# Definir variáveis de ambiente de produção
-ENV NODE_ENV=production \
-    NEXT_TELEMETRY_DISABLED=1 \
-    PORT=3000 \
-    HOSTNAME="0.0.0.0"
+FROM node:${NODE_VERSION}-bookworm-slim AS web
 
-# Expor porta
-EXPOSE 3000
+ENV NODE_ENV=production
+ENV HOST=0.0.0.0
+ENV PORT=7002
 
-# Ajustar permissões para o usuário nextjs
-RUN chown -R nextjs:nodejs /app
+WORKDIR /app
 
-# Mudar para usuário não-root
-USER nextjs
+COPY --from=web-deployment --chown=node:node /opt/openmonetis/web ./
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:3000/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})" || exit 1
+USER node
 
-# Comando de inicialização
-# Nota: Em produção com standalone build, o servidor é iniciado pelo arquivo server.js
-CMD ["node", "server.js"]
+EXPOSE 7002
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:7002/robots.txt').then((response) => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
+
+CMD ["node_modules/.bin/srvx", "--prod", "--static", "../client", "dist/server/server.js"]
+
+FROM scratch AS antigravity-amd64
+ARG ANTIGRAVITY_CLI_RELEASE
+ARG ANTIGRAVITY_CLI_SHA256_AMD64
+ADD --checksum=sha256:${ANTIGRAVITY_CLI_SHA256_AMD64} \
+  https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_CLI_RELEASE}/linux-x64/cli_linux_x64.tar.gz \
+  /antigravity.tar.gz
+
+FROM scratch AS antigravity-arm64
+ARG ANTIGRAVITY_CLI_RELEASE
+ARG ANTIGRAVITY_CLI_SHA256_ARM64
+ADD --checksum=sha256:${ANTIGRAVITY_CLI_SHA256_ARM64} \
+  https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_CLI_RELEASE}/linux-arm/cli_linux_arm64.tar.gz \
+  /antigravity.tar.gz
+
+FROM antigravity-${TARGETARCH} AS antigravity
+
+FROM node:${NODE_VERSION}-bookworm-slim AS ai
+
+ARG CLAUDE_CODE_VERSION
+ARG CODEX_VERSION
+
+ENV NODE_ENV=production
+ENV AI_PORT=7003
+ENV AI_HOMES_DIR=/data/homes
+ENV AI_TOOLS_DIR=/data/tools
+
+# The vendor CLIs are installed exactly as published, at reviewed versions, and never auto-update.
+# They stay as the fallback when the installation admin activates a newer build in /data/tools.
+# Codex verifies TLS with the system store, which the slim image does not ship.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global --no-fund --no-audit \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+      "@openai/codex@${CODEX_VERSION}" \
+    && npm cache clean --force \
+    && mkdir -p /data/homes /data/tools \
+    && chown -R node:node /data
+
+# Antigravity ships a single binary; it signs in through a terminal that `script` (bsdutils,
+# part of the base image) provides. Owned by root, so it cannot replace itself at runtime.
+RUN --mount=type=bind,from=antigravity,target=/tmp/antigravity \
+    tar -xzf /tmp/antigravity/antigravity.tar.gz -C /usr/local/bin antigravity \
+    && mv /usr/local/bin/antigravity /usr/local/bin/agy \
+    && chmod 0755 /usr/local/bin/agy \
+    && command -v script
+
+WORKDIR /app
+
+COPY --from=ai-deployment --chown=node:node /opt/openmonetis/ai ./
+
+USER node
+
+VOLUME ["/data/homes", "/data/tools"]
+
+EXPOSE 7003
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:7003/health').then((response) => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
+
+CMD ["node", "--import", "tsx", "src/index.ts"]
+
+FROM node:${NODE_VERSION}-bookworm-slim AS migrator
+
+ENV NODE_ENV=production
+
+WORKDIR /app
+
+COPY --from=migrator-deployment --chown=node:node /opt/openmonetis/migrator ./
+
+USER node
+
+CMD ["node_modules/.bin/drizzle-kit", "migrate"]
