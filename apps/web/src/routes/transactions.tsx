@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { AppShell } from "@/components/navigation/app-shell";
+import { BankSyncAuto } from "@/features/bank-sync/components/bank-sync-auto";
 import { TransactionDeepLinkDialog } from "@/features/transactions/components/transaction-deep-link-dialog";
 import { TransactionsContainer } from "@/features/transactions/components/transactions-container";
 import { validateTransactionsSearch } from "@/features/transactions/transactions.presentation";
@@ -18,6 +19,7 @@ function TransactionsRoute() {
   return (
     <ProtectedRoute>
       <AppShell>
+        <BankSyncAuto />
         <TransactionsContainer
           onSearchChange={(nextSearch) =>
             navigate({

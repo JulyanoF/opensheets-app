@@ -344,6 +344,20 @@
       "when": 1797905623288,
       "tag": "0048_shared_account_members",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797943143676,
+      "tag": "0049_bank_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797944213610,
+      "tag": "0050_bank_sync_rules",
+      "breakpoints": true
     }
   ]
 }

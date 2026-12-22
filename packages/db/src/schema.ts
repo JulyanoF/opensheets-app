@@ -3184,3 +3184,73 @@ export const sharedAccountMembersRelations = relations(sharedAccountMembers, ({ 
   member: one(user, { fields: [sharedAccountMembers.memberUserId], references: [user.id] }),
   owner: one(user, { fields: [sharedAccountMembers.ownerUserId], references: [user.id] }),
 }));
+
+/**
+ * Read-only bank connection (Meu Pluggy / Open Finance) used to recognise payments the user
+ * already made at the bank and settle the matching lançamento. The client secret is stored
+ * encrypted by the API and never returned to clients.
+ */
+export const bankSyncConnections = pgTable("bank_sync_connections", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  provider: varchar("provider", { length: 30 }).notNull().default("pluggy"),
+  clientId: varchar("client_id", { length: 200 }).notNull(),
+  clientSecretEncrypted: text("client_secret_encrypted").notNull(),
+  itemIds: jsonb("item_ids").$type<string[]>().notNull(),
+  lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+  lastError: varchar("last_error", { length: 300 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const bankSyncMatches = pgTable(
+  "bank_sync_matches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    externalId: varchar("external_id", { length: 255 }).notNull(),
+    description: varchar("description", { length: 500 }).notNull(),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    date: date("date", { mode: "date" }).notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("pending"),
+    candidates: jsonb("candidates").$type<unknown[]>().notNull().default([]),
+    matchedName: varchar("matched_name", { length: 160 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("bank_sync_matches_user_external_unique").on(table.userId, table.externalId),
+    index("bank_sync_matches_user_status_idx").on(table.userId, table.status, table.date.desc()),
+    check(
+      "bank_sync_matches_status_check",
+      sql`${table.status} in ('pending', 'auto', 'confirmed', 'ignored')`,
+    ),
+  ],
+);
+
+/** Learned link from a bank description to the lançamento it pays, confirmed by the user. */
+export const bankSyncRules = pgTable(
+  "bank_sync_rules",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    descriptionKey: varchar("description_key", { length: 200 }).notNull(),
+    targetName: varchar("target_name", { length: 160 }).notNull(),
+    hits: integer("hits").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.descriptionKey] })],
+);

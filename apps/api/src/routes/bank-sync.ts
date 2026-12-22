@@ -1,0 +1,113 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { ok } from "@openmonetis/shared/api";
+import {
+  BankSyncResultSchema,
+  BankSyncStatusSchema,
+  ConfirmBankSyncMatchInputSchema,
+  ConnectBankSyncInputSchema,
+} from "@openmonetis/validators/bank-sync";
+import type { createBankSyncService } from "../services/bank-sync.service";
+import type { ApiVariables } from "../types/context";
+import { ErrorResponseSchema as ErrorSchema, validationHook } from "../utils/openapi";
+
+type BankSyncService = ReturnType<typeof createBankSyncService>;
+const errors = {
+  400: { description: "Invalid request", content: { "application/json": { schema: ErrorSchema } } },
+  401: {
+    description: "Authentication required",
+    content: { "application/json": { schema: ErrorSchema } },
+  },
+  404: { description: "Not found", content: { "application/json": { schema: ErrorSchema } } },
+} as const;
+const statusResponse = {
+  200: {
+    description: "Bank sync status",
+    content: {
+      "application/json": {
+        schema: z.object({ data: BankSyncStatusSchema, error: z.null() }),
+      },
+    },
+  },
+  ...errors,
+} as const;
+const resultResponse = {
+  200: {
+    description: "Bank sync result",
+    content: {
+      "application/json": {
+        schema: z.object({ data: BankSyncResultSchema, error: z.null() }),
+      },
+    },
+  },
+  ...errors,
+} as const;
+const idParams = z.object({ id: z.string().uuid() });
+
+export function createBankSyncRoute(service: BankSyncService) {
+  const route = new OpenAPIHono<{ Variables: ApiVariables }>({ defaultHook: validationHook });
+
+  route.openapi(
+    createRoute({ method: "get", path: "/", tags: ["Bank sync"], responses: statusResponse }),
+    async (c) => c.json(ok(await service.status(c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "post",
+      path: "/connect",
+      tags: ["Bank sync"],
+      request: {
+        body: {
+          required: true,
+          content: { "application/json": { schema: ConnectBankSyncInputSchema } },
+        },
+      },
+      responses: resultResponse,
+    }),
+    async (c) => c.json(ok(await service.connect(c.req.valid("json"), c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({ method: "post", path: "/sync", tags: ["Bank sync"], responses: resultResponse }),
+    async (c) => c.json(ok(await service.sync(c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "post",
+      path: "/matches/{id}/confirm",
+      tags: ["Bank sync"],
+      request: {
+        params: idParams,
+        body: {
+          required: true,
+          content: { "application/json": { schema: ConfirmBankSyncMatchInputSchema } },
+        },
+      },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(
+        ok(
+          await service.confirm(
+            c.req.valid("param").id,
+            c.req.valid("json").candidateId,
+            c.get("userId"),
+          ),
+        ),
+        200,
+      ),
+  );
+  route.openapi(
+    createRoute({
+      method: "post",
+      path: "/matches/{id}/ignore",
+      tags: ["Bank sync"],
+      request: { params: idParams },
+      responses: statusResponse,
+    }),
+    async (c) => c.json(ok(await service.ignore(c.req.valid("param").id, c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({ method: "delete", path: "/", tags: ["Bank sync"], responses: statusResponse }),
+    async (c) => c.json(ok(await service.disconnect(c.get("userId"))), 200),
+  );
+  return route;
+}

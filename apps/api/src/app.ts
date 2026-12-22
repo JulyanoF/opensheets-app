@@ -22,6 +22,7 @@ import { aiDiagnosesRepository } from "./repositories/ai-diagnoses.repository";
 import { aiProvidersRepository } from "./repositories/ai-providers.repository";
 import { aiToolsRepository } from "./repositories/ai-tools.repository";
 import { attachmentsRepository } from "./repositories/attachments.repository";
+import { bankSyncRepository } from "./repositories/bank-sync.repository";
 import { billsRepository } from "./repositories/bills.repository";
 import { budgetRuleRepository } from "./repositories/budget-rule.repository";
 import { budgetsRepository } from "./repositories/budgets.repository";
@@ -86,6 +87,7 @@ import { createAiProvidersRoute } from "./routes/ai-providers";
 import { createAiToolsRoute } from "./routes/ai-tools";
 import { createAttachmentsRoute } from "./routes/attachments";
 import { createAuthConfigRoute } from "./routes/auth-config";
+import { createBankSyncRoute } from "./routes/bank-sync";
 import { createBillsRoute } from "./routes/bills";
 import { createBudgetRuleRoute } from "./routes/budget-rule";
 import { createBudgetsRoute } from "./routes/budgets";
@@ -129,6 +131,7 @@ import { createAiProvidersService } from "./services/ai-providers.service";
 import { createAiToolsService } from "./services/ai-tools.service";
 import { createAttachmentsService } from "./services/attachments.service";
 import { createAuthConfigService } from "./services/auth-config.service";
+import { createBankSyncService } from "./services/bank-sync.service";
 import { createBillsService } from "./services/bills.service";
 import { createBudgetRuleService } from "./services/budget-rule.service";
 import { createBudgetsService } from "./services/budgets.service";
@@ -406,6 +409,77 @@ const inboxService = createInboxService(inboxRepository, {
   rulesRepository: inboxRulesRepository,
 });
 const inboxRoute = createInboxRoute(inboxService, { idempotency: idempotencyService });
+const bankSyncRoute = createBankSyncRoute(
+  createBankSyncService(
+    bankSyncRepository,
+    {
+      async listUnpaid(userId) {
+        const periods = [-1, 0, 1].map((offset) => {
+          const date = new Date();
+          date.setUTCMonth(date.getUTCMonth() + offset);
+          return date.toISOString().slice(0, 7);
+        });
+        const pages = await Promise.all(
+          periods.map((period) =>
+            transactionsService.listTransactions(
+              userId,
+              ListTransactionsQuerySchema.parse({ period, settlement: "unpaid", pageSize: 100 }),
+              false,
+            ),
+          ),
+        );
+        return pages.flatMap((page) =>
+          page.items
+            .filter(
+              (item) =>
+                item.isSettled === false &&
+                (item.type === "transfer" ||
+                  (item.type === "expense" &&
+                    (!item.cardId ||
+                      item.origin === "invoicePayment" ||
+                      /fatura|cart/i.test(item.name)))),
+            )
+            .map((item) => ({
+              id: item.id,
+              name: item.name,
+              amount: Math.abs(item.amount),
+              dueDate: item.dueDate,
+              purchaseDate: item.purchaseDate,
+              recordId: item.recordId,
+              recurringRuleId: item.recurringRuleId,
+              kind:
+                item.type === "transfer"
+                  ? ("transfer" as const)
+                  : item.origin === "invoicePayment" || /fatura|cart/i.test(item.name)
+                    ? ("invoice" as const)
+                    : ("expense" as const),
+            })),
+        );
+      },
+      async settle(userId, candidate, date, amount) {
+        if (candidate.recurringRuleId) {
+          await transactionsService.settleRecurringOccurrence(
+            candidate.recurringRuleId,
+            candidate.purchaseDate,
+            userId,
+            true,
+            date,
+            amount,
+          );
+        } else if (candidate.recordId) {
+          await transactionsService.settleTransactions(
+            [candidate.recordId],
+            userId,
+            true,
+            date,
+            amount,
+          );
+        }
+      },
+    },
+    { secret: deviceTokenSecret },
+  ),
+);
 const dashboardService = createDashboardService(dashboardRepository, accountsService, {
   bills: billsService,
   budgets: budgetsService,
@@ -756,6 +830,18 @@ app.use("/attachments", requireSharedAuth);
 app.use("/attachments/*", requireSharedAuth);
 app.use("/reports/*", privateCache);
 app.use("/reports/*", requireSharedAuth);
+for (const path of ["/bank-sync", "/bank-sync/*"]) {
+  app.use(path, privateCache);
+  app.use(path, requireSharedAuth);
+  app.use(
+    path,
+    createApiMutationRateLimit({
+      windowMs: 60_000,
+      max: 10,
+      key: (context) => `bank-sync:${context.get("userId")}`,
+    }),
+  );
+}
 app.use("/settings", privateCache);
 app.use("/settings/*", privateCache);
 app.use("/settings", requireAuth);
@@ -1021,6 +1107,7 @@ app.route("/due-date-rules", dueDateRulesRoute);
 app.route("/device-tokens", deviceTokensRoute);
 app.route("/mobile-pairing", mobilePairingRoute);
 app.route("/inbox", inboxRoute);
+app.route("/bank-sync", bankSyncRoute);
 app.route("/inbox-rules", inboxRulesRoute);
 app.route("/notifications", notificationsRoute);
 app.route("/releases", releasesRoute);

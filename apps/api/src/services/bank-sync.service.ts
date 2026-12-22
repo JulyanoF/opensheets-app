@@ -1,0 +1,347 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import {
+  type BankSyncCandidateKind,
+  bankSyncDescriptionKey,
+  bankSyncLookbackDays,
+  decideBankSyncMatch,
+} from "@openmonetis/domain/bank-sync";
+import type {
+  BankSyncCandidate,
+  BankSyncMatch,
+  ConnectBankSyncInput,
+} from "@openmonetis/validators/bank-sync";
+import { badRequest, notFound } from "../utils/errors";
+
+export type BankSyncConnectionRecord = {
+  userId: string;
+  clientId: string;
+  clientSecretEncrypted: string;
+  itemIds: string[];
+  lastSyncAt: Date | null;
+  lastError: string | null;
+};
+
+export type BankSyncMatchRecord = {
+  id: string;
+  userId: string;
+  externalId: string;
+  description: string;
+  amount: string;
+  date: Date;
+  status: string;
+  candidates: unknown[];
+  matchedName: string | null;
+};
+
+export type BankSyncRepository = {
+  getConnection(userId: string): Promise<BankSyncConnectionRecord | null>;
+  upsertConnection(
+    data: Omit<BankSyncConnectionRecord, "lastSyncAt" | "lastError">,
+  ): Promise<BankSyncConnectionRecord>;
+  deleteConnection(userId: string): Promise<void>;
+  updateSyncState(
+    userId: string,
+    state: { lastSyncAt?: Date; lastError: string | null },
+  ): Promise<void>;
+  listMatches(
+    userId: string,
+    statuses: readonly string[],
+    limit: number,
+  ): Promise<BankSyncMatchRecord[]>;
+  findMatch(userId: string, id: string): Promise<BankSyncMatchRecord | null>;
+  knownExternalIds(userId: string, externalIds: string[]): Promise<Set<string>>;
+  insertMatch(data: {
+    userId: string;
+    externalId: string;
+    description: string;
+    amount: string;
+    date: Date;
+    status: string;
+    candidates: unknown[];
+    matchedName: string | null;
+  }): Promise<BankSyncMatchRecord | null>;
+  listRules(userId: string): Promise<Array<{ descriptionKey: string; targetName: string }>>;
+  upsertRule(userId: string, descriptionKey: string, targetName: string): Promise<void>;
+  updateMatch(
+    userId: string,
+    id: string,
+    data: { status: string; matchedName?: string | null },
+  ): Promise<BankSyncMatchRecord | null>;
+};
+
+export type BankDebit = {
+  externalId: string;
+  description: string;
+  /** Positive amount that left the account. */
+  amount: number;
+  date: string;
+};
+
+export type BankSyncGateway = {
+  listDebits(input: {
+    clientId: string;
+    clientSecret: string;
+    itemIds: string[];
+    dateFrom: string;
+  }): Promise<BankDebit[]>;
+};
+
+type Candidate = BankSyncCandidate & {
+  recordId: string | null;
+  recurringRuleId: string | null;
+  kind: BankSyncCandidateKind;
+};
+
+export type BankSyncTransactions = {
+  listUnpaid(userId: string): Promise<Candidate[]>;
+  settle(userId: string, candidate: Candidate, date: string, amount: number): Promise<void>;
+};
+
+const pluggyBaseUrl = "https://api.pluggy.ai";
+
+export const pluggyGateway: BankSyncGateway = {
+  async listDebits({ clientId, clientSecret, itemIds, dateFrom }) {
+    const auth = await pluggyJson<{ apiKey: string }>("/auth", {
+      method: "POST",
+      body: JSON.stringify({ clientId, clientSecret }),
+    });
+    const headers = { "X-API-KEY": auth.apiKey };
+    const debits: BankDebit[] = [];
+    for (const itemId of itemIds) {
+      const accounts = await pluggyJson<{
+        results: Array<{ id: string; type: string }>;
+      }>(`/accounts?itemId=${encodeURIComponent(itemId)}`, { headers });
+      for (const account of accounts.results.filter((entry) => entry.type === "BANK")) {
+        let path: string | null =
+          `/v2/transactions?accountId=${encodeURIComponent(account.id)}&dateFrom=${dateFrom}`;
+        while (path) {
+          const page: {
+            results: Array<{
+              id: string;
+              description: string | null;
+              descriptionRaw?: string | null;
+              amount: number;
+              date: string;
+              status?: string;
+            }>;
+            next: string | null;
+          } = await pluggyJson(path, { headers });
+          for (const row of page.results) {
+            if (row.amount >= 0 || row.status === "PENDING") continue;
+            debits.push({
+              externalId: row.id,
+              description: (row.description ?? row.descriptionRaw ?? "Pagamento").slice(0, 500),
+              amount: Math.abs(row.amount),
+              date: row.date.slice(0, 10),
+            });
+          }
+          path = page.next ? `/v2/transactions${page.next}` : null;
+        }
+      }
+    }
+    return debits;
+  },
+};
+
+async function pluggyJson<T>(path: string, init: RequestInit): Promise<T> {
+  const response = await fetch(`${pluggyBaseUrl}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) {
+    throw badRequest(
+      response.status === 401 || response.status === 403
+        ? "A Pluggy recusou as credenciais. Confira o Client ID e o Client Secret."
+        : "Não foi possível ler o banco agora. Tente de novo em alguns minutos.",
+      "BANK_SYNC_PROVIDER_ERROR",
+    );
+  }
+  return (await response.json()) as T;
+}
+
+export function createBankSyncService(
+  repository: BankSyncRepository,
+  transactions: BankSyncTransactions,
+  options: { secret: string; gateway?: BankSyncGateway; now?: () => Date },
+) {
+  const gateway = options.gateway ?? pluggyGateway;
+  const now = options.now ?? (() => new Date());
+  const key = createHash("sha256").update(options.secret).digest();
+
+  function encrypt(value: string) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+    return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
+  }
+
+  function decrypt(value: string) {
+    const [iv, tag, encrypted] = value.split(".").map((part) => Buffer.from(part, "base64url"));
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  }
+
+  async function status(userId: string) {
+    const [connection, pending, recent] = await Promise.all([
+      repository.getConnection(userId),
+      repository.listMatches(userId, ["pending"], 50),
+      repository.listMatches(userId, ["auto", "confirmed"], 10),
+    ]);
+    return {
+      connected: connection !== null,
+      itemCount: connection?.itemIds.length ?? 0,
+      lastSyncAt: connection?.lastSyncAt?.toISOString() ?? null,
+      lastError: connection?.lastError ?? null,
+      pending: pending.map(present),
+      recent: recent.map(present),
+    };
+  }
+
+  async function connect(input: ConnectBankSyncInput, userId: string) {
+    await repository.upsertConnection({
+      userId,
+      clientId: input.clientId,
+      clientSecretEncrypted: encrypt(input.clientSecret),
+      itemIds: [...new Set(input.itemIds)],
+    });
+    return sync(userId);
+  }
+
+  async function sync(userId: string) {
+    const connection = await repository.getConnection(userId);
+    if (!connection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+    try {
+      const dateFrom = shiftDate(toDateString(now()), -bankSyncLookbackDays);
+      const debits = await gateway.listDebits({
+        clientId: connection.clientId,
+        clientSecret: decrypt(connection.clientSecretEncrypted),
+        itemIds: connection.itemIds,
+        dateFrom,
+      });
+      const known = await repository.knownExternalIds(
+        userId,
+        debits.map((debit) => debit.externalId),
+      );
+      const fresh = debits.filter((debit) => !known.has(debit.externalId));
+      const candidates = fresh.length ? await transactions.listUnpaid(userId) : [];
+      const rules = new Map(
+        (await repository.listRules(userId)).map((rule) => [rule.descriptionKey, rule.targetName]),
+      );
+      const reserved = new Set<string>();
+      let settled = 0;
+      let pending = 0;
+      for (const debit of fresh.sort((a, b) => a.date.localeCompare(b.date))) {
+        const available = candidates.filter((candidate) => !reserved.has(candidate.id));
+        const decision = decideBankSyncMatch(
+          debit,
+          available,
+          rules.get(bankSyncDescriptionKey(debit.description)),
+        );
+        if (decision.automatic && decision.suggested) {
+          const matched = decision.suggested;
+          await transactions.settle(userId, matched, debit.date, debit.amount);
+          reserved.add(matched.id);
+          settled += 1;
+          await repository.upsertRule(
+            userId,
+            bankSyncDescriptionKey(debit.description),
+            matched.name,
+          );
+          await repository.insertMatch(matchData(userId, debit, "auto", [], matched.name));
+        } else if (decision.candidates.length) {
+          pending += 1;
+          const optionsForUser = decision.candidates
+            .slice(0, 5)
+            .map(({ recordId: _r, recurringRuleId: _rr, kind: _k, ...candidate }) => candidate);
+          await repository.insertMatch(matchData(userId, debit, "pending", optionsForUser, null));
+        } else {
+          await repository.insertMatch(matchData(userId, debit, "ignored", [], null));
+        }
+      }
+      await repository.updateSyncState(userId, { lastSyncAt: now(), lastError: null });
+      return { read: debits.length, settled, pending };
+    } catch (error) {
+      await repository.updateSyncState(userId, {
+        lastError: error instanceof Error ? error.message.slice(0, 300) : "Erro na sincronização",
+      });
+      throw error;
+    }
+  }
+
+  async function confirm(matchId: string, candidateId: string, userId: string) {
+    const match = await repository.findMatch(userId, matchId);
+    if (!match || match.status !== "pending")
+      throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    const candidates = await transactions.listUnpaid(userId);
+    const candidate = candidates.find((entry) => entry.id === candidateId);
+    if (!candidate) throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
+    await transactions.settle(
+      userId,
+      candidate,
+      toDateString(match.date),
+      Math.abs(Number(match.amount)),
+    );
+    await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), candidate.name);
+    await repository.updateMatch(userId, matchId, {
+      status: "confirmed",
+      matchedName: candidate.name,
+    });
+    return status(userId);
+  }
+
+  async function ignore(matchId: string, userId: string) {
+    const updated = await repository.updateMatch(userId, matchId, { status: "ignored" });
+    if (!updated) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    return status(userId);
+  }
+
+  async function disconnect(userId: string) {
+    await repository.deleteConnection(userId);
+    return status(userId);
+  }
+
+  return { status, connect, sync, confirm, ignore, disconnect };
+}
+
+function matchData(
+  userId: string,
+  debit: BankDebit,
+  status: string,
+  candidates: unknown[],
+  matchedName: string | null,
+) {
+  return {
+    userId,
+    externalId: debit.externalId,
+    description: debit.description,
+    amount: debit.amount.toFixed(2),
+    date: new Date(`${debit.date}T12:00:00.000Z`),
+    status,
+    candidates,
+    matchedName,
+  };
+}
+
+function present(record: BankSyncMatchRecord): BankSyncMatch {
+  return {
+    id: record.id,
+    description: record.description,
+    amount: Math.abs(Number(record.amount)),
+    date: toDateString(record.date),
+    status: record.status as BankSyncMatch["status"],
+    candidates: record.candidates as BankSyncCandidate[],
+    matchedName: record.matchedName,
+  };
+}
+
+function toDateString(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function shiftDate(date: string, days: number) {
+  const shifted = new Date(`${date}T00:00:00.000Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+}

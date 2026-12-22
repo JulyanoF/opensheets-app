@@ -1,0 +1,90 @@
+import { bankSyncConnections, bankSyncMatches, bankSyncRules, db } from "@openmonetis/db";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import type { BankSyncRepository } from "../services/bank-sync.service";
+
+export const bankSyncRepository: BankSyncRepository = {
+  async getConnection(userId) {
+    const [row] = await db
+      .select()
+      .from(bankSyncConnections)
+      .where(eq(bankSyncConnections.userId, userId));
+    return row ?? null;
+  },
+  async upsertConnection(data) {
+    const [row] = await db
+      .insert(bankSyncConnections)
+      .values(data)
+      .onConflictDoUpdate({
+        target: bankSyncConnections.userId,
+        set: {
+          clientId: data.clientId,
+          clientSecretEncrypted: data.clientSecretEncrypted,
+          itemIds: data.itemIds,
+          lastError: null,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return row;
+  },
+  async deleteConnection(userId) {
+    await db.delete(bankSyncConnections).where(eq(bankSyncConnections.userId, userId));
+  },
+  async updateSyncState(userId, state) {
+    await db
+      .update(bankSyncConnections)
+      .set({ ...state, updatedAt: new Date() })
+      .where(eq(bankSyncConnections.userId, userId));
+  },
+  async listMatches(userId, statuses, limit) {
+    return db
+      .select()
+      .from(bankSyncMatches)
+      .where(
+        and(eq(bankSyncMatches.userId, userId), inArray(bankSyncMatches.status, [...statuses])),
+      )
+      .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
+      .limit(limit);
+  },
+  async findMatch(userId, id) {
+    const [row] = await db
+      .select()
+      .from(bankSyncMatches)
+      .where(and(eq(bankSyncMatches.userId, userId), eq(bankSyncMatches.id, id)));
+    return row ?? null;
+  },
+  async knownExternalIds(userId, externalIds) {
+    if (!externalIds.length) return new Set();
+    const rows = await db
+      .select({ externalId: bankSyncMatches.externalId })
+      .from(bankSyncMatches)
+      .where(
+        and(eq(bankSyncMatches.userId, userId), inArray(bankSyncMatches.externalId, externalIds)),
+      );
+    return new Set(rows.map((row) => row.externalId));
+  },
+  async insertMatch(data) {
+    const [row] = await db.insert(bankSyncMatches).values(data).onConflictDoNothing().returning();
+    return row ?? null;
+  },
+  async listRules(userId) {
+    return db.select().from(bankSyncRules).where(eq(bankSyncRules.userId, userId));
+  },
+  async upsertRule(userId, descriptionKey, targetName) {
+    await db
+      .insert(bankSyncRules)
+      .values({ userId, descriptionKey, targetName })
+      .onConflictDoUpdate({
+        target: [bankSyncRules.userId, bankSyncRules.descriptionKey],
+        set: { targetName, updatedAt: new Date() },
+      });
+  },
+  async updateMatch(userId, id, data) {
+    const [row] = await db
+      .update(bankSyncMatches)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(bankSyncMatches.userId, userId), eq(bankSyncMatches.id, id)))
+      .returning();
+    return row ?? null;
+  },
+};

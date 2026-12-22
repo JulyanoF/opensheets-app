@@ -46,7 +46,8 @@
     "./ai-chats": "./src/ai-chats.ts",
     "./ai-data-sharing": "./src/ai-data-sharing.ts",
     "./ai-providers": "./src/ai-providers.ts",
-    "./ai-tools": "./src/ai-tools.ts"
+    "./ai-tools": "./src/ai-tools.ts",
+    "./bank-sync": "./src/bank-sync.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

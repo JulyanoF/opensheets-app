@@ -9,6 +9,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Banco conectado (Meu Pluggy / Open Finance, somente leitura e sem custo para contas próprias):
+  em Ajustes → Integrações o usuário conecta o banco, o extrato é lido ao abrir Lançamentos ou
+  pelo botão **Ler extrato agora**, e pagamentos feitos no banco marcam o lançamento como pago
+  automaticamente quando o casamento por valor, data e descrição é claro. Pagamentos ambíguos
+  aguardam confirmação na mesma tela, escolhendo qual lançamento foi. As regras cobrem valor
+  exato (boleto, transferência identificada), valor aproximado com descrição (luz/Copel), fatura
+  de cartão com valor dinâmico identificada pela descrição e aprendizado do vínculo
+  descrição→lançamento a cada confirmação, para os meses seguintes baixarem sozinhos.
+
 - Conta compartilhada: um segundo login pode ser vinculado como membro e passa a ver, criar,
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes
   próprios. O vínculo é feito pelo operador com `pnpm db:shared-account` (sem endpoint HTTP);
