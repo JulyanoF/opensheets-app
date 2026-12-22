@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { ok } from "@openmonetis/shared/api";
 import {
+  BankSyncMatchOptionsSchema,
   BankSyncResultSchema,
   BankSyncStatusSchema,
   ConfirmBankSyncMatchInputSchema,
@@ -43,6 +44,17 @@ const resultResponse = {
   ...errors,
 } as const;
 const idParams = z.object({ id: z.string().uuid() });
+const optionsResponse = {
+  200: {
+    description: "Existing entries selectable for a pending match",
+    content: {
+      "application/json": {
+        schema: z.object({ data: BankSyncMatchOptionsSchema, error: z.null() }),
+      },
+    },
+  },
+  ...errors,
+} as const;
 
 export function createBankSyncRoute(service: BankSyncService) {
   const route = new OpenAPIHono<{ Variables: ApiVariables }>({ defaultHook: validationHook });
@@ -80,6 +92,23 @@ export function createBankSyncRoute(service: BankSyncService) {
       responses: resultResponse,
     }),
     async (c) => c.json(ok(await service.sync(c.get("userId"), c.req.valid("json")?.month)), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "get",
+      path: "/matches/{id}/options",
+      tags: ["Bank sync"],
+      request: {
+        params: idParams,
+        query: z.object({ q: z.string().trim().max(160).optional() }),
+      },
+      responses: optionsResponse,
+    }),
+    async (c) =>
+      c.json(
+        ok(await service.options(c.req.valid("param").id, c.get("userId"), c.req.valid("query").q)),
+        200,
+      ),
   );
   route.openapi(
     createRoute({

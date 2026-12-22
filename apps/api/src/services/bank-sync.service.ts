@@ -374,6 +374,42 @@ export function createBankSyncService(
     }
   }
 
+  /**
+   * Every existing entry the user can pick for a pending payment, not only
+   * the suggested ones. Same window as confirm (month of the payment and
+   * neighbours) and same kind as the suggestions, so a debit never settles
+   * an income entry. Optional name search for the mobile picker.
+   */
+  async function listOptions(matchId: string, userId: string, search?: string) {
+    const match = await repository.findMatch(userId, matchId);
+    if (!match || match.status !== "pending")
+      throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    const suggestedIds = new Set(
+      (match.candidates as BankSyncCandidate[]).map((candidate) => candidate.id),
+    );
+    const candidates = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
+    const suggestedKinds = new Set(
+      candidates.filter((candidate) => suggestedIds.has(candidate.id)).map((c) => c.kind),
+    );
+    const term = normalizeSearch(search ?? "");
+    const options = candidates
+      .filter((candidate) => !suggestedKinds.size || suggestedKinds.has(candidate.kind))
+      .filter((candidate) => !term || normalizeSearch(candidate.name).includes(term))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+      .slice(0, 50)
+      .map(
+        ({
+          recordId: _r,
+          recurringRuleId: _rr,
+          kind: _k,
+          alreadySettled: _as,
+          settledDate: _sd,
+          ...candidate
+        }) => candidate,
+      );
+    return { options };
+  }
+
   async function confirm(matchId: string, candidateId: string, userId: string) {
     const match = await repository.findMatch(userId, matchId);
     if (!match || match.status !== "pending")
@@ -406,7 +442,7 @@ export function createBankSyncService(
     return status(userId);
   }
 
-  return { status, connect, sync, confirm, ignore, disconnect };
+  return { status, connect, sync, options: listOptions, confirm, ignore, disconnect };
 }
 
 function matchData(
@@ -453,4 +489,12 @@ function shiftDate(date: string, days: number) {
 function endOfMonth(month: string) {
   const [year, monthNumber] = month.split("-").map(Number);
   return new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+}
+
+function normalizeSearch(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 }

@@ -58,6 +58,11 @@ export const BankSyncResultSchema = z.object({
 });
 export type BankSyncResult = z.infer<typeof BankSyncResultSchema>;
 
+export const BankSyncMatchOptionsSchema = z.object({
+  options: z.array(BankSyncCandidateSchema),
+});
+export type BankSyncMatchOptions = z.infer<typeof BankSyncMatchOptionsSchema>;
+
 export const ConfirmBankSyncMatchInputSchema = z
   .object({ candidateId: z.string().min(1).max(300) })
   .openapi("ConfirmBankSyncMatchInput");

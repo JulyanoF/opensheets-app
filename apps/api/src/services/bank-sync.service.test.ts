@@ -92,6 +92,16 @@ function setup(options: { failSettleFor?: string } = {}) {
             kind: "expense" as const,
           },
           {
+            id: "c",
+            name: "Internet",
+            amount: 999,
+            dueDate: "2026-12-10",
+            purchaseDate: "2026-12-10",
+            recordId: "c",
+            recurringRuleId: null,
+            kind: "expense" as const,
+          },
+          {
             id: "b",
             name: "Condominio",
             amount: 200,
@@ -168,6 +178,30 @@ describe("bank sync service", () => {
     const confirmed = await service.confirm(status.pending[0]!.id, "b", "user-1");
     assert.equal(confirmed.pending.length, 0);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "b"]);
+  });
+
+  it("lets the user pick any existing entry, not only the suggested ones, and learns it", async () => {
+    const { service, settled, rules } = setup();
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    const pending = status.pending[0];
+    assert.ok(pending);
+    assert.ok(!pending.candidates.some((candidate) => candidate.id === "c"));
+    const found = await service.options(pending.id, "user-1", "inter");
+    assert.deepEqual(
+      found.options.map((option) => option.id),
+      ["c"],
+    );
+    const all = await service.options(pending.id, "user-1");
+    assert.ok(all.options.some((option) => option.id === "a"));
+    assert.ok(all.options.some((option) => option.id === "c"));
+    const confirmed = await service.confirm(pending.id, "c", "user-1");
+    assert.equal(confirmed.pending.length, 0);
+    assert.deepEqual(settled, ["rule-1:2026-12-20", "c"]);
+    assert.ok(rules.some((rule) => rule.targetName === "Internet"));
   });
 
   it("re-encrypts legacy plaintext credentials on first read", async () => {

@@ -1,3 +1,4 @@
+import type { BankSyncMatch } from "@openmonetis/validators/bank-sync";
 import { useQuery } from "@tanstack/react-query";
 import { Landmark, LoaderCircle, RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -14,7 +15,7 @@ import {
   useIgnoreBankSyncMatchMutation,
   useSyncBankMutation,
 } from "../bank-sync.mutations";
-import { bankSyncQueryOptions } from "../bank-sync.queries";
+import { bankSyncMatchOptionsQueryOptions, bankSyncQueryOptions } from "../bank-sync.queries";
 
 export function BankSyncSettings() {
   const query = useQuery(bankSyncQueryOptions());
@@ -200,39 +201,19 @@ export function BankSyncSettings() {
           <div className="grid gap-3">
             <h3 className="font-medium text-sm">Pagamentos aguardando confirmação</h3>
             {status.pending.map((match) => (
-              <div key={match.id} className="grid gap-2 rounded-lg border p-3">
-                <p className="text-sm">
-                  <strong>{formatCurrency(match.amount)}</strong> em{" "}
-                  {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")} —{" "}
-                  {match.description}
-                </p>
-                <p className="text-muted-foreground text-sm">Qual lançamento foi esse pagamento?</p>
-                <div className="flex flex-wrap gap-2">
-                  {match.candidates.map((candidate) => (
-                    <Button
-                      key={candidate.id}
-                      size="sm"
-                      disabled={confirm.isPending}
-                      onClick={() =>
-                        run(
-                          () => confirm.mutateAsync({ id: match.id, candidateId: candidate.id }),
-                          "Lançamento marcado como pago.",
-                        )
-                      }
-                    >
-                      {candidate.name}
-                    </Button>
-                  ))}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={ignore.isPending}
-                    onClick={() => run(() => ignore.mutateAsync(match.id), "Pagamento ignorado.")}
-                  >
-                    Nenhum desses
-                  </Button>
-                </div>
-              </div>
+              <PendingMatch
+                key={match.id}
+                match={match}
+                confirming={confirm.isPending}
+                ignoring={ignore.isPending}
+                onConfirm={(candidateId) =>
+                  run(
+                    () => confirm.mutateAsync({ id: match.id, candidateId }),
+                    "Lançamento marcado como pago.",
+                  )
+                }
+                onIgnore={() => run(() => ignore.mutateAsync(match.id), "Pagamento ignorado.")}
+              />
             ))}
           </div>
         ) : null}
@@ -250,5 +231,97 @@ export function BankSyncSettings() {
         ) : null}
       </div>
     </SettingsSection>
+  );
+}
+
+function PendingMatch({
+  match,
+  confirming,
+  ignoring,
+  onConfirm,
+  onIgnore,
+}: {
+  match: BankSyncMatch;
+  confirming: boolean;
+  ignoring: boolean;
+  onConfirm: (candidateId: string) => void;
+  onIgnore: () => void;
+}) {
+  const [choosingOther, setChoosingOther] = useState(false);
+  const [search, setSearch] = useState("");
+  const optionsQuery = useQuery(bankSyncMatchOptionsQueryOptions(match.id, search, choosingOther));
+  const options = optionsQuery.data?.options ?? [];
+
+  return (
+    <div className="grid gap-2 rounded-lg border p-3">
+      <p className="text-sm">
+        <strong>{formatCurrency(match.amount)}</strong> em{" "}
+        {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")} — {match.description}
+      </p>
+      <p className="text-muted-foreground text-sm">Qual lançamento foi esse pagamento?</p>
+      <div className="flex flex-wrap gap-2">
+        {match.candidates.map((candidate) => (
+          <Button
+            key={candidate.id}
+            size="sm"
+            disabled={confirming}
+            onClick={() => onConfirm(candidate.id)}
+          >
+            {candidate.name}
+          </Button>
+        ))}
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={choosingOther}
+          onClick={() => setChoosingOther((value) => !value)}
+        >
+          Escolher outro lançamento
+        </Button>
+        <Button size="sm" variant="outline" disabled={ignoring} onClick={onIgnore}>
+          Nenhum desses
+        </Button>
+      </div>
+      {choosingOther ? (
+        <div className="grid gap-2">
+          <Label htmlFor={`bank-sync-other-${match.id}`}>Buscar lançamento existente</Label>
+          <Input
+            id={`bank-sync-other-${match.id}`}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Digite o nome do lançamento"
+            autoComplete="off"
+          />
+          {optionsQuery.isPending ? (
+            <p className="text-muted-foreground text-sm">Buscando lançamentos…</p>
+          ) : optionsQuery.isError ? (
+            <p className="text-destructive text-sm">Não foi possível buscar os lançamentos.</p>
+          ) : options.length ? (
+            <div className="grid max-h-64 gap-1 overflow-y-auto">
+              {options.map((option) => (
+                <Button
+                  key={option.id}
+                  variant="outline"
+                  disabled={confirming}
+                  className="h-auto justify-start whitespace-normal py-2 text-left"
+                  onClick={() => onConfirm(option.id)}
+                >
+                  <span>
+                    {option.name} — {formatCurrency(option.amount)}
+                    {option.dueDate
+                      ? ` · vence ${new Date(`${option.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
+                      : ""}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              Nenhum lançamento existente encontrado com esse nome.
+            </p>
+          )}
+        </div>
+      ) : null}
+    </div>
   );
 }

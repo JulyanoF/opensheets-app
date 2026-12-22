@@ -21,6 +21,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   dele manualmente (ex.: novembro), atualizando os valores reais daquele mês e reavaliando
   pagamentos ignorados ou aguardando confirmação; a leitura normal dos últimos dias continua
   sozinha depois disso.
+- Na confirmação de pagamento do banco, além das sugestões e de **Nenhum desses**, dá para
+  tocar em **Escolher outro lançamento** e buscar qualquer lançamento existente pelo nome;
+  o vínculo escolhido é aprendido para os meses seguintes.
 
 - Conta compartilhada: um segundo login pode ser vinculado como membro e passa a ver, criar,
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes

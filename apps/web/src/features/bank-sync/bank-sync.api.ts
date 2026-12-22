@@ -1,4 +1,5 @@
 import type {
+  BankSyncMatchOptions,
   BankSyncResult,
   BankSyncStatus,
   ConnectBankSyncInput,
@@ -23,6 +24,10 @@ export function syncBank(month?: string) {
     method: "POST",
     body: JSON.stringify(month ? { month } : {}),
   });
+}
+export function getBankSyncMatchOptions(id: string, search: string) {
+  const query = search.trim() ? `?q=${encodeURIComponent(search.trim())}` : "";
+  return request<BankSyncMatchOptions>(`/bank-sync/matches/${id}/options${query}`);
 }
 export function confirmBankSyncMatch(id: string, candidateId: string) {
   return request<BankSyncStatus>(`/bank-sync/matches/${id}/confirm`, {
