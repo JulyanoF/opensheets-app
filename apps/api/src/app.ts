@@ -491,7 +491,10 @@ const bankSyncRoute = createBankSyncRoute(
                 entry.name === (type === "income" ? "Outras receitas" : "Outras despesas"),
             ) ?? categories.find((entry) => entry.type === type && !entry.isSystem);
           const description = candidate.statementDescription ?? "";
-          const created = await transactionsService.createTransaction({
+          // Created já baixado with the real amount: createTransaction records
+          // settledAmount itself, so settling again would throw
+          // SETTLEMENT_ALREADY_CONFIRMED and duplicate on every retry.
+          await transactionsService.createTransaction({
             userId,
             type,
             condition: "single",
@@ -514,15 +517,6 @@ const bankSyncRoute = createBankSyncRoute(
               ? `Como veio no extrato: ${description}`
               : "Lançamento criado pelo extrato do banco",
           });
-          if (created.recordId) {
-            await transactionsService.settleTransactions(
-              [created.recordId],
-              userId,
-              true,
-              date,
-              amount,
-            );
-          }
         } else if (candidate.scheduleSlot) {
           // Expected payday with no hand-made lançamento: create the income
           // already received, in the expected month, with the real amount.
@@ -530,7 +524,9 @@ const bankSyncRoute = createBankSyncRoute(
             candidate.scheduleSlot.personId ??
             (await peopleRepository.findAdminByUserId(userId))?.id;
           if (!personId) throw new Error("Person not found for income schedule");
-          const created = await transactionsService.createTransaction({
+          // Same as named entries: created já recebido with the real amount,
+          // no second settle (it would throw already-confirmed).
+          await transactionsService.createTransaction({
             userId,
             type: "income",
             condition: "single",
@@ -547,17 +543,6 @@ const bankSyncRoute = createBankSyncRoute(
                 ? "13º vinculado pelo extrato do banco"
                 : "Receita vinculada pelo extrato do banco (dias de pagamento)",
           });
-          // Record the real received amount as settled, so later readings
-          // never treat this income as still waiting for its real value.
-          if (created.recordId) {
-            await transactionsService.settleTransactions(
-              [created.recordId],
-              userId,
-              true,
-              date,
-              amount,
-            );
-          }
         } else if (candidate.recurringRuleId) {
           await transactionsService.settleRecurringOccurrence(
             candidate.recurringRuleId,

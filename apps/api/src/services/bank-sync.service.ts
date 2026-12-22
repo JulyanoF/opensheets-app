@@ -882,8 +882,9 @@ export function createBankSyncService(
     splitAmounts?: number[],
   ) {
     const match = await repository.findMatch(userId, matchId);
-    if (!match || match.status !== "pending")
-      throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    // Double tap / retry after success: already resolved is success, not error.
+    if (match.status !== "pending") return status(userId);
     const existing = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
     const slots =
       match.direction === "credit"
@@ -898,7 +899,11 @@ export function createBankSyncService(
     const pool = [...existing, ...slots];
     const chosen = candidateIds.map((candidateId) => {
       const candidate = pool.find((entry) => entry.id === candidateId);
-      if (!candidate) throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
+      if (!candidate)
+        throw badRequest(
+          "Esse lançamento já foi baixado por outra movimentação. Escolha outro lançamento ou nenhum desses.",
+          "BANK_SYNC_CANDIDATE_SETTLED",
+        );
       return candidate;
     });
     const total = Math.abs(Number(match.amount));
@@ -985,8 +990,8 @@ export function createBankSyncService(
     const name = rawName.trim().slice(0, 120);
     if (!name) throw badRequest("Informe um nome para esse lançamento.", "BANK_SYNC_INVALID_NAME");
     const match = await repository.findMatch(userId, matchId);
-    if (!match || match.status !== "pending")
-      throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    if (match.status !== "pending") return status(userId);
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
     if (
       isOwnBankTransfer(
@@ -1031,6 +1036,8 @@ export function createBankSyncService(
   }
 
   async function ignore(matchId: string, userId: string) {
+    const existing = await repository.findMatch(userId, matchId);
+    if (existing && existing.status !== "pending") return status(userId);
     const updated = await repository.updateMatch(userId, matchId, {
       status: "ignored",
       matchedName: bankSyncUserIgnoredName,

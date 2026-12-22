@@ -9,6 +9,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Correção no **Cadastrar nome novo** e nos dias de pagamento: o lançamento criado já baixado
+  com o valor real não é baixado uma segunda vez (era o erro "Este lançamento já foi baixado"
+  ao vincular em Integrações, que mantinha a pendência e duplicava o lançamento a cada
+  tentativa). Confirmar, nomear ou ignorar uma movimentação já resolvida é idempotente, e
+  vincular a lançamento já baixado por outra movimentação explica em português.
+
 - **Cadastrar nome novo** na confirmação de pagamento do banco (Ajustes → Integrações): para
   gasto recorrente sem data fixa e sem lançamento cadastrado (ex.: compra de água que vem no
   extrato como "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556"), o usuário dá o próprio

@@ -450,6 +450,49 @@ describe("bank sync service", () => {
     assert.ok(rules.some((rule) => rule.targetName === "Água"));
   });
 
+  it("confirming twice is idempotent and never creates the named entry twice", async () => {
+    const { service, settled } = setup({
+      debits: [
+        {
+          externalId: "agua-retry",
+          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556",
+          amount: 19.9,
+          date: "2026-12-18",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const pending = (await service.status("user-1")).pending[0]!;
+    await service.confirmNamed(pending.id, "Água", "user-1");
+    const again = await service.confirmNamed(pending.id, "Água", "user-1");
+    assert.equal(again.pending.length, 0);
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 1);
+    // Confirm/ignore on the resolved match also succeed instead of erroring.
+    await service.confirm(pending.id, ["a"], "user-1");
+    await service.ignore(pending.id, "user-1");
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 1);
+  });
+
+  it("linking to an entry already settled elsewhere explains in Portuguese", async () => {
+    const { service } = setup({
+      debits: [
+        { externalId: "tx-stale", description: "MERCADO", amount: 87.5, date: "2026-12-21" },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const pending = (await service.status("user-1")).pending[0]!;
+    await assert.rejects(
+      service.confirm(pending.id, ["ja-baixado:2026-12-20"], "user-1"),
+      /já foi baixado por outra movimentação/,
+    );
+  });
+
   it("next occurrence of a named description enters alone with that name", async () => {
     const { service, settled, settledAmounts } = setup({
       seedRules: [
