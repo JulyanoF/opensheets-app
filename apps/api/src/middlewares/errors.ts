@@ -17,7 +17,7 @@ export const errorHandler: ErrorHandler = (error, context) => {
   if (error instanceof HTTPException && error.status < 500) {
     if (error.res) return error.getResponse();
     if (companionCompatibility) return context.json({ error: "Requisição inválida" }, error.status);
-    return context.json(fail("Invalid request", "invalid_request"), error.status);
+    return context.json(fail("Requisição inválida.", "invalid_request"), error.status);
   }
 
   console.error(error);

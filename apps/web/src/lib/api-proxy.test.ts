@@ -160,3 +160,33 @@ test("the API proxy preserves Authorization and Idempotency-Key headers for /api
     else process.env.API_INTERNAL_URL = previousUrl;
   }
 });
+
+test("the API proxy forwards an empty JSON POST as a bodyless request", async () => {
+  const previousUrl = process.env.API_INTERNAL_URL;
+  const previousFetch = globalThis.fetch;
+  process.env.API_INTERNAL_URL = "http://api.internal:7001";
+
+  let forwardedInit: RequestInit | undefined;
+  globalThis.fetch = (async (_input, init) => {
+    forwardedInit = init;
+    return Response.json({ data: { ok: true }, error: null });
+  }) as typeof fetch;
+
+  try {
+    const response = await proxyApiRequest(
+      new Request("https://web.example/api-proxy/bank-sync/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      }),
+      "bank-sync/sync",
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(forwardedInit?.body, undefined);
+    assert.equal(new Headers(forwardedInit?.headers).get("content-type"), null);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousUrl === undefined) delete process.env.API_INTERNAL_URL;
+    else process.env.API_INTERNAL_URL = previousUrl;
+  }
+});

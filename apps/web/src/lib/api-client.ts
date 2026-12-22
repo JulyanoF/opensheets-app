@@ -31,7 +31,10 @@ export async function requestApi<T>(
   const response = await fetch(`${apiUrl}${path}`, {
     ...init,
     credentials: "include",
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    headers: {
+      ...(init?.body == null ? {} : { "Content-Type": "application/json" }),
+      ...init?.headers,
+    },
   });
   const payload = (await response.json()) as ApiSuccess<T> | ApiFailure;
 

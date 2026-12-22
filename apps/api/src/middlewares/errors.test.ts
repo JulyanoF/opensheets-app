@@ -37,7 +37,7 @@ test("malformed JSON is a client error, not an internal failure", async () => {
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), {
       error: true,
-      message: "Invalid request",
+      message: "Requisição inválida.",
       code: "invalid_request",
     });
   }

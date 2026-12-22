@@ -17,8 +17,12 @@ async function dispatchInProcess(request: Request, upstreamPath: string) {
   headers.set("x-forwarded-host", url.host);
   headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  const body = hasBody ? await readRequestBody(request, getMaximumBodySize(url.pathname)) : undefined;
-  return inProcessApp.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" }));
+  const body = hasBody
+    ? normalizeEmptyBody(await readRequestBody(request, getMaximumBodySize(url.pathname)), headers)
+    : undefined;
+  return inProcessApp.fetch(
+    new Request(url, { method: request.method, headers, body, redirect: "manual" }),
+  );
 }
 
 export async function proxyApiRequest(request: Request, upstreamPath: string) {
@@ -26,15 +30,23 @@ export async function proxyApiRequest(request: Request, upstreamPath: string) {
   // A stale API_INTERNAL_URL left in the project env must not divert the
   // proxy to a dead or self-referential upstream.
   if (process.env.VERCEL) {
-    try { return await dispatchInProcess(request, upstreamPath); }
-    catch (error) {
-      if (error instanceof ProxyBodyTooLargeError) return Response.json({ error: true, message: "Request body is too large", code: "payload_too_large" }, { status: 413 });
+    try {
+      return await dispatchInProcess(request, upstreamPath);
+    } catch (error) {
+      if (error instanceof ProxyBodyTooLargeError)
+        return Response.json(
+          { error: true, message: "Request body is too large", code: "payload_too_large" },
+          { status: 413 },
+        );
       console.error("[api-proxy] in-process API failed", error);
       const message = error instanceof Error ? error.message : "";
       // Surface configuration errors (missing/invalid env vars) by name so a
       // broken deployment is diagnosable from the response; never leak values.
       if (/^[A-Z][A-Z0-9_]+ (is required|must be|uses an unsafe)/.test(message)) {
-        return Response.json({ error: true, message, code: "configuration_error" }, { status: 500 });
+        return Response.json(
+          { error: true, message, code: "configuration_error" },
+          { status: 500 },
+        );
       }
       throw error;
     }
@@ -48,10 +60,14 @@ export async function proxyApiRequest(request: Request, upstreamPath: string) {
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
 
   try {
+    const body = hasBody
+      ? normalizeEmptyBody(
+          await readRequestBody(request, getMaximumBodySize(upstreamUrl.pathname)),
+          headers,
+        )
+      : undefined;
     return await fetch(upstreamUrl, {
-      body: hasBody
-        ? await readRequestBody(request, getMaximumBodySize(upstreamUrl.pathname))
-        : undefined,
+      body,
       headers,
       method: request.method,
       redirect: "manual",
@@ -131,6 +147,18 @@ function getMaximumBodySize(pathname: string) {
   if (pathname === "/api/inbox/batch") return companionInboxBatchMaximumBodySize;
   const configured = Number(process.env.API_PROXY_MAX_BODY_BYTES);
   return Number.isSafeInteger(configured) && configured > 0 ? configured : defaultMaximumBodySize;
+}
+
+/**
+ * A POST with no payload (e.g. "Ler extrato agora" from an older open tab)
+ * arrives with an empty body but a JSON content-type, which the API's body
+ * validator rejects as malformed JSON. Forward it as a truly bodyless
+ * request so optional-body routes accept it.
+ */
+function normalizeEmptyBody(body: ArrayBuffer, headers: Headers): ArrayBuffer | undefined {
+  if (body.byteLength > 0) return body;
+  headers.delete("content-type");
+  return undefined;
 }
 
 async function readRequestBody(request: Request, maximumSize: number) {
