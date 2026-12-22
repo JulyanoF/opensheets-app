@@ -433,6 +433,46 @@ describe("card bill payments (partial and advance)", () => {
     assert.equal(d.suggested?.id, "a");
   });
 
+  it("generic learned bill payment never settles the other person's card", () => {
+    const candidates = [
+      {
+        ...candidate("a", "Cartão Maria", 1, "invoice", "2026-12-20"),
+        identityNames: ["Banco Alfa"],
+      },
+      {
+        ...candidate("b", "Cartão João", 1, "invoice", "2026-12-20"),
+        identityNames: ["Banco Alfa"],
+      },
+    ];
+    const generic = decideBankSyncMatch(
+      {
+        amount: 400,
+        date: "2026-12-15",
+        description: "Pagamento de fatura",
+        sourceBank: "Banco Alfa",
+      },
+      candidates,
+      "Cartão Maria",
+    );
+    assert.equal(generic.automatic, false);
+    assert.equal(generic.status, "multiple");
+    const identified = decideBankSyncMatch(
+      {
+        amount: 400,
+        date: "2026-12-15",
+        description: "Pagamento de fatura (Banco Beta)",
+        sourceBank: "Banco Beta",
+      },
+      [
+        { ...candidates[0], identityNames: ["Banco Beta"] },
+        { ...candidates[1], identityNames: ["Banco Alfa"] },
+      ],
+      "Cartão Maria",
+    );
+    assert.equal(identified.automatic, true);
+    assert.equal(identified.suggested?.id, "a");
+  });
+
   it("settled bill never competes for an ordinary expense", () => {
     const d = decideBankSyncMatch({ amount: 900, date: "2026-12-22", description: "MERCADO" }, [
       invoice("dec", "2026-12-20", {

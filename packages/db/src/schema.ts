@@ -3298,6 +3298,8 @@ export const bankCardExpenses = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     externalId: varchar("external_id", { length: 255 }).notNull(),
     cardName: varchar("card_name", { length: 160 }).notNull(),
+    sourceBank: varchar("source_bank", { length: 160 }),
+    personId: uuid("person_id").references(() => people.id, { onDelete: "set null" }),
     description: varchar("description", { length: 500 }).notNull(),
     amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
     date: date("date", { mode: "date" }).notNull(),

@@ -34,7 +34,9 @@ export function bankCardBillQueryOptions(detail: TransactionOutput) {
     dueDate: detail.dueDate ?? undefined,
     amount: detail.settledAmount ?? detail.displayAmount,
     personName: detail.personName,
-    cardName: detail.invoicePaymentCardName ?? undefined,
+    personId: detail.personId,
+    cardName: detail.invoicePaymentCardName ?? detail.cardName ?? undefined,
+    accountName: detail.accountName ?? undefined,
   };
   return queryOptions({
     queryKey: [...bankSyncKeys.all, "card-bill", query] as const,

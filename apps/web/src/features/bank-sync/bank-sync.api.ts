@@ -23,7 +23,9 @@ export function getBankCardBill(query: BankCardBillQuery) {
   if (query.dueDate) params.set("dueDate", query.dueDate);
   if (query.amount !== undefined) params.set("amount", String(query.amount));
   if (query.personName) params.set("personName", query.personName);
+  if (query.personId) params.set("personId", query.personId);
   if (query.cardName) params.set("cardName", query.cardName);
+  if (query.accountName) params.set("accountName", query.accountName);
   return request<BankCardBillForTransaction>(`/bank-sync/card-bill?${params.toString()}`);
 }
 export function getBankStatementEntry(query: BankStatementEntryQuery) {

@@ -430,7 +430,8 @@ const bankAccountNameKey = (value: string) =>
     .replace(/\s+/g, " ");
 async function resolveBankAccountId(userId: string, sourceBank?: string | null) {
   const name = sourceBank?.trim().slice(0, 120);
-  if (!name) return undefined;
+  // An aggregator connector is not a bank account.
+  if (!name || /^(meu\s?pluggy|pluggy|open finance)$/i.test(name)) return undefined;
   const key = bankAccountNameKey(name);
   if (!key) return undefined;
   const accounts = (await accountsRepository.listByUser(userId)).filter(
@@ -514,6 +515,8 @@ const bankSyncRoute = createBankSyncRoute(
               identityNames: [item.accountName, item.cardName, item.invoicePaymentCardName].filter(
                 (name): name is string => Boolean(name?.trim()),
               ),
+              personId: item.personId,
+              personName: item.personName,
               kind:
                 item.type === "income"
                   ? ("income" as const)
@@ -528,6 +531,10 @@ const bankSyncRoute = createBankSyncRoute(
       async listOwnerNames(userId) {
         const people = await peopleRepository.listByUser(userId);
         return people.map((person) => person.name).filter(Boolean);
+      },
+      async listOwners(userId) {
+        const people = await peopleRepository.listByUser(userId);
+        return people.map((person) => ({ id: person.id, name: person.name }));
       },
       async settle(userId, candidate, date, amount, sourceBank) {
         const accountId = await resolveBankAccountId(userId, sourceBank);

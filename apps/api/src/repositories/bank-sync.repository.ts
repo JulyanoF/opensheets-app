@@ -154,6 +154,8 @@ export const bankSyncRepository: BankSyncRepository = {
           target: [bankCardExpenses.userId, bankCardExpenses.externalId],
           set: {
             cardName: expense.cardName,
+            sourceBank: expense.sourceBank,
+            personId: expense.personId,
             description: expense.description,
             amount: expense.amount,
             date: expense.date,

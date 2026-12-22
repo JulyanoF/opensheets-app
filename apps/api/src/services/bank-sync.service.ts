@@ -132,6 +132,8 @@ export type BankSyncRepository = {
 export type BankCardExpenseInput = {
   externalId: string;
   cardName: string;
+  sourceBank: string | null;
+  personId: string | null;
   description: string;
   amount: string;
   date: Date;
@@ -161,6 +163,9 @@ export type BankDebit = {
 export type BankCardExpense = {
   externalId: string;
   cardName: string;
+  sourceBank?: string | null;
+  /** Account holder reported by the provider; matched to a person, never stored raw. */
+  ownerName?: string | null;
   description: string;
   amount: number;
   date: string;
@@ -195,6 +200,8 @@ type Candidate = BankSyncCandidate & {
   statementDescription?: string;
   /** Account/card/institution names identifying a card bill entry. */
   identityNames?: string[];
+  personId?: string | null;
+  personName?: string | null;
 };
 
 export type BankSyncTransactions = {
@@ -208,6 +215,7 @@ export type BankSyncTransactions = {
   ): Promise<void>;
   /** Names of the account owners (people), to spot own-account transfers. */
   listOwnerNames?(userId: string): Promise<string[]>;
+  listOwners?(userId: string): Promise<Array<{ id: string; name: string }>>;
 };
 
 const pluggyBaseUrl = "https://api.pluggy.ai";
@@ -238,9 +246,9 @@ export const pluggyGateway: BankSyncGateway = {
     const debits: BankDebit[] = [];
     const cardExpenses: BankCardExpense[] = [];
     for (const itemId of itemIds) {
-      // Origin bank for every movement of this connection: the item's
-      // connector is the institution. Account names
-      // alone are often just "Conta corrente", so prefer the connector.
+      // Origin bank: normally the item connector is the institution, but an
+      // aggregator connector (MeuPluggy) is not a bank — then the account
+      // itself names the institution.
       let connectorName: string | null = null;
       try {
         const item = await pluggyJson<{
@@ -265,6 +273,7 @@ export const pluggyGateway: BankSyncGateway = {
           type: string;
           name?: string | null;
           marketingName?: string | null;
+          owner?: string | null;
           creditData?: { balanceDueDate?: string | null } | null;
         }>;
       }>(`/accounts?itemId=${encodeURIComponent(itemId)}`, { headers });
@@ -288,6 +297,7 @@ export const pluggyGateway: BankSyncGateway = {
           0,
           160,
         );
+        const sourceBank = institutionName(connectorName, account);
         // A fatura's purchases span the whole cycle before its due date, so
         // the card reading reaches further back than the bank statement
         // window; otherwise the closed fatura arrives cut in half.
@@ -343,17 +353,19 @@ export const pluggyGateway: BankSyncGateway = {
               cardExpenses.push({
                 externalId: row.id,
                 cardName,
+                sourceBank,
+                ownerName: account.owner?.trim() || null,
                 description,
                 amount: row.amount,
                 date: purchaseDate,
                 status: pending ? "pending" : "posted",
                 installmentNumber: row.creditCardMetadata?.installmentNumber ?? null,
                 totalInstallments: row.creditCardMetadata?.totalInstallments ?? null,
-                billKey:
-                  billId ??
-                  (inferredDueDate
+                billKey: billId
+                  ? `${account.id}:bill-${billId}`
+                  : inferredDueDate
                     ? `${account.id}:ciclo-${inferredDueDate}`
-                    : `${account.id}:aberta`),
+                    : `${account.id}:aberta`,
                 billDueDate: inferredDueDate,
               });
               continue;
@@ -367,10 +379,7 @@ export const pluggyGateway: BankSyncGateway = {
               amount: Math.abs(row.amount),
               date: row.date.slice(0, 10),
               direction: row.amount < 0 ? "debit" : "credit",
-              sourceBank: (connectorName ?? account.marketingName ?? account.name ?? null)?.slice(
-                0,
-                160,
-              ),
+              sourceBank,
               payer: row.paymentData?.payer ?? null,
               receiver: row.paymentData?.receiver ?? null,
             });
@@ -382,6 +391,25 @@ export const pluggyGateway: BankSyncGateway = {
     return { debits, cardExpenses };
   },
 };
+
+/** Institution behind an account; aggregator connectors are never a bank. */
+function institutionName(
+  connectorName: string | null,
+  account: { name?: string | null; marketingName?: string | null },
+): string | null {
+  const connector = connectorName?.trim();
+  if (connector && !/^(meu\s?pluggy|pluggy|open finance)$/i.test(connector))
+    return connector.slice(0, 160);
+  for (const value of [account.marketingName, account.name]) {
+    const name = value?.trim();
+    if (!name) continue;
+    const tokens = identityTokens(name);
+    // Generic product names ("Conta Corrente", "Mastercard Black") do not
+    // identify an institution; showing the aggregator would be worse.
+    if (tokens.length) return name.slice(0, 160);
+  }
+  return null;
+}
 
 async function pluggyJson<T>(path: string, init: RequestInit): Promise<T> {
   const response = await fetch(`${pluggyBaseUrl}${path}`, {
@@ -731,11 +759,15 @@ export function createBankSyncService(
             } catch {
               continue;
             }
-            await repository.upsertRule(
-              userId,
-              bankSyncDescriptionKey(match.description),
-              decision.suggested.name,
-            );
+            if (canLearnBankDescription(match.description)) {
+              await repository.upsertRule(
+                userId,
+                bankSyncDescriptionKey(match.description),
+                decision.suggested.name,
+              );
+            } else {
+              await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+            }
             await repository.updateMatch(userId, match.id, {
               status: "auto",
               matchedName: matchedLabel(decision.suggested),
@@ -773,10 +805,12 @@ export function createBankSyncService(
   }
 
   /**
-   * The fatura behind one card lançamento:
-   * its purchases belong inside that lançamento, not in Integrações. Only a
-   * lançamento that is a card bill gets one, matched by due month and, when
-   * two cards share the month, by total/person/card name — never guessed.
+   * The fatura behind one card lançamento: its purchases belong inside that
+   * lançamento, not in Integrações. When two card entries share the month
+   * (one per person), month alone never identifies a fatura: the bill must
+   * prove it belongs to this entry by holder person, or by institution plus
+   * a matching total. Otherwise the other person's purchases would show up
+   * inside this lançamento just because only one card is connected.
    */
   async function cardBill(userId: string, query: BankCardBillQuery) {
     const isCardBill =
@@ -801,18 +835,60 @@ export function createBankSyncService(
         return month === shiftMonth(targetMonth, -1) || month === shiftMonth(targetMonth, 1);
       });
     }
-    if (query.cardName?.trim()) {
-      const named = candidates.filter(
-        (bill) => normalizeSearch(bill.cardName) === normalizeSearch(query.cardName ?? ""),
+    if (!candidates.length) return { bill: null };
+    // Distinct card entries in the same month make the match ambiguous by
+    // construction; a single entry keeps the lenient month match.
+    let ambiguousEntries = false;
+    try {
+      const entries = await transactions.listUnpaid(userId, targetMonth);
+      const distinct = new Set(
+        entries
+          .filter(
+            (entry) =>
+              entry.kind === "invoice" &&
+              (entry.dueDate ?? entry.purchaseDate).slice(0, 7) === targetMonth,
+          )
+          .map(
+            (entry) =>
+              `${normalizeSearch(entry.name)}|${entry.personId ?? normalizeSearch(entry.personName ?? "")}`,
+          ),
       );
-      if (named.length) candidates = named;
+      ambiguousEntries = distinct.size > 1;
+    } catch {
+      // Without the entry list, fall back to requiring evidence whenever
+      // the query itself names a person.
+      ambiguousEntries = Boolean(query.personId || query.personName);
     }
-    if (candidates.length <= 1) return { bill: candidates[0] ?? null };
+    // Entries are often registered under the account admin while the name
+    // carries the card owner ("Cartão <pessoa>"): that name is the person
+    // identity for the fatura, ahead of the registered person.
+    let effectiveQuery = query;
+    try {
+      const owners = (await transactions.listOwners?.(userId)) ?? [];
+      for (const label of [query.name, query.cardName, query.accountName]) {
+        if (!label) continue;
+        const labelTokens = new Set(identityTokens(label));
+        const named = owners.filter((owner) =>
+          identityTokens(owner.name).some((token) => labelTokens.has(token)),
+        );
+        if (named.length === 1) {
+          effectiveQuery = { ...query, personId: named[0].id, personName: named[0].name };
+          break;
+        }
+        if (named.length > 1) break;
+      }
+    } catch {
+      // Keep the query person when owners cannot be read.
+    }
     const scored = candidates
-      .map((bill) => ({ bill, score: cardBillScore(bill, query) }))
+      .map((bill) => ({ bill, ...cardBillEvidence(bill, effectiveQuery) }))
+      .filter((entry) => !entry.conflict)
+      .filter((entry) => !ambiguousEntries || entry.proven)
       .sort((a, b) => b.score - a.score);
     const [best, second] = scored;
-    return { bill: best && best.score > 0 && best.score > (second?.score ?? 0) ? best.bill : null };
+    if (!best) return { bill: null };
+    if (second && best.score <= second.score) return { bill: null };
+    return { bill: best.bill };
   }
 
   /**
@@ -897,11 +973,14 @@ export function createBankSyncService(
       // gateway already bounds them); only the manual month's end applies.
       const cardExpenses = read.cardExpenses.filter((expense) => !dateTo || expense.date <= dateTo);
       if (cardExpenses.length) {
+        const owners = (await transactions.listOwners?.(userId)) ?? [];
         await repository.upsertCardExpenses(
           userId,
           cardExpenses.map((expense) => ({
             externalId: expense.externalId,
             cardName: expense.cardName,
+            sourceBank: expense.sourceBank ?? null,
+            personId: matchOwnerPersonId(expense.ownerName, owners),
             description: expense.description,
             amount: expense.amount.toFixed(2),
             date: new Date(`${expense.date}T12:00:00.000Z`),
@@ -1111,11 +1190,15 @@ export function createBankSyncService(
           if (matched.scheduleSlot)
             fulfilled.add(`${matched.name}|${matched.scheduleSlot.expectedDate}`);
           settled += 1;
-          await repository.upsertRule(
-            userId,
-            bankSyncDescriptionKey(debit.description),
-            matched.name,
-          );
+          if (canLearnBankDescription(debit.description)) {
+            await repository.upsertRule(
+              userId,
+              bankSyncDescriptionKey(debit.description),
+              matched.name,
+            );
+          } else {
+            await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
+          }
           await repository.insertMatch(matchData(userId, debit, "auto", [], matchedLabel(matched)));
         } else {
           // No clear lançamento: wait for the user to link an existing one,
@@ -1352,7 +1435,7 @@ export function createBankSyncService(
       },
       ownerNames,
     );
-    if (ownTransfer) {
+    if (ownTransfer || !canLearnBankDescription(match.description)) {
       await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
     } else {
       await repository.upsertRule(
@@ -1367,7 +1450,7 @@ export function createBankSyncService(
     });
     // A split across paydays is specific to this credit; a single link
     // teaches the description, so equal pending cases resolve with it.
-    if (!ownTransfer && chosen.length === 1) {
+    if (!ownTransfer && canLearnBankDescription(match.description) && chosen.length === 1) {
       await resolveEqualPending(
         match,
         chosen[0].name,
@@ -1504,30 +1587,45 @@ export function createBankSyncService(
 
 /** Group card purchases by bill, newest bill first, capped for the mobile list. */
 function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
-  const bills = new Map<string, BankCardBill>();
+  const grouped: Array<{ accountKey: string; bill: BankCardBill }> = [];
   for (const record of records) {
     // Rows stored before the cycle inference all sit in one ":aberta" group
     // stamped with the next due date; re-bucket them by purchase date so the
-    // closed fatura shows up without waiting for a re-read. Same card and
-    // due date always merge into one fatura, whatever the stored key.
+    // closed fatura shows up without waiting for a re-read.
     const storedDueDate = record.billDueDate ? toDateString(record.billDueDate) : null;
     const dueDate = record.billKey.endsWith(":aberta")
       ? inferBillDueDate(toDateString(record.date), storedDueDate)
       : storedDueDate;
     const billKey = dueDate ? `ciclo-${dueDate}` : record.billKey;
-    const key = `${record.cardName}|${billKey}`;
-    let bill = bills.get(key);
+    // The provider account behind the bill key separates two cards that
+    // share a generic name, institution and due date (one per person);
+    // merging them would mix both faturas into one wrong total. Legacy
+    // rows without holder/institution merge into the compatible bill.
+    const accountKey = record.billKey.includes(":")
+      ? record.billKey.slice(0, record.billKey.indexOf(":"))
+      : record.billKey;
+    let bill = grouped.find(
+      ({ accountKey: groupedAccountKey, bill: entry }) =>
+        groupedAccountKey === accountKey &&
+        entry.dueDate === dueDate &&
+        compatibleIdentity(entry.cardName, record.cardName) &&
+        compatibleIdentity(entry.sourceBank, record.sourceBank ?? null) &&
+        compatibleIdentity(entry.personId, record.personId ?? null),
+    )?.bill;
     if (!bill) {
       bill = {
         cardName: record.cardName,
+        sourceBank: record.sourceBank ?? null,
+        personId: record.personId ?? null,
         billKey,
         dueDate,
         total: 0,
         expenses: [],
       };
-      bills.set(key, bill);
+      grouped.push({ accountKey, bill });
     }
-    if (!bill.dueDate && dueDate) bill.dueDate = dueDate;
+    bill.sourceBank ??= record.sourceBank ?? null;
+    bill.personId ??= record.personId ?? null;
     const amount = Number(record.amount);
     bill.total = Math.round((bill.total + amount) * 100) / 100;
     bill.expenses.push({
@@ -1540,31 +1638,126 @@ function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
       totalInstallments: record.totalInstallments,
     });
   }
-  return [...bills.values()]
-    .map((bill) => ({
+  return grouped
+    .map(({ bill }) => ({
       ...bill,
       expenses: bill.expenses.sort((a, b) => b.date.localeCompare(a.date)),
     }))
     .sort((a, b) => (b.dueDate ?? "").localeCompare(a.dueDate ?? ""));
 }
 
-/** Disambiguates two cards in the same month; placeholder R$ 1 never scores. */
-function cardBillScore(bill: BankCardBill, query: BankCardBillQuery) {
-  let score = 0;
-  if (query.dueDate && bill.dueDate === query.dueDate) score += 2;
-  if (query.amount !== undefined && query.amount > 1.01) {
-    const difference = Math.abs(bill.total - query.amount);
-    if (difference <= 0.01) score += 4;
-    else if (difference <= Math.max(1, query.amount * 0.02)) score += 3;
-    else if (difference <= query.amount * 0.15) score += 2;
-    else if (difference <= query.amount * 0.4) score += 1;
-  }
-  const card = normalizeSearch(bill.cardName);
-  const tokens = normalizeSearch(`${query.name} ${query.personName ?? ""}`)
+function compatibleIdentity<T>(left: T | null, right: T | null) {
+  return left === null || right === null || left === right;
+}
+
+const genericIdentityTokens = new Set([
+  "cartao",
+  "credito",
+  "debito",
+  "fatura",
+  "banco",
+  "conta",
+  "corrente",
+  "poupanca",
+  "pagamentos",
+  "pagamento",
+  "mastercard",
+  "visa",
+  "elo",
+  "amex",
+  "hipercard",
+  "gold",
+  "platinum",
+  "black",
+  "infinite",
+  "signature",
+  "standard",
+  "classic",
+  "meupluggy",
+  "pluggy",
+]);
+
+/** Meaningful identity tokens, with institution aliases folded together. */
+function identityTokens(value: string | null | undefined): string[] {
+  return normalizeSearch(value ?? "")
     .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 2 && token !== "cartao");
-  if (tokens.some((token) => card.includes(token))) score += 3;
-  return score;
+    .filter((token) => token.length > 2 && !genericIdentityTokens.has(token))
+    .map((token) => (token === "nuconta" || token === "nu" ? "nubank" : token));
+}
+
+/**
+ * A generic bill-payment description ("Pagamento de fatura") identifies no
+ * card: learning it would settle every later bill payment, including the
+ * other person's card at the same institution, into the same lançamento.
+ * Only a description naming the institution/person may be learned.
+ */
+function canLearnBankDescription(description: string) {
+  if (!isCardBillPayment(description)) return true;
+  return identityTokens(description).some(
+    (token) => !["pagamento", "pagto", "pago", "adiantamento", "antecipacao", "de"].includes(token),
+  );
+}
+
+/**
+ * Evidence that a fatura belongs to the opened lançamento. Holder person
+ * proves it alone; institution only proves it together with a matching
+ * total, because two people can hold cards at the same institution with
+ * different totals. A different holder, or a known different institution,
+ * is a conflict and never shows.
+ */
+function cardBillEvidence(bill: BankCardBill, query: BankCardBillQuery) {
+  const personMatch = Boolean(bill.personId && query.personId && bill.personId === query.personId);
+  const personConflict = Boolean(
+    bill.personId && query.personId && bill.personId !== query.personId,
+  );
+  const billTokens = new Set([
+    ...identityTokens(bill.cardName),
+    ...identityTokens(bill.sourceBank),
+  ]);
+  const personTokens = new Set(identityTokens(query.personName));
+  const entryTokens = new Set(
+    [
+      ...identityTokens(query.accountName),
+      ...identityTokens(query.cardName),
+      ...identityTokens(query.name),
+    ].filter((token) => !personTokens.has(token)),
+  );
+  const institutionMatch = [...entryTokens].some((token) => billTokens.has(token));
+  const institutionConflict = entryTokens.size > 0 && billTokens.size > 0 && !institutionMatch;
+  const amount = query.amount ?? 0;
+  const difference = Math.abs(bill.total - amount);
+  const amountExact = amount > 1.01 && difference <= 0.01;
+  const amountClose = amount > 1.01 && difference <= Math.max(1, amount * 0.02);
+  const dueExact = Boolean(query.dueDate && bill.dueDate === query.dueDate);
+  let score = 0;
+  if (personMatch) score += 10;
+  if (institutionMatch) score += 5;
+  if (amountExact) score += 4;
+  else if (amountClose) score += 3;
+  if (dueExact) score += 2;
+  return {
+    score,
+    conflict: personConflict || (institutionConflict && !personMatch),
+    proven: personMatch || (institutionMatch && amountClose) || (amountExact && dueExact),
+  };
+}
+
+/** Holder name from the provider matched to a registered person, if unique. */
+function matchOwnerPersonId(
+  ownerName: string | null | undefined,
+  owners: Array<{ id: string; name: string }>,
+): string | null {
+  const ownerTokens = identityTokens(ownerName);
+  if (!ownerTokens.length) return null;
+  const matches = owners.filter((owner) => {
+    const tokens = identityTokens(owner.name);
+    return (
+      tokens.length > 0 &&
+      (tokens.every((token) => ownerTokens.includes(token)) ||
+        ownerTokens.every((token) => tokens.includes(token)))
+    );
+  });
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 function publicCandidate(candidate: Candidate): BankSyncCandidate {

@@ -49,6 +49,8 @@ export type BankCardExpense = z.infer<typeof BankCardExpenseSchema>;
 /** One credit-card bill (fatura) with every purchase that composes it. */
 export const BankCardBillSchema = z.object({
   cardName: z.string(),
+  sourceBank: z.string().nullable().default(null),
+  personId: z.string().uuid().nullable().default(null),
   billKey: z.string(),
   dueDate: z.string().nullable(),
   total: z.number(),
@@ -84,7 +86,9 @@ export const BankCardBillQuerySchema = z.object({
   dueDate: z.iso.date().optional(),
   amount: z.coerce.number().nonnegative().optional(),
   personName: z.string().trim().max(160).optional(),
+  personId: z.string().uuid().optional(),
   cardName: z.string().trim().max(160).optional(),
+  accountName: z.string().trim().max(160).optional(),
 });
 export type BankCardBillQuery = z.infer<typeof BankCardBillQuerySchema>;
 

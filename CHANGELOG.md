@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Gastos da fatura dentro do lançamento do cartão agora provam o vínculo por titular,
+  instituição e valor quando há dois cartões no mesmo mês: a fatura de uma pessoa não
+  aparece mais dentro do cartão da outra só porque um cartão está conectado, e cartões
+  da mesma instituição não misturam os totais. A origem também não mostra mais o
+  agregador como banco.
 - Pendência antiga de pagamento de fatura é reavaliada ao abrir Integrações, sem depender
   de nova leitura do extrato: fatura identificável baixa sozinha no lançamento do cartão
   (cartões nomeados pela pessoa são identificados pela instituição da conta/cartão), e a

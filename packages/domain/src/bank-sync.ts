@@ -455,25 +455,56 @@ function decideCardBillPayment<T extends BankSyncMatchCandidate>(
   const bestRank = Math.min(...eligible.map(rank));
   let options = eligible.filter((candidate) => rank(candidate) === bestRank);
 
+  const identityTokens = new Set(nameTokens(`${target.description} ${target.sourceBank ?? ""}`));
+  const identified = options.filter((candidate) =>
+    nameTokens([candidate.name, ...(candidate.identityNames ?? [])].join(" "))
+      .filter(
+        (token) => !["cartao", "fatura", "banco", "credito", "meupluggy", "pluggy"].includes(token),
+      )
+      .some((token) => identityTokens.has(token)),
+  );
   if (learnedTargetName) {
     const learned = options.filter(
       (candidate) => normalize(candidate.name) === normalize(learnedTargetName),
     );
-    if (learned.length) options = learned;
+    if (learned.length) {
+      // A generic bill-payment description learned for one person's card
+      // must never settle the other person's card at the same institution:
+      // with distinct cards in play, the learned link only counts when the
+      // institution/person token or the exact total identifies that card.
+      const distinctNames = new Set(options.map((candidate) => normalize(candidate.name)));
+      const identifiedLearned =
+        identified.length > 0 &&
+        identified.every((candidate) => normalize(candidate.name) === normalize(learnedTargetName));
+      const exactLearned = learned.some(
+        (candidate) =>
+          Math.abs(candidate.amount) > 1 &&
+          candidate.settledAmount == null &&
+          Math.abs(Math.abs(candidate.amount) - target.amount) < 0.005,
+      );
+      if (distinctNames.size > 1 && !identifiedLearned && !exactLearned) {
+        const sorted = [...options].sort((a, b) => due(a).localeCompare(due(b)));
+        return decision("multiple", false, null, sorted.slice(0, 5), "ambiguous");
+      }
+      options = learned;
+    }
   }
-  const identityTokens = new Set(nameTokens(`${target.description} ${target.sourceBank ?? ""}`));
-  const identified = options.filter((candidate) =>
-    nameTokens([candidate.name, ...(candidate.identityNames ?? [])].join(" "))
-      .filter((token) => !["cartao", "fatura", "banco", "credito"].includes(token))
-      .some((token) => identityTokens.has(token)),
-  );
   if (identified.length && identified.length < options.length) options = identified;
-  const exact = options.filter(
+  const exact = eligible.filter(
     (candidate) =>
       Math.abs(candidate.amount) > 1 &&
       candidate.settledAmount == null &&
       Math.abs(Math.abs(candidate.amount) - target.amount) < 0.005,
   );
+  // An exact total on a different card contradicts the institution guess
+  // (the other entry may simply lack its institution link): ask, never
+  // settle the wrong person's bill.
+  if (exact.length && !exact.some((candidate) => options.includes(candidate))) {
+    const sorted = [...new Set([...options, ...exact])].sort((a, b) =>
+      due(a).localeCompare(due(b)),
+    );
+    return decision("multiple", false, null, sorted.slice(0, 5), "ambiguous");
+  }
   if (exact.length && exact.length < options.length) options = exact;
 
   const names = new Set(options.map((candidate) => normalize(candidate.name)));

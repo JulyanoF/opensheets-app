@@ -22,6 +22,7 @@ function setup(
     schedules?: Array<Record<string, unknown>>;
     cardExpenses?: Array<Record<string, unknown>>;
     ownerNames?: string[];
+    owners?: Array<{ id: string; name: string }>;
     seedRules?: Array<{ descriptionKey: string; targetName: string }>;
     seedMatches?: BankSyncMatchRecord[];
     candidates?: Array<{
@@ -37,6 +38,8 @@ function setup(
       settledDate?: string | null;
       settledAmount?: number | null;
       identityNames?: string[];
+      personId?: string | null;
+      personName?: string | null;
     }>;
   } = {},
 ) {
@@ -198,6 +201,9 @@ function setup(
       },
       async listOwnerNames() {
         return options.ownerNames ?? [];
+      },
+      async listOwners() {
+        return options.owners ?? [];
       },
       async settle(_userId, candidate, date, amount, sourceBank) {
         if (candidate.id === options.failSettleFor) throw new Error("Invalid settlement");
@@ -371,6 +377,114 @@ describe("bank sync service", () => {
       personName: "João",
     });
     assert.equal(january.bill?.total, 300);
+  });
+
+  it("never shows one person's card fatura inside the other person's card entry", async () => {
+    const joao = "11111111-1111-4111-8111-111111111111";
+    const maria = "22222222-2222-4222-8222-222222222222";
+    const entry = (id: string, name: string, amount: number, personId: string) => ({
+      id,
+      name,
+      amount,
+      dueDate: "2026-12-20",
+      purchaseDate: "2026-12-20",
+      recordId: id,
+      recurringRuleId: null,
+      kind: "invoice" as const,
+      personId,
+      personName: name.replace("Cartão ", ""),
+      identityNames: ["Banco Alfa"],
+    });
+    const expense = (externalId: string, account: string, ownerName: string, amount: number) => ({
+      externalId,
+      cardName: "Banco Alfa",
+      sourceBank: "Banco Alfa",
+      ownerName,
+      description: "COMPRA",
+      amount,
+      date: "2026-12-10",
+      status: "posted" as const,
+      installmentNumber: null,
+      totalInstallments: null,
+      billKey: `${account}:ciclo-2026-12-20`,
+      billDueDate: "2026-12-20",
+    });
+    const { service } = setup({
+      debits: [],
+      owners: [
+        { id: joao, name: "João Silva" },
+        { id: maria, name: "Maria Souza" },
+      ],
+      candidates: [entry("a", "Cartão João", 500, joao), entry("b", "Cartão Maria", 900, maria)],
+      cardExpenses: [expense("c1", "acc-1", "João Silva", 500)],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const own = await service.cardBill("user-1", {
+      name: "Cartão João",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 500,
+      personName: "João",
+      personId: joao,
+      accountName: "Banco Alfa",
+    });
+    assert.equal(own.bill?.total, 500);
+    assert.equal(own.bill?.personId, joao);
+    // Same institution and month, different person and total: not hers.
+    const other = await service.cardBill("user-1", {
+      name: "Cartão Maria",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 900,
+      personName: "Maria",
+      personId: maria,
+      accountName: "Banco Alfa",
+    });
+    assert.equal(other.bill, null);
+    // Entry registered under the other person but named for her: the name
+    // identity still keeps his fatura out of her entry.
+    const misregistered = await service.cardBill("user-1", {
+      name: "Cartão Maria",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 900,
+      personName: "João",
+      personId: joao,
+      accountName: "Banco Alfa João",
+    });
+    assert.equal(misregistered.bill, null);
+
+    // Both cards connected at the same institution: totals stay separate.
+    const both = setup({
+      debits: [],
+      owners: [
+        { id: joao, name: "João Silva" },
+        { id: maria, name: "Maria Souza" },
+      ],
+      candidates: [entry("a", "Cartão João", 500, joao), entry("b", "Cartão Maria", 900, maria)],
+      cardExpenses: [
+        expense("c1", "acc-1", "João Silva", 500),
+        expense("c2", "acc-2", "Maria Souza", 900),
+      ],
+    });
+    await both.service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const hers = await both.service.cardBill("user-1", {
+      name: "Cartão Maria",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 900,
+      personName: "Maria",
+      personId: maria,
+      accountName: "Banco Alfa",
+    });
+    assert.equal(hers.bill?.total, 900);
+    assert.equal(hers.bill?.personId, maria);
   });
 
   it("lets the user pick any existing entry, not only the suggested ones, and learns it", async () => {
