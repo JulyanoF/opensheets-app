@@ -1,6 +1,6 @@
-import type { BankIncomeSchedule, BankSyncMatch } from "@openmonetis/validators/bank-sync";
+import type { BankIncomeSchedule } from "@openmonetis/validators/bank-sync";
 import { useQuery } from "@tanstack/react-query";
-import { Landmark, LoaderCircle, RefreshCw } from "lucide-react";
+import { Landmark, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { SettingsSection } from "@/components/settings-panel";
@@ -10,33 +10,20 @@ import { Label } from "@/components/ui/label";
 import { peopleQueryOptions } from "@/features/people/people.queries";
 import { formatCurrency } from "@/lib/money-presentation";
 import {
-  useConfirmBankSyncMatchMutation,
   useConnectBankSyncMutation,
   useDeleteIncomeScheduleMutation,
   useDisconnectBankSyncMutation,
-  useIgnoreBankSyncMatchMutation,
-  useNameBankSyncMatchMutation,
   useSaveIncomeScheduleMutation,
-  useSyncBankMutation,
 } from "../bank-sync.mutations";
-import { bankSyncMatchOptionsQueryOptions, bankSyncQueryOptions } from "../bank-sync.queries";
+import { bankSyncQueryOptions } from "../bank-sync.queries";
 
 export function BankSyncSettings() {
   const query = useQuery(bankSyncQueryOptions());
   const connect = useConnectBankSyncMutation();
-  const sync = useSyncBankMutation();
-  const confirm = useConfirmBankSyncMatchMutation();
-  const ignore = useIgnoreBankSyncMatchMutation();
-  const nameMatch = useNameBankSyncMatchMutation();
   const disconnect = useDisconnectBankSyncMutation();
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [itemIds, setItemIds] = useState("");
-  const [month, setMonth] = useState(() => {
-    const date = new Date();
-    date.setMonth(date.getMonth() - 1);
-    return date.toISOString().slice(0, 7);
-  });
   const status = query.data;
 
   async function run(action: () => Promise<unknown>, success: string) {
@@ -66,25 +53,11 @@ export function BankSyncSettings() {
             {status.lastError ? (
               <p className="text-destructive text-sm">{status.lastError}</p>
             ) : null}
+            <p className="text-muted-foreground text-sm">
+              Sincronizar o extrato e confirmar pagamentos pendentes fica na página de Lançamentos,
+              no botão Sincronizar extrato. Aqui é só a configuração da conexão.
+            </p>
             <div className="flex flex-wrap gap-2">
-              <Button
-                disabled={sync.isPending}
-                onClick={() =>
-                  run(async () => {
-                    const result = (await sync.mutateAsync(undefined)) as {
-                      settled: number;
-                      pending: number;
-                    };
-                    toast.success(
-                      `${result.settled} lançamento(s) marcado(s) como pago(s)` +
-                        (result.pending ? `, ${result.pending} aguardando confirmação.` : "."),
-                    );
-                  }, "Leitura concluída.")
-                }
-              >
-                {sync.isPending ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-                Ler extrato agora
-              </Button>
               <Button
                 variant="outline"
                 disabled={disconnect.isPending}
@@ -92,42 +65,6 @@ export function BankSyncSettings() {
               >
                 Desconectar
               </Button>
-            </div>
-            <div className="grid gap-2 rounded-lg border p-3">
-              <Label htmlFor="bank-sync-month">Reprocessar um mês</Label>
-              <p className="text-muted-foreground text-sm">
-                Marca um mês e lê o extrato dele de novo, atualizando os valores reais daquele mês.
-                Depois disso, a leitura normal continua sozinha.
-              </p>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  id="bank-sync-month"
-                  type="month"
-                  value={month}
-                  max={new Date().toISOString().slice(0, 7)}
-                  onChange={(event) => setMonth(event.target.value)}
-                  className="sm:w-44"
-                />
-                <Button
-                  variant="outline"
-                  disabled={sync.isPending || !month}
-                  onClick={() =>
-                    run(async () => {
-                      const result = (await sync.mutateAsync(month)) as {
-                        settled: number;
-                        pending: number;
-                      };
-                      toast.success(
-                        `${result.settled} lançamento(s) do mês marcado(s) como pago(s)` +
-                          (result.pending ? `, ${result.pending} aguardando confirmação.` : "."),
-                      );
-                    }, "Mês reprocessado.")
-                  }
-                >
-                  {sync.isPending ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-                  Ler mês selecionado
-                </Button>
-              </div>
             </div>
           </>
         ) : (
@@ -203,203 +140,8 @@ export function BankSyncSettings() {
         )}
 
         <IncomeSchedules schedules={status?.incomeSchedules ?? []} run={run} />
-
-        {status?.pending.length ? (
-          <div className="grid gap-3">
-            <h3 className="font-medium text-sm">Pagamentos aguardando confirmação</h3>
-            {status.pending.map((match) => (
-              <PendingMatch
-                key={match.id}
-                match={match}
-                confirming={confirm.isPending}
-                naming={nameMatch.isPending}
-                ignoring={ignore.isPending}
-                onConfirm={(candidateId: string | string[]) =>
-                  run(
-                    () => confirm.mutateAsync({ id: match.id, candidateId }),
-                    match.direction === "credit"
-                      ? "Receita vinculada."
-                      : "Lançamento marcado como pago.",
-                  )
-                }
-                onName={(name: string) =>
-                  run(
-                    () => nameMatch.mutateAsync({ id: match.id, name }),
-                    "Nome cadastrado. As próximas já entram com esse nome.",
-                  )
-                }
-                onIgnore={() => run(() => ignore.mutateAsync(match.id), "Pagamento ignorado.")}
-              />
-            ))}
-          </div>
-        ) : null}
-
-        {status?.recent.length ? (
-          <div className="grid gap-1">
-            <h3 className="font-medium text-sm">Marcados como pagos pelo banco</h3>
-            {status.recent.map((match) => (
-              <p key={match.id} className="text-muted-foreground text-sm">
-                {match.matchedName ?? match.description} — {formatCurrency(match.amount)} em{" "}
-                {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")}
-                {match.sourceBank ? ` · Banco de origem: ${match.sourceBank}` : ""}
-              </p>
-            ))}
-          </div>
-        ) : null}
       </div>
     </SettingsSection>
-  );
-}
-
-function PendingMatch({
-  match,
-  confirming,
-  naming,
-  ignoring,
-  onConfirm,
-  onName,
-  onIgnore,
-}: {
-  match: BankSyncMatch;
-  confirming: boolean;
-  naming: boolean;
-  ignoring: boolean;
-  onConfirm: (candidateId: string | string[]) => void;
-  onName: (name: string) => void;
-  onIgnore: () => void;
-}) {
-  const [choosingOther, setChoosingOther] = useState(false);
-  const [namingNew, setNamingNew] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [search, setSearch] = useState("");
-  const optionsQuery = useQuery(bankSyncMatchOptionsQueryOptions(match.id, search, choosingOther));
-  const options = optionsQuery.data?.options ?? [];
-
-  return (
-    <div className="grid gap-2 rounded-lg border p-3">
-      <p className="text-sm">
-        <strong>{formatCurrency(match.amount)}</strong> em{" "}
-        {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")} — {match.description}
-      </p>
-      {match.sourceBank ? (
-        <p className="text-muted-foreground text-sm">Banco de origem: {match.sourceBank}</p>
-      ) : null}
-      <p className="text-muted-foreground text-sm">
-        {match.direction === "credit"
-          ? "Qual receita foi essa entrada? Se adiantou dois pagamentos, divida entre os dois dias."
-          : "Qual lançamento foi esse pagamento?"}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {match.candidates.map((candidate) => (
-          <Button
-            key={candidate.id}
-            size="sm"
-            disabled={confirming}
-            onClick={() => onConfirm(candidate.id)}
-          >
-            {candidate.name}
-            {candidate.dueDate
-              ? ` · ${new Date(`${candidate.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
-              : ""}
-          </Button>
-        ))}
-        {match.direction === "credit" && match.candidates.length >= 2 ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={confirming}
-            onClick={() => onConfirm(match.candidates.slice(0, 2).map((candidate) => candidate.id))}
-          >
-            Dividir entre os dois dias
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={namingNew}
-          onClick={() => setNamingNew((value) => !value)}
-        >
-          Cadastrar nome novo
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={choosingOther}
-          onClick={() => setChoosingOther((value) => !value)}
-        >
-          Escolher outro lançamento
-        </Button>
-        <Button size="sm" variant="outline" disabled={ignoring} onClick={onIgnore}>
-          Nenhum desses
-        </Button>
-      </div>
-      {namingNew ? (
-        <div className="grid gap-2">
-          <Label htmlFor={`bank-sync-new-name-${match.id}`}>Nome desse gasto</Label>
-          <p className="text-muted-foreground text-sm">
-            Ex.: Mercado. Cria o lançamento já baixado com esse nome e aprende a descrição do
-            extrato: nas próximas vezes já entra sozinho com esse nome, mesmo sem data fixa.
-          </p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              id={`bank-sync-new-name-${match.id}`}
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              placeholder="Ex.: Mercado"
-              autoComplete="off"
-              maxLength={120}
-            />
-            <Button disabled={naming || !newName.trim()} onClick={() => onName(newName.trim())}>
-              {naming ? <LoaderCircle className="animate-spin" /> : null}
-              Cadastrar e baixar
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {choosingOther ? (
-        <div className="grid gap-2">
-          <Label htmlFor={`bank-sync-other-${match.id}`}>Buscar lançamento existente</Label>
-          <Input
-            id={`bank-sync-other-${match.id}`}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Digite o nome do lançamento"
-            autoComplete="off"
-          />
-          {optionsQuery.isPending ? (
-            <p className="text-muted-foreground text-sm">Buscando lançamentos…</p>
-          ) : optionsQuery.isError ? (
-            <p className="text-destructive text-sm">Não foi possível buscar os lançamentos.</p>
-          ) : options.length ? (
-            <div className="grid max-h-64 gap-1 overflow-y-auto">
-              {options.map((option) => (
-                <Button
-                  key={option.id}
-                  variant="outline"
-                  disabled={confirming}
-                  className="h-auto justify-start whitespace-normal py-2 text-left"
-                  onClick={() => onConfirm(option.id)}
-                >
-                  <span>
-                    {option.name} — {formatCurrency(option.amount)}
-                    {option.settledAmount != null
-                      ? ` · já pago ${formatCurrency(option.settledAmount)}`
-                      : ""}
-                    {option.dueDate
-                      ? ` · vence ${new Date(`${option.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
-                      : ""}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">
-              Nenhum lançamento existente encontrado com esse nome.
-            </p>
-          )}
-        </div>
-      ) : null}
-    </div>
   );
 }
 

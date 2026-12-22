@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Sincronizar extrato na página de Lançamentos: botão com contador de pendentes abre uma
+  modal para ler o extrato agora, ler um mês marcado e expandir/resolver os pagamentos
+  aguardando confirmação ali mesmo. Integrações fica só para configurar a conexão e os
+  dias de pagamento.
+
 - Gastos da fatura dentro do lançamento do cartão agora provam o vínculo por titular,
   instituição e valor quando há dois cartões no mesmo mês: a fatura de uma pessoa não
   aparece mais dentro do cartão da outra só porque um cartão está conectado, e cartões

@@ -3,6 +3,7 @@ import { ArrowLeftRight, Circle, FileUp, ListChecks } from "lucide-react";
 import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { BankSyncTransactionsButton } from "@/features/bank-sync/components/bank-sync-transactions";
 import { getCategoryLabel } from "@/features/categories/categories.presentation";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
@@ -295,6 +296,11 @@ export function TransactionsScreen({
       />
       {periodNavigationPlacement === "afterPageHeader" ? periodNavigation : null}
       {contextNavigationSection}
+      {!header && !accountStatement ? (
+        <div className="flex flex-wrap gap-2">
+          <BankSyncTransactionsButton />
+        </div>
+      ) : null}
       <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:flex-wrap">
         {showInlineCreateButtons || allowImport || onExport ? (
           <div
