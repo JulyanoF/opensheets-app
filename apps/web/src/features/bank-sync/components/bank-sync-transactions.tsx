@@ -366,9 +366,24 @@ function PendingMatch({
               ))}
             </div>
           ) : (
-            <p className="text-muted-foreground text-sm">
-              Nenhum lançamento existente encontrado com esse nome.
-            </p>
+            <div className="grid gap-2">
+              <p className="text-muted-foreground text-sm">
+                Nenhum lançamento em aberto encontrado com esse nome. Um lançamento com esse nome já
+                baixado por outra movimentação não aparece aqui, para não baixar o mesmo lançamento
+                duas vezes.
+              </p>
+              {search.trim() ? (
+                <Button
+                  variant="outline"
+                  disabled={naming}
+                  className="h-auto justify-start whitespace-normal py-2 text-left"
+                  onClick={() => onName(search.trim())}
+                >
+                  {naming ? <LoaderCircle className="animate-spin" /> : null}
+                  Cadastrar como “{search.trim()}” (novo lançamento já baixado)
+                </Button>
+              ) : null}
+            </div>
           )}
         </div>
       ) : null}

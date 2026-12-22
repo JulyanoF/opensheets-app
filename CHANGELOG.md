@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Busca de lançamento existente em movimentação aguardando confirmação sem resultado
+  (por exemplo, nome já baixado por outra movimentação, que não pode ser baixado duas
+  vezes) oferece cadastrar um novo lançamento já baixado com o nome buscado, em vez de
+  apenas informar que nada foi encontrado.
+
 - Pool do banco na Vercel limitado a uma conexão por instância, com sessão ociosa
   derrubada pelo PostgreSQL após 10 segundos: várias instâncias aquecidas segurando
   conexões ociosas não esgotam mais os slots do banco ("too many clients already").
