@@ -1,0 +1,732 @@
+/* Opt-in mobile compositions. No declarations apply at desktop widths. */
+@media (width < 768px) {
+  :root {
+    /* Height of the bottom navigation: top padding, 56px items and the home indicator. */
+    --mobile-navigation-height: calc(3.75rem + max(0.3rem, var(--safe-bottom)));
+  }
+
+  /*
+   * Extended floating action for the page's create action, resting above the bottom navigation
+   * in the thumb zone. It follows the navigation down when the navigation hides on scroll.
+   */
+  .mobile-fab {
+    position: fixed;
+    z-index: 40;
+    right: max(1rem, var(--safe-right));
+    bottom: calc(var(--mobile-navigation-height) + 1rem);
+    transition: translate var(--duration-slow) var(--ease-drawer);
+    animation: mobile-fab-in var(--duration-base) var(--ease-out-strong) both;
+  }
+
+  :root[data-mobile-navigation-hidden] .mobile-fab {
+    translate: 0 calc(var(--mobile-navigation-height) - max(0px, var(--safe-bottom)));
+  }
+
+  :root .mobile-fab [data-slot="button"][data-size] {
+    min-height: 3.25rem;
+    gap: 0.5rem;
+    padding-inline: 1.125rem 1.375rem;
+    border-radius: 9999px;
+    font-size: 1rem;
+    box-shadow: var(--elevation-3);
+  }
+
+  .mobile-fab [data-slot="button"] svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  /* The last row of a list scrolls clear of the floating action. */
+  body:has(.mobile-fab) main:has(> .app-navbar) {
+    padding-bottom: calc(var(--mobile-navigation-height) + 5rem);
+  }
+
+  [data-mobile-financial-summary] button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  [data-slot="alert-dialog-footer"] button {
+    min-height: 2.75rem;
+    white-space: normal;
+  }
+
+  [data-mobile-month-navigation] button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  [data-mobile-month-navigation] > button {
+    position: static;
+  }
+
+  [data-mobile-month-navigation]:has(> button) {
+    justify-content: space-between;
+  }
+  .mobile-form-content[data-slot="dialog-content"] {
+    top: var(--form-top, 0px);
+    left: 0;
+    width: 100%;
+    max-width: none;
+    height: var(--form-height, 100dvh);
+    max-height: var(--form-height, 100dvh);
+    /* Keep this separate from transform: none so minification preserves the translate reset. */
+    translate: none;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+      max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    border-radius: 0;
+    overflow: hidden;
+    animation: none;
+  }
+
+  /* A full-screen form is pushed in from the side like a page; a sheet rises from the bottom. */
+  .mobile-form-content[data-slot="dialog-content"][data-open] {
+    animation: mobile-form-page-in var(--duration-slow) var(--ease-drawer) both;
+  }
+
+  .mobile-form-content[data-slot="dialog-content"][data-closed] {
+    animation: mobile-form-page-out var(--duration-base) var(--ease-out-strong) both;
+  }
+
+  .mobile-form-content[data-mobile-layout="sheet"][data-open] {
+    animation-name: mobile-form-sheet-in;
+  }
+
+  .mobile-form-content[data-mobile-layout="sheet"][data-closed] {
+    animation-name: mobile-form-sheet-out;
+  }
+
+  .mobile-form-content[data-mobile-layout="sheet"] {
+    top: auto;
+    bottom: max(0px, calc(100dvh - var(--form-height, 100dvh) - var(--form-top, 0px)));
+    height: auto;
+    max-height: min(90dvh, var(--form-height, 90dvh));
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+
+  .mobile-form-content > [data-slot="dialog-header"] {
+    flex-shrink: 0;
+    min-height: 2.75rem;
+    justify-content: center;
+    padding-left: 3rem;
+    padding-right: 0;
+  }
+
+  .mobile-form-content > [data-slot="dialog-header"] [data-slot="dialog-description"] {
+    font-size: 0.875rem;
+  }
+
+  .mobile-form-back {
+    position: absolute;
+    left: max(1rem, env(safe-area-inset-left));
+    top: max(1rem, env(safe-area-inset-top));
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  /* A sheet closes from the trailing corner, next to where the thumb rests, below the grabber. */
+  .mobile-form-content[data-mobile-layout="sheet"] {
+    padding-top: 1.5rem;
+  }
+
+  .mobile-form-content[data-mobile-layout="sheet"] > [data-slot="dialog-header"] {
+    padding-left: 0;
+    padding-right: 3rem;
+  }
+
+  .mobile-form-content[data-mobile-layout="sheet"] .mobile-form-back {
+    top: 0.875rem;
+    right: max(0.75rem, env(safe-area-inset-right));
+    left: auto;
+  }
+
+  .mobile-form-content > form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 1rem 6rem;
+    padding: 0.25rem;
+  }
+
+  .mobile-form-content > form > * {
+    flex-shrink: 0;
+  }
+
+  .mobile-form-content > form:has(> [data-mobile-form-body]) {
+    overflow: hidden;
+  }
+
+  .mobile-form-content [data-mobile-form-body] {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 1rem;
+  }
+
+  .mobile-form-content :is([data-slot="dialog-footer"], [data-mobile-form-actions]) {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    flex-shrink: 0;
+    margin-top: auto;
+    padding-top: 0.75rem;
+    padding-bottom: 0.25rem;
+    border-top: 1px solid var(--border);
+    background: var(--popover);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 0.5rem;
+  }
+
+  .mobile-form-content :is([data-slot="dialog-footer"], [data-mobile-form-actions]) > button {
+    min-height: 3rem;
+    white-space: normal;
+  }
+
+  :is(.mobile-form-content, [data-mobile-page-form])
+    :is(
+      [data-slot="input"],
+      [data-slot="select-trigger"],
+      [data-slot="date-picker-trigger"],
+      [data-slot="period-picker-trigger"],
+      [data-slot="tags-picker-trigger"],
+      [data-slot="category-picker-trigger"]
+    ) {
+    min-height: 3rem;
+    font-size: 1rem;
+  }
+
+  :is(.mobile-form-content, [data-mobile-page-form]) [data-slot="textarea"] {
+    font-size: 1rem;
+  }
+
+  [data-mobile-page-form] button[type="submit"] {
+    min-height: 3rem;
+  }
+
+  .mobile-form-content [data-mobile-amount] {
+    min-height: 4rem;
+    font-size: 1.75rem;
+    font-weight: 600;
+  }
+
+  .mobile-bottom-panel {
+    bottom: max(0px, calc(100dvh - var(--form-height, 100dvh) - var(--form-top, 0px)));
+    max-height: calc(var(--form-height, 100dvh) * 0.9);
+  }
+
+  .mobile-record-panel {
+    height: min(calc(var(--form-height, 100dvh) * 0.85), 36rem);
+  }
+
+  .mobile-select-positioner {
+    z-index: 50;
+  }
+
+  .mobile-select-content {
+    position: relative;
+    max-height: 70dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 1.25rem 1.25rem 0 0;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    padding: 1.25rem 1rem max(1rem, env(safe-area-inset-bottom));
+    border: 1px solid var(--border);
+    border-bottom-width: 0;
+  }
+
+  .mobile-select-content [data-slot="select-item"] {
+    min-height: 3rem;
+    font-size: 1rem;
+  }
+
+  .mobile-select-content [data-slot="select-item"] > span {
+    white-space: normal;
+    min-width: 0;
+  }
+
+  .mobile-sheet-content[data-slot="sheet-content"] {
+    inset: auto 0 max(0px, calc(100dvh - var(--form-height, 100dvh) - var(--form-top, 0px)));
+    width: 100%;
+    max-width: none;
+    max-height: min(92dvh, var(--form-height, 100dvh));
+    border-radius: 1.25rem 1.25rem 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow: hidden;
+  }
+
+  .mobile-sheet-content[data-mobile-layout="page"] {
+    top: var(--form-top, 0px);
+    height: var(--form-height, 100dvh);
+    max-height: var(--form-height, 100dvh);
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .mobile-sheet-content [data-slot="sheet-header"] {
+    flex-shrink: 0;
+    padding-right: 4rem;
+  }
+
+  .mobile-sheet-content > [data-slot="sheet-close"] {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .mobile-sheet-content [data-slot="sheet-footer"] {
+    flex-shrink: 0;
+  }
+
+  .mobile-sheet-content
+    :is(
+      button,
+      [data-slot="select-trigger"],
+      [data-slot="input"],
+      [data-slot="date-picker-trigger"],
+      [data-slot="tags-picker-trigger"],
+      [data-slot="category-picker-trigger"],
+      label:has([data-slot="checkbox"])
+    ) {
+    min-height: 2.75rem;
+  }
+
+  .mobile-sheet-content
+    :is(
+      [data-slot="input"],
+      [data-slot="select-trigger"],
+      [data-slot="tags-picker-trigger"],
+      [data-slot="category-picker-trigger"]
+    ) {
+    font-size: 1rem;
+  }
+
+  .mobile-picker-body > div {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .mobile-picker-body [data-slot="command-item"] {
+    min-height: 3rem;
+  }
+
+  /*
+   * On phones the sheet body is the only scroller. The command list keeps its desktop
+   * `overscroll-behavior: contain`, which, on a list that has nothing left to scroll, swallowed
+   * the gesture before it reached the body: the category list could not move at all.
+   */
+  .mobile-picker-body [data-slot="command-list"] {
+    max-height: none;
+    overflow-y: visible;
+    overscroll-behavior: auto;
+  }
+
+  .mobile-form-content[data-mobile-details] {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .mobile-form-content[data-mobile-details] > * {
+    flex-shrink: 0;
+  }
+
+  .mobile-form-content[data-mobile-details] > [data-mobile-detail-body] {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .mobile-form-content[data-mobile-details] [data-mobile-detail-list] {
+    max-height: none;
+    overflow-y: visible;
+    margin-right: 0;
+    padding-right: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .mobile-form-content[data-mobile-details] [data-slot="checkbox"] {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .mobile-form-content[data-mobile-details] label {
+    min-height: 2.75rem;
+    display: flex;
+    align-items: center;
+  }
+
+  [data-mobile-page-header] {
+    gap: 0.5rem;
+  }
+
+  [data-mobile-page-header] h1 {
+    font-size: 1.5rem;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+
+  [data-mobile-page-header] [data-slot="breadcrumb-list"] {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+
+  [data-mobile-page-header] [data-slot="button"] {
+    min-height: 2.75rem;
+  }
+
+  [data-mobile-financial-summary] > [data-slot="card-content"] > div:first-child {
+    padding: 1rem;
+  }
+
+  [data-mobile-financial-summary] h2 {
+    font-size: 1.25rem;
+  }
+
+  [data-mobile-financial-summary] [data-mobile-primary-value] {
+    margin-top: 1.25rem;
+  }
+
+  [data-mobile-financial-summary] dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-mobile-financial-summary] dl > div {
+    padding: 0.875rem;
+  }
+
+  [data-mobile-financial-summary] dl > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  [data-mobile-financial-summary] dd {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  [data-mobile-financial-summary] [data-mobile-primary-value] > div {
+    font-size: 2rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-mobile-entity-card] {
+    gap: 1rem;
+  }
+
+  [data-mobile-entity-card]
+    :is([data-slot="card-header"], [data-slot="card-content"], [data-slot="card-footer"]) {
+    padding-inline: 1rem;
+  }
+
+  [data-mobile-entity-card] [data-slot="card-footer"] {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+
+  [data-mobile-entity-card] [data-slot="card-footer"] :is(a, button) {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 2.75rem;
+    justify-content: center;
+    margin-inline: 0;
+    border-radius: 0.5rem;
+    background: var(--muted);
+  }
+
+  [data-mobile-entity-card] [data-slot="card-footer"] [data-card-actions-menu] {
+    flex: 0 0 2.75rem;
+  }
+
+  [data-mobile-entity-card] [data-mobile-primary-value] {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * Installed app: the interface behaves like native chrome. Labels and figures are not text to
+ * select and a long press opens no link preview; fields and long free text (notes, AI answers)
+ * stay selectable so they can still be copied.
+ */
+@media (display-mode: standalone) {
+  body {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  :is(
+    input,
+    textarea,
+    [contenteditable="true"],
+    [data-selectable],
+    .whitespace-pre-line,
+    .whitespace-pre-wrap
+  ),
+  :is([data-selectable], .whitespace-pre-line, .whitespace-pre-wrap) * {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  img {
+    -webkit-user-drag: none;
+  }
+}
+
+/*
+ * Native screen transitions on phones (View Transitions, chosen per navigation in
+ * `navigation-transition.ts`). The top bar, tab bar and floating action keep their place; only
+ * the screen moves: push slides in from the trailing edge, pop slides back, tabs cross-fade.
+ */
+@media (width < 768px) {
+  .app-navbar {
+    view-transition-name: app-navbar;
+  }
+
+  .app-tabbar {
+    view-transition-name: app-tabbar;
+  }
+
+  .mobile-fab {
+    view-transition-name: mobile-fab;
+  }
+
+  /*
+   * Screens change through the view transition, or instantly where there is none. The page's own
+   * fade-in stays off for good: switched off only during the transition, it restarted from
+   * transparent the moment the transition ended, and the new screen blinked.
+   */
+  .app-page {
+    animation: none;
+  }
+}
+
+html:active-view-transition-type(push)::view-transition-old(root) {
+  animation: screen-push-out var(--duration-slow) var(--ease-drawer) both;
+}
+
+html:active-view-transition-type(push)::view-transition-new(root) {
+  animation: screen-push-in var(--duration-slow) var(--ease-drawer) both;
+}
+
+html:active-view-transition-type(pop)::view-transition-old(root) {
+  z-index: 1;
+  animation: screen-pop-out var(--duration-slow) var(--ease-drawer) both;
+}
+
+html:active-view-transition-type(pop)::view-transition-new(root) {
+  animation: screen-pop-in var(--duration-slow) var(--ease-drawer) both;
+}
+
+/*
+ * Tabs: the old screen stays opaque underneath while the new one fades in over it, so the canvas
+ * never shows through halfway and the screen does not dip.
+ */
+html:active-view-transition-type(tab)::view-transition-old(root) {
+  animation: none;
+}
+
+html:active-view-transition-type(tab)::view-transition-new(root) {
+  animation: screen-fade-in var(--duration-base) var(--ease-out-strong) both;
+}
+
+/*
+ * The screens are opaque sheets laid over one another. The browser's default `plus-lighter`
+ * blending is made for a symmetric cross-fade; with these timings it would add the two screens'
+ * light together where they overlap and flash.
+ */
+html:active-view-transition-type(push, pop, tab)::view-transition-old(root),
+html:active-view-transition-type(push, pop, tab)::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+
+@keyframes screen-push-out {
+  to {
+    opacity: 0.6;
+    translate: -28% 0;
+  }
+}
+
+@keyframes screen-push-in {
+  from {
+    translate: 100% 0;
+  }
+}
+
+@keyframes screen-pop-out {
+  to {
+    translate: 100% 0;
+  }
+}
+
+@keyframes screen-pop-in {
+  from {
+    opacity: 0.6;
+    translate: -28% 0;
+  }
+}
+
+@keyframes screen-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * Pull-to-refresh indicator of the installed app. It slides out from under the top bar with the
+ * finger (`--pull-distance`), turns with the progress and spins while the screen refetches.
+ */
+.pull-to-refresh {
+  --pull-distance: 0px;
+  --pull-progress: 0;
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--navbar-height) + var(--safe-top) - 2.5rem);
+  left: 50%;
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--popover);
+  color: var(--muted-foreground);
+  box-shadow: var(--elevation-2);
+  opacity: var(--pull-progress);
+  translate: -50% calc(var(--pull-distance) + 0.5rem);
+  pointer-events: none;
+  transition:
+    translate var(--duration-base) var(--ease-out-strong),
+    opacity var(--duration-base) var(--ease-out-strong);
+}
+
+.pull-to-refresh[data-state="pulling"] {
+  transition: none;
+}
+
+.pull-to-refresh[data-armed],
+.pull-to-refresh[data-state="refreshing"] {
+  color: var(--brand-strong);
+  opacity: 1;
+}
+
+.pull-to-refresh-icon {
+  display: grid;
+  rotate: calc(var(--pull-progress) * 270deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pull-to-refresh {
+    transition: opacity var(--duration-fast) linear;
+  }
+
+  .pull-to-refresh-icon {
+    rotate: none;
+  }
+}
+
+/* Back-swipe affordance of the installed iPhone app: a chevron follows the finger from the edge. */
+.edge-swipe-back {
+  --edge-distance: 0px;
+  --edge-progress: 0;
+  position: fixed;
+  z-index: 60;
+  top: 50%;
+  left: 0;
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--popover);
+  color: var(--muted-foreground);
+  box-shadow: var(--elevation-2);
+  opacity: var(--edge-progress);
+  translate: calc(var(--edge-distance) - 100%) -50%;
+  pointer-events: none;
+  transition:
+    translate var(--duration-base) var(--ease-out-strong),
+    opacity var(--duration-base) var(--ease-out-strong);
+}
+
+.edge-swipe-back[data-state="swiping"] {
+  transition: none;
+}
+
+.edge-swipe-back[data-armed] {
+  color: var(--brand-strong);
+}
+
+@keyframes mobile-fab-in {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+@keyframes mobile-form-page-in {
+  from {
+    opacity: 0;
+    transform: translateX(2rem);
+  }
+}
+
+@keyframes mobile-form-page-out {
+  to {
+    opacity: 0;
+    transform: translateX(2rem);
+  }
+}
+
+@keyframes mobile-form-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes mobile-form-sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes mobile-form-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes mobile-form-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (width < 768px) and (prefers-reduced-motion: reduce) {
+  .mobile-fab {
+    transition: none;
+    animation-name: mobile-form-fade-in;
+  }
+
+  .mobile-form-content[data-slot="dialog-content"][data-open] {
+    animation-name: mobile-form-fade-in;
+  }
+
+  .mobile-form-content[data-slot="dialog-content"][data-closed] {
+    animation-name: mobile-form-fade-out;
+  }
+}
