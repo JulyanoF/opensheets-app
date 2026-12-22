@@ -6,15 +6,10 @@ import { cn } from "@/lib/utils";
 import {
   formatTransactionConditionSummary,
   formatTransactionSettlementSummary,
+  getTransactionAmountClassName,
   transactionTypeLabels,
 } from "../transactions.presentation";
 import { transactionTypeIconStyles, transactionTypeIcons } from "./transaction-type-badge";
-
-const amountStyles: Record<TransactionOutput["type"], string> = {
-  income: "text-success",
-  expense: "text-foreground",
-  transfer: "text-info",
-};
 
 export function TransactionSummary({ transaction }: { transaction: TransactionOutput }) {
   const TypeIcon = transactionTypeIcons[transaction.type];
@@ -46,7 +41,7 @@ export function TransactionSummary({ transaction }: { transaction: TransactionOu
         amount={transaction.amount}
         className={cn(
           "kpi-value block max-w-full break-all text-3xl",
-          amountStyles[transaction.type],
+          getTransactionAmountClassName(transaction.type),
         )}
         showPositiveSign={transaction.type === "income"}
       />

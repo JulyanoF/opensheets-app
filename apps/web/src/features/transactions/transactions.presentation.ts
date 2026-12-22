@@ -366,6 +366,11 @@ export function getVisibleTransactionAmount(
   return transaction.allocation?.amount ?? transaction.amount;
 }
 
+/** Amount color by type, shared by the list (phone and desktop) and the details summary. */
+export function getTransactionAmountClassName(type: TransactionType) {
+  return type === "income" ? "text-success" : type === "expense" ? "text-destructive" : "text-info";
+}
+
 // A merged transfer moves money between the user's own accounts, so it carries no direction sign.
 export function shouldShowPositiveSign(
   transaction: Pick<TransactionOutput, "type" | "transferLeg">,

@@ -13,6 +13,7 @@ import {
   formatTransactionConditionSummary,
   formatTransactionSettlementSummary,
   getSwipeSettleLabel,
+  getTransactionAmountClassName,
   getTransactionDateLabel,
   getTransactionMutationErrorMessage,
   getTransactionSettlementAction,
@@ -363,4 +364,10 @@ test("settled list amount is the real bank amount, planned stays for history", (
     }),
     -213.47,
   );
+});
+
+test("transaction amounts are green for income and red for expense", () => {
+  assert.equal(getTransactionAmountClassName("income"), "text-success");
+  assert.equal(getTransactionAmountClassName("expense"), "text-destructive");
+  assert.equal(getTransactionAmountClassName("transfer"), "text-info");
 });

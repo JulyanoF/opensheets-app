@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/money-presentation";
 import { cn } from "@/lib/utils";
+import { getTransactionAmountClassName } from "../transactions.presentation";
 import type { useTransactionImportReview } from "../useTransactionImportReview";
 import { RowCategorySelect } from "./transaction-import-category-select";
 import { RowPaymentMethodSelect } from "./transaction-import-payment-method-select";
@@ -75,7 +76,7 @@ export function TransactionImportReviewItem({
           <div className="flex items-center justify-between gap-3 text-sm">
             <span className="text-muted-foreground">{formatDate(row.purchaseDate)}</span>
             <span
-              className={cn("font-medium tabular-nums", row.type === "income" && "text-success")}
+              className={cn("font-medium tabular-nums", getTransactionAmountClassName(row.type))}
             >
               {formatCurrency(getRowSignedAmount(row))}
             </span>

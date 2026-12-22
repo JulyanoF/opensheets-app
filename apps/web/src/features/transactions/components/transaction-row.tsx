@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import {
   formatPaymentMethodTable,
+  getTransactionAmountClassName,
   getTransactionSettlementAction,
   getTransactionSettlementShortLabel,
   getVisibleTransactionAmount,
@@ -57,12 +58,7 @@ export function TransactionRow({
   const [installmentDeleteOpen, setInstallmentDeleteOpen] = useState(false);
   const [recurringAction, setRecurringAction] = useState<"pause" | "stop" | "skip" | null>(null);
   const visibleAmount = getVisibleTransactionAmount(transaction);
-  const amountClassName =
-    transaction.type === "income"
-      ? "text-success"
-      : transaction.type === "transfer"
-        ? "text-info"
-        : "text-foreground";
+  const amountClassName = getTransactionAmountClassName(transaction.type);
   const ConditionIcon =
     transactionConditionIcons[transaction.isRecurring ? "recurring" : transaction.condition];
   const PaymentIcon =

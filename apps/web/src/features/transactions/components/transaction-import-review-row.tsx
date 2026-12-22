@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { formatCurrency } from "@/lib/money-presentation";
 import { cn } from "@/lib/utils";
-import { paymentMethodLabels } from "../transactions.presentation";
+import { getTransactionAmountClassName, paymentMethodLabels } from "../transactions.presentation";
 import type { useTransactionImportReview } from "../useTransactionImportReview";
 import { RowCategorySelect } from "./transaction-import-category-select";
 import { RowPaymentMethodSelect } from "./transaction-import-payment-method-select";
@@ -157,7 +157,7 @@ export function TransactionImportReviewRow({
       <TableCell
         className={cn(
           "text-right font-medium tabular-nums",
-          row.type === "income" && "text-success",
+          getTransactionAmountClassName(row.type),
         )}
       >
         {formatCurrency(getRowSignedAmount(row))}

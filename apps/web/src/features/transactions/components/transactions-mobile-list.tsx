@@ -34,6 +34,7 @@ import {
   canSettleBySwipe,
   formatCompactDate,
   getSwipeSettleLabel,
+  getTransactionAmountClassName,
   getTransactionSettlementShortLabel,
   getVisibleTransactionAmount,
   shouldShowPositiveSign,
@@ -398,8 +399,7 @@ function MobileTransactionRow({
               amount={visibleAmount}
               className={cn(
                 "block font-medium text-sm",
-                transaction.type === "income" && "text-success",
-                transaction.type === "transfer" && "text-info",
+                getTransactionAmountClassName(transaction.type),
               )}
               showPositiveSign={shouldShowPositiveSign(transaction, visibleAmount)}
             />
