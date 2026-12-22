@@ -28,7 +28,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   os gastos da fatura aparecem dentro do lançamento do cartão (ex.: Cartão Julyano), com o
   total e todos os gastos que a compõem (descrição, data, parcela quando houver e compras
   ainda em aberto) — não na tela de Integrações. Pagamento da fatura e estornos não entram
-  como gasto.
+  como gasto. Compras sem vínculo de fatura no banco (comum no Nubank via Open Finance) são
+  agrupadas pelo ciclo inferido da data da compra e do dia de vencimento do cartão, e a
+  leitura do cartão alcança o ciclo inteiro da fatura, para os gastos aparecerem no
+  lançamento mesmo quando o banco não marca a fatura de cada compra.
 
 - Dias de pagamento (receitas): em Ajustes → Integrações → Banco conectado dá para cadastrar
   quando cada receita cai — dias fixos (ex.: 5 e 20), dia útil do mês (ex.: quinto dia útil) ou

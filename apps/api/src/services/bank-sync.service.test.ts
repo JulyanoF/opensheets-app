@@ -17,6 +17,7 @@ function setup(
       direction?: "debit" | "credit";
     }>;
     schedules?: Array<Record<string, unknown>>;
+    cardExpenses?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const matches: BankSyncMatchRecord[] = [];
@@ -171,7 +172,7 @@ function setup(
       gateway: {
         async listDebits() {
           return {
-            cardExpenses: [
+            cardExpenses: (options.cardExpenses as never) ?? [
               {
                 externalId: "card-tx-1",
                 cardName: "Nubank",
@@ -285,6 +286,54 @@ describe("bank sync service", () => {
     const confirmed = await service.confirm(status.pending[0]!.id, ["b"], "user-1");
     assert.equal(confirmed.pending.length, 0);
     assert.deepEqual(settled, ["rule-1:2026-12-20", "b"]);
+  });
+
+  it("shows the closed fatura when purchases have no billId (legacy aberta group)", async () => {
+    // Nubank via Open Finance tags few purchases with a billId: rows stored
+    // before the cycle inference all sit in ":aberta" stamped with the next
+    // due date (2027-01-01), which hid December's fatura from its lançamento.
+    const legacy = (externalId: string, date: string, amount: number, status = "posted") => ({
+      externalId,
+      cardName: "Nubank",
+      description: "COMPRA",
+      amount,
+      date,
+      status,
+      installmentNumber: null,
+      totalInstallments: null,
+      billKey: "acc-1:aberta",
+      billDueDate: "2027-01-01",
+    });
+    const { service } = setup({
+      debits: [],
+      cardExpenses: [
+        legacy("c1", "2026-11-10", 1000),
+        legacy("c2", "2026-11-20", 1590),
+        legacy("c3", "2026-12-10", 300, "pending"),
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const december = await service.cardBill("user-1", {
+      name: "Cartão Julyano",
+      period: "2026-12",
+      dueDate: "2026-12-21",
+      amount: 2590,
+      personName: "Julyano",
+    });
+    assert.equal(december.bill?.dueDate, "2026-12-01");
+    assert.equal(december.bill?.total, 2590);
+    assert.equal(december.bill?.expenses.length, 2);
+    const january = await service.cardBill("user-1", {
+      name: "Cartão Julyano",
+      period: "2027-01",
+      dueDate: "2027-01-21",
+      amount: 1,
+      personName: "Julyano",
+    });
+    assert.equal(january.bill?.total, 300);
   });
 
   it("lets the user pick any existing entry, not only the suggested ones, and learns it", async () => {

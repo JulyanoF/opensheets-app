@@ -219,8 +219,12 @@ export const pluggyGateway: BankSyncGateway = {
           0,
           160,
         );
+        // A fatura's purchases span the whole cycle before its due date, so
+        // the card reading reaches further back than the bank statement
+        // window; otherwise the closed fatura arrives cut in half.
+        const accountDateFrom = account.type === "CREDIT" ? shiftDate(dateFrom, -75) : dateFrom;
         let path: string | null =
-          `/v2/transactions?accountId=${encodeURIComponent(account.id)}&dateFrom=${dateFrom}` +
+          `/v2/transactions?accountId=${encodeURIComponent(account.id)}&dateFrom=${accountDateFrom}` +
           (dateTo ? `&dateTo=${dateTo}` : "");
         while (path) {
           const page: {
@@ -251,22 +255,33 @@ export const pluggyGateway: BankSyncGateway = {
               if (row.amount < 0) continue;
               const billId = row.creditCardMetadata?.billId ?? null;
               const pending = row.status === "PENDING";
+              const purchaseDate = row.date.slice(0, 10);
+              // Some institutions (Nubank via Open Finance) tag few or no
+              // purchases with a billId. Stamping those with the next due
+              // date (balanceDueDate) hid the closed fatura inside the open
+              // one, so infer the cycle due date from the purchase date and
+              // the card's due day instead.
+              const inferredDueDate =
+                (billId ? billDueDates.get(billId) : null) ??
+                inferBillDueDate(
+                  purchaseDate,
+                  account.creditData?.balanceDueDate?.slice(0, 10) ?? null,
+                );
               cardExpenses.push({
                 externalId: row.id,
                 cardName,
                 description,
                 amount: row.amount,
-                date: row.date.slice(0, 10),
+                date: purchaseDate,
                 status: pending ? "pending" : "posted",
                 installmentNumber: row.creditCardMetadata?.installmentNumber ?? null,
                 totalInstallments: row.creditCardMetadata?.totalInstallments ?? null,
-                // Open bill purchases have no billId yet: group them as the
-                // current bill of that card until the bill closes.
-                billKey: billId ?? `${account.id}:aberta`,
-                billDueDate:
-                  (billId ? billDueDates.get(billId) : null) ??
-                  account.creditData?.balanceDueDate?.slice(0, 10) ??
-                  null,
+                billKey:
+                  billId ??
+                  (inferredDueDate
+                    ? `${account.id}:ciclo-${inferredDueDate}`
+                    : `${account.id}:aberta`),
+                billDueDate: inferredDueDate,
               });
               continue;
             }
@@ -488,6 +503,16 @@ export function createBankSyncService(
         // Open fatura without a due date belongs to the current cycle.
         (bill.dueDate === null && targetMonth >= currentMonth),
     );
+    if (!candidates.length) {
+      // The lançamento month and the fatura due month can differ by one
+      // (fatura named by the purchase month, due at the start of the next):
+      // fall back to the neighbouring months and let the score decide.
+      candidates = bills.filter((bill) => {
+        if (!bill.dueDate) return false;
+        const month = bill.dueDate.slice(0, 7);
+        return month === shiftMonth(targetMonth, -1) || month === shiftMonth(targetMonth, 1);
+      });
+    }
     if (query.cardName?.trim()) {
       const named = candidates.filter(
         (bill) => normalizeSearch(bill.cardName) === normalizeSearch(query.cardName ?? ""),
@@ -540,9 +565,9 @@ export function createBankSyncService(
       const debits = read.debits.filter(
         (debit) => debit.date >= dateFrom && (!dateTo || debit.date <= dateTo),
       );
-      const cardExpenses = read.cardExpenses.filter(
-        (expense) => expense.date >= dateFrom && (!dateTo || expense.date <= dateTo),
-      );
+      // Card purchases reach further back than the statement window (the
+      // gateway already bounds them); only the manual month's end applies.
+      const cardExpenses = read.cardExpenses.filter((expense) => !dateTo || expense.date <= dateTo);
       if (cardExpenses.length) {
         await repository.upsertCardExpenses(
           userId,
@@ -819,19 +844,28 @@ export function createBankSyncService(
 function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
   const bills = new Map<string, BankCardBill>();
   for (const record of records) {
-    const key = `${record.cardName}|${record.billKey}`;
+    // Rows stored before the cycle inference all sit in one ":aberta" group
+    // stamped with the next due date; re-bucket them by purchase date so the
+    // closed fatura shows up without waiting for a re-read. Same card and
+    // due date always merge into one fatura, whatever the stored key.
+    const storedDueDate = record.billDueDate ? toDateString(record.billDueDate) : null;
+    const dueDate = record.billKey.endsWith(":aberta")
+      ? inferBillDueDate(toDateString(record.date), storedDueDate)
+      : storedDueDate;
+    const billKey = dueDate ? `ciclo-${dueDate}` : record.billKey;
+    const key = `${record.cardName}|${billKey}`;
     let bill = bills.get(key);
     if (!bill) {
       bill = {
         cardName: record.cardName,
-        billKey: record.billKey,
-        dueDate: record.billDueDate ? toDateString(record.billDueDate) : null,
+        billKey,
+        dueDate,
         total: 0,
         expenses: [],
       };
       bills.set(key, bill);
     }
-    if (!bill.dueDate && record.billDueDate) bill.dueDate = toDateString(record.billDueDate);
+    if (!bill.dueDate && dueDate) bill.dueDate = dueDate;
     const amount = Number(record.amount);
     bill.total = Math.round((bill.total + amount) * 100) / 100;
     bill.expenses.push({
@@ -859,7 +893,9 @@ function cardBillScore(bill: BankCardBill, query: BankCardBillQuery) {
   if (query.amount !== undefined && query.amount > 1.01) {
     const difference = Math.abs(bill.total - query.amount);
     if (difference <= 0.01) score += 4;
-    else if (difference <= Math.max(1, query.amount * 0.02)) score += 2;
+    else if (difference <= Math.max(1, query.amount * 0.02)) score += 3;
+    else if (difference <= query.amount * 0.15) score += 2;
+    else if (difference <= query.amount * 0.4) score += 1;
   }
   const card = normalizeSearch(bill.cardName);
   const tokens = normalizeSearch(`${query.name} ${query.personName ?? ""}`)
@@ -939,6 +975,35 @@ function present(record: BankSyncMatchRecord): BankSyncMatch {
 
 function toDateString(date: Date) {
   return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Due date of the fatura a purchase belongs to, inferred from the card's due
+ * day (taken from the next due date the institution reports). A purchase
+ * lands in the first fatura due at least a week after it — purchases in the
+ * closing week already belong to the following fatura.
+ */
+function inferBillDueDate(purchaseDate: string, nextDueDate: string | null): string | null {
+  if (!nextDueDate) return null;
+  const dueDay = Number(nextDueDate.slice(8, 10));
+  const [year, month] = purchaseDate.split("-").map(Number);
+  const earliest = shiftDate(purchaseDate, 7);
+  for (let offset = 0; offset <= 2; offset += 1) {
+    const candidate = dueDateInMonth(year, month + offset, dueDay);
+    if (candidate >= earliest) return candidate;
+  }
+  return dueDateInMonth(year, month + 2, dueDay);
+}
+
+function dueDateInMonth(year: number, month: number, dueDay: number) {
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const day = Math.min(dueDay, lastDay);
+  return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+}
+
+function shiftMonth(month: string, offset: number) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7);
 }
 
 function shiftDate(date: string, days: number) {
