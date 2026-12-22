@@ -32,6 +32,7 @@ import { TransactionTags } from "@/features/tags/components/transaction-tags";
 import { cn } from "@/lib/utils";
 import {
   canSettleBySwipe,
+  canShowMobilePayButton,
   formatCompactDate,
   getSwipeSettleLabel,
   getTransactionSettlementShortLabel,
@@ -252,14 +253,18 @@ function MobileTransactionRow({
     !selectionMode &&
     Boolean(onSettle && onSettleRecurringOccurrence) &&
     canSettleBySwipe(transaction);
-  const swipe = useSwipeToSettle({
-    enabled: canSwipe,
-    onSettle: () => {
-      if (transaction.recordId) onSettle?.([transaction.recordId], true);
-      else if (transaction.recurringRuleId)
-        onSettleRecurringOccurrence?.(transaction.recurringRuleId, transaction.purchaseDate, true);
-    },
-  });
+  // The swipe is invisible until tried, so open expenses also carry a plain "Pagar" button
+  // opening the very same settlement flow; selection mode keeps the row for selecting only.
+  const showPayButton =
+    !selectionMode &&
+    Boolean(onSettle && onSettleRecurringOccurrence) &&
+    canShowMobilePayButton(transaction);
+  function settle() {
+    if (transaction.recordId) onSettle?.([transaction.recordId], true);
+    else if (transaction.recurringRuleId)
+      onSettleRecurringOccurrence?.(transaction.recurringRuleId, transaction.purchaseDate, true);
+  }
+  const swipe = useSwipeToSettle({ enabled: canSwipe, onSettle: settle });
 
   return (
     <li
@@ -434,9 +439,27 @@ function MobileTransactionRow({
             ) : null}
           </span>
         </button>
-        {transaction.dueDate ? (
-          <div className="mt-1 ml-13 text-muted-foreground text-xs">
-            <TransactionDueDate transaction={transaction} />
+        {transaction.dueDate || showPayButton ? (
+          <div className="mt-1 ml-13 flex min-w-0 items-center justify-between gap-3">
+            {transaction.dueDate ? (
+              <div className="min-w-0 text-muted-foreground text-xs">
+                <TransactionDueDate transaction={transaction} />
+              </div>
+            ) : (
+              <span />
+            )}
+            {showPayButton ? (
+              <Button
+                aria-label={`Pagar ${transaction.name}`}
+                className="min-h-11 min-w-20 shrink-0 rounded-full border-brand/40 bg-brand/5 px-4 text-brand-strong hover:bg-brand/10 hover:text-brand-strong"
+                onClick={settle}
+                type="button"
+                variant="outline"
+              >
+                <CircleCheck aria-hidden="true" />
+                Pagar
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>

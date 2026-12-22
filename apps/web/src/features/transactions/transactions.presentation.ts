@@ -767,6 +767,33 @@ export function canSettleBySwipe(
   return transaction.recordId !== null || transaction.recurringRuleId !== null;
 }
 
+/**
+ * Whether the phone list shows its visible "Pagar" button on a row: the same open, regular
+ * expenses a swipe can settle, narrowed to expenses so the button never promises a receipt or a
+ * transfer confirmation. Card purchases settle through the invoice, never from this button.
+ */
+export function canShowMobilePayButton(
+  transaction: Pick<
+    TransactionOutput,
+    | "categoryName"
+    | "isSettled"
+    | "origin"
+    | "paymentMethod"
+    | "recordId"
+    | "recurringRuleId"
+    | "type"
+  >,
+) {
+  return transaction.type === "expense" && canSettleBySwipe(transaction);
+}
+
+/** The mobile "Não pagas" toggle: tapping it again clears the settlement filter entirely. */
+export function toggleUnpaidSettlementFilter(
+  current: TransactionsSearch["settlement"],
+): TransactionsSearch["settlement"] {
+  return current === "unpaid" ? undefined : "unpaid";
+}
+
 /** Short verb shown in the strip a swipe reveals. */
 export function getSwipeSettleLabel(transaction: Pick<TransactionOutput, "type">) {
   return transaction.type === "income"

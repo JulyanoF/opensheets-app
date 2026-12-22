@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftRight, FileUp, ListChecks } from "lucide-react";
+import { ArrowLeftRight, Circle, FileUp, ListChecks } from "lucide-react";
 import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import {
   parseFilterSlugs,
   serializeFilterSlugs,
   type TransactionsSearch,
+  toggleUnpaidSettlementFilter,
 } from "../transactions.presentation";
 import { useTransactionsDialogs } from "../useTransactionsDialogs";
 import { TransactionsActiveFilters } from "./transactions-active-filters";
@@ -202,6 +203,15 @@ export function TransactionsScreen({
     });
   }
 
+  const unpaidOnly = settlementFilter === "unpaid";
+
+  function toggleUnpaidOnly() {
+    onSearchChange({
+      settlement: toggleUnpaidSettlementFilter(settlementFilter),
+      page: undefined,
+    });
+  }
+
   function setBudgetBucketFilter(value: string) {
     onSearchChange({
       budgetBucket: value === "all" ? undefined : (value as TransactionsSearch["budgetBucket"]),
@@ -289,7 +299,7 @@ export function TransactionsScreen({
         {showInlineCreateButtons || allowImport || onExport ? (
           <div
             className={cn(
-              "order-4 col-span-3 flex-wrap items-center gap-2 md:order-1 md:col-span-1 md:flex",
+              "order-5 col-span-3 flex-wrap items-center gap-2 md:order-1 md:col-span-1 md:flex",
               showInlineCreateButtons || (onExport && isMobile !== true) ? "flex" : "hidden",
             )}
           >
@@ -368,6 +378,32 @@ export function TransactionsScreen({
             clearFilters={clearFilters}
             setMultipleFilter={setMultipleFilter}
           />
+          {/* On the phone the settlement filter would otherwise hide inside the filters sheet,
+              so "Não pagas" sits right under the search as a toggle; desktop keeps the sheet. */}
+          {!hiddenFilterSet.has("settlement") ? (
+            <div className="order-4 col-span-3 flex md:hidden">
+              <Button
+                aria-label={
+                  unpaidOnly
+                    ? "Mostrar todos os lançamentos, removendo o filtro de não pagas"
+                    : "Mostrar só lançamentos não pagos"
+                }
+                aria-pressed={unpaidOnly}
+                className={cn(
+                  "min-h-11 rounded-full px-4",
+                  unpaidOnly
+                    ? "border-brand bg-brand/10 text-brand-strong hover:bg-brand/15 hover:text-brand-strong"
+                    : "text-muted-foreground",
+                )}
+                onClick={toggleUnpaidOnly}
+                type="button"
+                variant="outline"
+              >
+                <Circle aria-hidden="true" />
+                Não pagas
+              </Button>
+            </div>
+          ) : null}
         </div>
       </div>
       <TransactionsActiveFilters

@@ -176,9 +176,15 @@ export function createCardsService(
 
   async function summarizeCards(cards: CardRecord[], userId: string, period: string) {
     if (!cards.length) return [];
-    const dueDateRuleVersions = await dueDateRules.listVersions(userId);
     const cardId = cards.length === 1 ? cards[0]?.id : undefined;
-    const [persistedMovements, invoiceStates, invoicePayments, recurringRules] = await Promise.all([
+    const [
+      dueDateRuleVersions,
+      persistedMovements,
+      invoiceStates,
+      invoicePayments,
+      recurringRules,
+    ] = await Promise.all([
+      dueDateRules.listVersions(userId),
       repository.listMovementsByUser(userId, cardId),
       repository.listInvoiceStatesByUser(userId, cardId),
       repository.listInvoicePaymentsByUser(userId, cardId),

@@ -1816,7 +1816,6 @@ export function createTransactionsService(
         ...query,
         categoryIds: await listCategoryFamilyIdsForUser(query.categoryIds, userId),
       };
-    const dueDateVersions = await dueDateRulesReader.listVersions(userId);
     const accountStatement = query.view === "accountStatement";
     const period = query.period ?? getCurrentPeriodInBrazil();
     const periodEnd = query.dateEnd ? toDate(query.dateEnd) : getPeriodEndDate(period);
@@ -1832,58 +1831,66 @@ export function createTransactionsService(
       hasAttachments: query.hasAttachments,
       isDivided: query.isDivided,
     };
-    const [transactions, scheduledRecurringRules, paidBoletoOccurrences, pendingDebtInstallments] =
-      await Promise.all([
-        accountStatement
-          ? listAccountStatementTransactionsForUser(
+    // Independent reads share one Promise.all: in production each query is a
+    // ~125ms round-trip, so sequential awaits stack up as visible latency.
+    const [
+      dueDateVersions,
+      transactions,
+      scheduledRecurringRules,
+      paidBoletoOccurrences,
+      pendingDebtInstallments,
+    ] = await Promise.all([
+      dueDateRulesReader.listVersions(userId),
+      accountStatement
+        ? listAccountStatementTransactionsForUser(
+            userId,
+            period,
+            periodStart,
+            periodEnd,
+            Boolean(query.dateStart || query.dateEnd),
+            persistedFilters,
+          )
+        : query.dateStart || query.dateEnd
+          ? listTransactionsByPurchaseDateRange(
               userId,
-              period,
-              periodStart,
-              periodEnd,
-              Boolean(query.dateStart || query.dateEnd),
+              query.dateStart ? toDate(query.dateStart) : undefined,
+              query.dateEnd ? toDate(query.dateEnd) : undefined,
               persistedFilters,
             )
-          : query.dateStart || query.dateEnd
-            ? listTransactionsByPurchaseDateRange(
+          : query.payables
+            ? listTransactionsByDueDateRange(
                 userId,
-                query.dateStart ? toDate(query.dateStart) : undefined,
-                query.dateEnd ? toDate(query.dateEnd) : undefined,
-                persistedFilters,
+                `${addMonthsToPeriod(period, -13)}-01`,
+                toDateString(getPeriodEndDate(addMonthsToPeriod(period, 13))),
               )
-            : query.payables
-              ? listTransactionsByDueDateRange(
-                  userId,
-                  `${addMonthsToPeriod(period, -13)}-01`,
-                  toDateString(getPeriodEndDate(addMonthsToPeriod(period, 13))),
-                )
-              : listTransactionsByPeriod(userId, period, persistedFilters),
-        listRecurringRulesForPeriod(
-          userId,
-          query.payables ? getPeriodEndDate(addMonthsToPeriod(period, 13)) : periodEnd,
-        ),
-        accountStatement
-          ? listSettledRecurringBoletoOccurrencesByPaymentDateForUser(
-              userId,
-              query.accountIds[0] as string,
-              periodStart,
-              periodEnd,
-            )
-          : Promise.resolve([]),
-        !accountStatement
-          ? pendingDebtInstallmentsReader.listPending(
-              userId,
-              query.dateStart || query.dateEnd
-                ? {
-                    startDueDate: query.dateStart,
-                    endDueDate: query.dateEnd,
-                  }
-                : {
-                    startDueDate: `${period}-01`,
-                    endDueDate: toDateString(getPeriodEndDate(period)),
-                  },
-            )
-          : Promise.resolve([]),
-      ]);
+            : listTransactionsByPeriod(userId, period, persistedFilters),
+      listRecurringRulesForPeriod(
+        userId,
+        query.payables ? getPeriodEndDate(addMonthsToPeriod(period, 13)) : periodEnd,
+      ),
+      accountStatement
+        ? listSettledRecurringBoletoOccurrencesByPaymentDateForUser(
+            userId,
+            query.accountIds[0] as string,
+            periodStart,
+            periodEnd,
+          )
+        : Promise.resolve([]),
+      !accountStatement
+        ? pendingDebtInstallmentsReader.listPending(
+            userId,
+            query.dateStart || query.dateEnd
+              ? {
+                  startDueDate: query.dateStart,
+                  endDueDate: query.dateEnd,
+                }
+              : {
+                  startDueDate: `${period}-01`,
+                  endDueDate: toDateString(getPeriodEndDate(period)),
+                },
+          )
+        : Promise.resolve([]),
+    ]);
     const pendingDebtTransactions = pendingDebtInstallments.length
       ? await (async () => {
           const [owner, paymentsCategory] = await Promise.all([
@@ -2004,13 +2011,16 @@ export function createTransactionsService(
           ).values(),
         ]
       : scheduledOccurrences;
-    const transactionSplits = await listTransactionSplitsForUser(
-      transactions.map((transaction) => transaction.id),
-      userId,
-    );
     const ruleIds = recurringRules.map((rule) => rule.id);
     const seriesIds = [...new Set(recurringRules.map((rule) => rule.seriesId))];
-    const [recurringSplits, recurringOccurrenceStates] = await Promise.all([
+    const transactionIds = transactions.map((transaction) => transaction.id);
+    const [
+      transactionSplits,
+      recurringSplits,
+      recurringOccurrenceStates,
+      transactionsWithAttachments,
+    ] = await Promise.all([
+      listTransactionSplitsForUser(transactionIds, userId),
       listRecurringSplitsForUser(ruleIds, userId),
       listRecurringOccurrencesForUser(
         seriesIds,
@@ -2024,6 +2034,7 @@ export function createTransactionsService(
         query.payables ? getPeriodEndDate(addMonthsToPeriod(period, 13)) : periodEnd,
         userId,
       ),
+      listTransactionIdsWithAttachmentsForUser(transactionIds, userId),
     ]);
     const occurrenceStates = new Map(
       [...recurringOccurrenceStates, ...paidBoletoOccurrences].map((occurrence) => [
@@ -2046,12 +2057,7 @@ export function createTransactionsService(
       ]);
     }
     const attachedTransactions = new Set(
-      (
-        await listTransactionIdsWithAttachmentsForUser(
-          transactions.map((transaction) => transaction.id),
-          userId,
-        )
-      ).map((item) => item.transactionId),
+      transactionsWithAttachments.map((item) => item.transactionId),
     );
     const hydratedTransactions = [
       ...transactions.map(toTransactionOutput),

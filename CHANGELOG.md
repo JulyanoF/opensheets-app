@@ -13,12 +13,21 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes
   próprios. O vínculo é feito pelo operador com `pnpm db:shared-account` (sem endpoint HTTP);
   consulte `docs/shared-account.md`.
+- No celular, despesas em aberto ganham botão **Pagar** direto na listagem de Lançamentos
+  (abre a janelinha de confirmação da baixa, sem precisar abrir detalhes/ações) e um filtro
+  rápido **Não pagas** ao lado da busca, que liga/desliga com um toque.
 
 ### Corrigido
 
-- Na Vercel, cada instância da API passa a usar uma única conexão com o banco e o PostgreSQL
+- Na Vercel, cada instância da API usa no máximo três conexões com o banco e o PostgreSQL
   derruba sessões ociosas no servidor após 30 segundos. Instâncias congeladas entre requisições
-  acumulavam conexões idle até esgotar os slots do banco e derrubar telas como Lançamentos.
+  acumulavam conexões idle até esgotar os slots do banco e derrubar telas como Lançamentos; o
+  teto de três (em vez de uma) evita que as ~34 consultas de uma tela, cada uma com ~125 ms de
+  ida e volta até o banco, sejam executadas uma atrás da outra numa conexão só.
+- Telas como Lançamentos carregam bem mais rápido: a sessão é resolvida pelo cache assinado em
+  cookie por até 5 minutos (operações sensíveis continuam lendo o banco), a resolução da conta
+  compartilhada é deduplicada e cacheada por 30 segundos por instância, e consultas
+  independentes de Lançamentos, Cartões e Contas rodam em paralelo ou fundidas numa só.
 
 ## [0.24.0] - 2026-12-16
 

@@ -210,6 +210,18 @@ export function createAuth(options: { disableSignup?: boolean } = {}) {
       expiresIn: sessionExpiresInDays * 24 * 60 * 60,
       freshAge: PASSKEY_FRESH_SESSION_AGE_SECONDS,
       updateAge: sessionUpdateAgeHours * 60 * 60,
+      // Every API request resolves the session before doing any work, and
+      // production's database is ~125ms of round-trip away from the
+      // function region, so that lookup alone added one RTT to each of
+      // the ~7 requests a screen fires. The signed cookie cache (set by
+      // the auth handler's get-session/sign-in responses) lets the auth
+      // middleware answer from the cookie for 5 minutes; sensitive
+      // operations still bypass it for an authoritative database read,
+      // and a revoked session stops working once the cache expires.
+      cookieCache: {
+        enabled: true,
+        maxAge: 5 * 60,
+      },
     },
     plugins: [
       bearer({ requireSignature: true }),
