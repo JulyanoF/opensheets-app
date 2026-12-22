@@ -16,6 +16,7 @@ import {
 } from "@openmonetis/domain/bank-sync";
 import type {
   BankCardBill,
+  BankCardBillQuery,
   BankSyncCandidate,
   BankSyncMatch,
   ConnectBankSyncInput,
@@ -450,11 +451,10 @@ export function createBankSyncService(
   }
 
   async function status(userId: string) {
-    const [storedConnection, pending, recent, cardExpenses, schedules] = await Promise.all([
+    const [storedConnection, pending, recent, schedules] = await Promise.all([
       repository.getConnection(userId),
       repository.listMatches(userId, ["pending"], 50),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
-      repository.listCardExpenses(userId, 600),
       repository.listIncomeSchedules(userId),
     ]);
     const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
@@ -465,9 +465,41 @@ export function createBankSyncService(
       lastError: connection?.lastError ?? null,
       pending: pending.map(present),
       recent: recent.map(present),
-      cardBills: groupCardBills(cardExpenses),
       incomeSchedules: schedules.map((schedule) => presentSchedule(schedule, toDateString(now()))),
     };
+  }
+
+  /**
+   * The fatura behind one card lançamento (ex.: "Cartão Julyano" de dezembro):
+   * its purchases belong inside that lançamento, not in Integrações. Only a
+   * lançamento that is a card bill gets one, matched by due month and, when
+   * two cards share the month, by total/person/card name — never guessed.
+   */
+  async function cardBill(userId: string, query: BankCardBillQuery) {
+    const isCardBill =
+      normalizeSearch(query.name).includes("cartao") || Boolean(query.cardName?.trim());
+    if (!isCardBill) return { bill: null };
+    const bills = groupCardBills(await repository.listCardExpenses(userId, 600));
+    const targetMonth = (query.dueDate ?? `${query.period}-01`).slice(0, 7);
+    const currentMonth = toDateString(now()).slice(0, 7);
+    let candidates = bills.filter(
+      (bill) =>
+        bill.dueDate?.slice(0, 7) === targetMonth ||
+        // Open fatura without a due date belongs to the current cycle.
+        (bill.dueDate === null && targetMonth >= currentMonth),
+    );
+    if (query.cardName?.trim()) {
+      const named = candidates.filter(
+        (bill) => normalizeSearch(bill.cardName) === normalizeSearch(query.cardName ?? ""),
+      );
+      if (named.length) candidates = named;
+    }
+    if (candidates.length <= 1) return { bill: candidates[0] ?? null };
+    const scored = candidates
+      .map((bill) => ({ bill, score: cardBillScore(bill, query) }))
+      .sort((a, b) => b.score - a.score);
+    const [best, second] = scored;
+    return { bill: best && best.score > 0 && best.score > (second?.score ?? 0) ? best.bill : null };
   }
 
   async function connect(input: ConnectBankSyncInput, userId: string) {
@@ -771,6 +803,7 @@ export function createBankSyncService(
 
   return {
     status,
+    cardBill,
     connect,
     sync,
     options: listOptions,
@@ -816,8 +849,24 @@ function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
       ...bill,
       expenses: bill.expenses.sort((a, b) => b.date.localeCompare(a.date)),
     }))
-    .sort((a, b) => (b.dueDate ?? "").localeCompare(a.dueDate ?? ""))
-    .slice(0, 6);
+    .sort((a, b) => (b.dueDate ?? "").localeCompare(a.dueDate ?? ""));
+}
+
+/** Disambiguates two cards in the same month; placeholder R$ 1 never scores. */
+function cardBillScore(bill: BankCardBill, query: BankCardBillQuery) {
+  let score = 0;
+  if (query.dueDate && bill.dueDate === query.dueDate) score += 2;
+  if (query.amount !== undefined && query.amount > 1.01) {
+    const difference = Math.abs(bill.total - query.amount);
+    if (difference <= 0.01) score += 4;
+    else if (difference <= Math.max(1, query.amount * 0.02)) score += 2;
+  }
+  const card = normalizeSearch(bill.cardName);
+  const tokens = normalizeSearch(`${query.name} ${query.personName ?? ""}`)
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 2 && token !== "cartao");
+  if (tokens.some((token) => card.includes(token))) score += 3;
+  return score;
 }
 
 function publicCandidate(candidate: Candidate): BankSyncCandidate {

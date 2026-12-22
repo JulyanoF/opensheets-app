@@ -1,6 +1,8 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { ok } from "@openmonetis/shared/api";
 import {
+  BankCardBillForTransactionSchema,
+  BankCardBillQuerySchema,
   BankSyncMatchOptionsSchema,
   BankSyncResultSchema,
   BankSyncStatusSchema,
@@ -44,6 +46,17 @@ const resultResponse = {
   },
   ...errors,
 } as const;
+const cardBillResponse = {
+  200: {
+    description: "Card bill purchases for one card lançamento",
+    content: {
+      "application/json": {
+        schema: z.object({ data: BankCardBillForTransactionSchema, error: z.null() }),
+      },
+    },
+  },
+  ...errors,
+} as const;
 const idParams = z.object({ id: z.string().uuid() });
 const optionsResponse = {
   200: {
@@ -63,6 +76,16 @@ export function createBankSyncRoute(service: BankSyncService) {
   route.openapi(
     createRoute({ method: "get", path: "/", tags: ["Bank sync"], responses: statusResponse }),
     async (c) => c.json(ok(await service.status(c.get("userId"))), 200),
+  );
+  route.openapi(
+    createRoute({
+      method: "get",
+      path: "/card-bill",
+      tags: ["Bank sync"],
+      request: { query: BankCardBillQuerySchema },
+      responses: cardBillResponse,
+    }),
+    async (c) => c.json(ok(await service.cardBill(c.get("userId"), c.req.valid("query"))), 200),
   );
   route.openapi(
     createRoute({

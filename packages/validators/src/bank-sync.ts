@@ -59,7 +59,6 @@ export const BankSyncStatusSchema = z.object({
   lastError: z.string().nullable(),
   pending: z.array(BankSyncMatchSchema),
   recent: z.array(BankSyncMatchSchema),
-  cardBills: z.array(BankCardBillSchema),
   incomeSchedules: z.array(
     z.object({
       id: z.string().uuid(),
@@ -74,6 +73,22 @@ export const BankSyncStatusSchema = z.object({
     }),
   ),
 });
+/** The card-bill lançamento the user opened; the API finds its fatura. */
+export const BankCardBillQuerySchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  period: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
+  dueDate: z.iso.date().optional(),
+  amount: z.coerce.number().nonnegative().optional(),
+  personName: z.string().trim().max(160).optional(),
+  cardName: z.string().trim().max(160).optional(),
+});
+export type BankCardBillQuery = z.infer<typeof BankCardBillQuerySchema>;
+
+export const BankCardBillForTransactionSchema = z.object({
+  bill: BankCardBillSchema.nullable(),
+});
+export type BankCardBillForTransaction = z.infer<typeof BankCardBillForTransactionSchema>;
+
 export type BankIncomeSchedule = z.infer<typeof BankSyncStatusSchema>["incomeSchedules"][number];
 export type BankSyncStatus = z.infer<typeof BankSyncStatusSchema>;
 

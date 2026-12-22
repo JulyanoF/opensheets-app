@@ -14,6 +14,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { MoneyValue } from "@/components/money-value";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { TransactionAttachments } from "@/features/attachments/components/transaction-attachments";
+import { TransactionCardBill } from "@/features/bank-sync/components/transaction-card-bill";
 import { BudgetBucketBadge } from "@/features/budget-rule/components/budget-bucket-badge";
 import { CategoryIcon } from "@/features/categories/category-icons";
 import { TransactionTags } from "@/features/tags/components/transaction-tags";
@@ -125,6 +126,8 @@ export function TransactionDetailsContent({
         />
         <DetailRow label="Origem" value={transactionOriginLabels[detail.origin]} />
       </DetailsSection>
+
+      <TransactionCardBill detail={detail} />
 
       <TransactionTags tagIds={detail.tagIds} />
       <DetailsSection icon={<Layers3 />} title="Classificação">

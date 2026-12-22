@@ -24,10 +24,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - Na confirmação de pagamento do banco, além das sugestões e de **Nenhum desses**, dá para
   tocar em **Escolher outro lançamento** e buscar qualquer lançamento existente pelo nome;
   o vínculo escolhido é aprendido para os meses seguintes.
-- Gastos do cartão de crédito: a leitura do banco também lê as contas de cartão (CREDIT) e,
-  em Ajustes → Integrações → Banco conectado, mostra cada fatura com o total e todos os
-  gastos que a compõem (descrição, data, parcela quando houver e compras ainda em aberto).
-  Pagamento da fatura e estornos não entram como gasto.
+- Gastos do cartão de crédito: a leitura do banco também lê as contas de cartão (CREDIT) e
+  os gastos da fatura aparecem dentro do lançamento do cartão (ex.: Cartão Julyano), com o
+  total e todos os gastos que a compõem (descrição, data, parcela quando houver e compras
+  ainda em aberto) — não na tela de Integrações. Pagamento da fatura e estornos não entram
+  como gasto.
 
 - Dias de pagamento (receitas): em Ajustes → Integrações → Banco conectado dá para cadastrar
   quando cada receita cai — dias fixos (ex.: 5 e 20), dia útil do mês (ex.: quinto dia útil) ou

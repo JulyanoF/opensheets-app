@@ -236,48 +236,6 @@ export function BankSyncSettings() {
             ))}
           </div>
         ) : null}
-
-        {status?.cardBills.length ? (
-          <div className="grid gap-3">
-            <h3 className="font-medium text-sm">Gastos do cartão</h3>
-            {status.cardBills.map((bill) => (
-              <div
-                key={`${bill.cardName}-${bill.billKey}`}
-                className="grid min-w-0 gap-2 rounded-lg border p-3"
-              >
-                <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
-                  <p className="font-medium text-sm">
-                    {bill.cardName}
-                    {bill.dueDate
-                      ? ` · fatura vence ${new Date(`${bill.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
-                      : " · fatura atual"}
-                  </p>
-                  <p className="font-medium text-sm">{formatCurrency(bill.total)}</p>
-                </div>
-                <div className="grid min-w-0 gap-1">
-                  {bill.expenses.map((expense) => (
-                    <div
-                      key={expense.id}
-                      className="flex min-w-0 items-baseline justify-between gap-3 text-sm"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">{expense.description}</span>
-                        <span className="text-muted-foreground text-xs">
-                          {new Date(`${expense.date}T12:00:00`).toLocaleDateString("pt-BR")}
-                          {expense.installmentNumber && expense.totalInstallments
-                            ? ` · parcela ${expense.installmentNumber}/${expense.totalInstallments}`
-                            : ""}
-                          {expense.status === "pending" ? " · em aberto" : ""}
-                        </span>
-                      </span>
-                      <span className="shrink-0">{formatCurrency(expense.amount)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
       </div>
     </SettingsSection>
   );

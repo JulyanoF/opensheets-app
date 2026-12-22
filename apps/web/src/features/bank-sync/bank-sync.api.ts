@@ -1,4 +1,6 @@
 import type {
+  BankCardBillForTransaction,
+  BankCardBillQuery,
   BankSyncMatchOptions,
   BankSyncResult,
   BankSyncStatus,
@@ -13,6 +15,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function getBankSyncStatus() {
   return request<BankSyncStatus>("/bank-sync");
+}
+export function getBankCardBill(query: BankCardBillQuery) {
+  const params = new URLSearchParams({ name: query.name, period: query.period });
+  if (query.dueDate) params.set("dueDate", query.dueDate);
+  if (query.amount !== undefined) params.set("amount", String(query.amount));
+  if (query.personName) params.set("personName", query.personName);
+  if (query.cardName) params.set("cardName", query.cardName);
+  return request<BankCardBillForTransaction>(`/bank-sync/card-bill?${params.toString()}`);
 }
 export function connectBankSync(input: ConnectBankSyncInput) {
   return request<BankSyncResult>("/bank-sync/connect", {

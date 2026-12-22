@@ -251,13 +251,36 @@ describe("bank sync service", () => {
     const status = await service.status("user-1");
     assert.equal(status.pending.length, 1);
     assert.equal(status.pending[0]?.candidates.length, 2);
-    // Card purchases group by bill, newest first, with totals and installments.
-    assert.equal(status.cardBills.length, 2);
-    assert.equal(status.cardBills[0]?.dueDate, "2027-01-20");
-    assert.equal(status.cardBills[0]?.expenses[0]?.status, "pending");
-    assert.equal(status.cardBills[1]?.total, 120.5);
-    assert.equal(status.cardBills[1]?.expenses[0]?.installmentNumber, 2);
-    assert.equal(status.cardBills[1]?.expenses[0]?.totalInstallments, 6);
+    // Card purchases live inside the card lançamento, not in Integrações:
+    // status no longer carries bills, and the December card entry gets its
+    // fatura (total, installment), while a non-card entry gets none.
+    assert.ok(!("cardBills" in status));
+    const december = await service.cardBill("user-1", {
+      name: "Cartão Julyano",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 120.5,
+      personName: "Julyano",
+    });
+    assert.equal(december.bill?.dueDate, "2026-12-20");
+    assert.equal(december.bill?.total, 120.5);
+    assert.equal(december.bill?.expenses[0]?.installmentNumber, 2);
+    assert.equal(december.bill?.expenses[0]?.totalInstallments, 6);
+    const january = await service.cardBill("user-1", {
+      name: "Cartão Julyano",
+      period: "2027-01",
+      dueDate: "2027-01-20",
+      amount: 1,
+      personName: "Julyano",
+    });
+    assert.equal(january.bill?.expenses[0]?.status, "pending");
+    const notCard = await service.cardBill("user-1", {
+      name: "Energia",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 120.5,
+    });
+    assert.equal(notCard.bill, null);
 
     const confirmed = await service.confirm(status.pending[0]!.id, ["b"], "user-1");
     assert.equal(confirmed.pending.length, 0);
