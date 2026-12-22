@@ -1,868 +1,235 @@
 <p align="center">
-  <img src="./public/logo_small.png" alt="Opensheets Logo" height="80" />
+  <img src="apps/web/public/images/openmonetis-mark.svg" width="112" alt="Símbolo do OpenMonetis" />
+</p>
+
+<h1 align="center">OpenMonetis</h1>
+
+<p align="center">
+  Gerenciador de finanças pessoais self-hosted, feito para acompanhar sua vida financeira com
+  clareza e manter seus dados sob seu controle.
 </p>
 
 <p align="center">
-  Projeto pessoal de gestão financeira. Self-hosted, manual e open source.
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-Sustainable%20Use%201.0-f97316" alt="Licença Sustainable Use 1.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.24.0-f97316" alt="Versão 0.24.0" /></a>
+  <img src="https://img.shields.io/badge/Docker-self--hosted-2496ED?logo=docker&logoColor=white" alt="Aplicação self-hosted com Docker" />
+  <a href="https://github.com/sponsors/felipegcoutinho"><img src="https://img.shields.io/badge/apoie-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white" alt="Apoie pelo GitHub Sponsors" /></a>
 </p>
-
-> **⚠️ Não há versão online hospedada.** Você precisa clonar o repositório e rodar localmente ou no seu próprio servidor ou computador.
-
-[![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-blue?style=flat-square&logo=postgresql)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-blue?style=flat-square&logo=docker)](https://www.docker.com/)
-
----
 
 <p align="center">
-  <img src="./public/dashboard-preview.png" alt="Dashboard Preview" width="800" />
+  <a href="#instalação-rápida">Instalação</a> ·
+  <a href="docs/production-deployment.md">Produção</a> ·
+  <a href="docs/architecture.md">Arquitetura</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CONTRIBUTING.md">Contribuir</a>
 </p>
 
----
-
-## 📖 Índice
-
-- [Sobre o Projeto](#-sobre-o-projeto)
-- [Features](#-features)
-- [Tech Stack](#-tech-stack)
-- [Início Rápido](#-início-rápido)
-  - [Opção 1: Desenvolvimento Local (Recomendado para Devs)](#opção-1-desenvolvimento-local-recomendado-para-devs)
-  - [Opção 2: Docker Completo (Usuários Finais)](#opção-2-docker-completo-usuários-finais)
-  - [Opção 3: Docker + Banco Remoto](#opção-3-docker--banco-remoto)
-- [Scripts Disponíveis](#-scripts-disponíveis)
-- [Docker - Guia Detalhado](#-docker---guia-detalhado)
-- [Configuração de Variáveis de Ambiente](#-configuração-de-variáveis-de-ambiente)
-- [Banco de Dados](#-banco-de-dados)
-- [Arquitetura](#-arquitetura)
-- [Contribuindo](#-contribuindo)
-
----
-
-## 🎯 Sobre o Projeto
-
-**Opensheets** é um projeto pessoal de gestão financeira que criei para organizar minhas próprias finanças. Cansei de usar planilhas desorganizadas e aplicativos que não fazem exatamente o que preciso, então decidi construir algo do jeito que funciona pra mim.
-
-A ideia é simples: ter um lugar onde consigo ver todas as minhas contas, cartões, gastos e receitas de forma clara. Se isso for útil pra você também, fique à vontade para usar e contribuir.
-
-### ⚠️ Avisos importantes
-
-**1. Não há versão hospedada online**
-
-Este projeto é self-hosted. Você precisa rodar no seu próprio computador ou servidor. Não existe uma versão pública online onde você pode simplesmente criar uma conta.
-
-**2. Não há Open Finance**
-
-Você precisa registrar manualmente suas transações. Se você procura algo que sincroniza automaticamente com seu banco, este projeto não é pra você.
-
-**3. Requer disciplina**
-
-O Opensheets funciona melhor para quem:
-
-- Tem disciplina de registrar os gastos regularmente
-- Quer controle total sobre seus dados
-- Gosta de entender exatamente onde o dinheiro está indo
-- Sabe rodar projetos localmente ou tem vontade de aprender
-
-Se você não se importa em dedicar alguns minutos por dia (ou semana) para manter tudo atualizado, vai funcionar bem. Caso contrário, provavelmente vai abandonar depois de uma semana.
-
-### O que tem aqui
-
-💰 **Controle de contas e transações**
-
-- Registre suas contas bancárias, cartões e dinheiro em espécie
-- Adicione receitas, despesas e transferências entre contas
-- Organize tudo por categorias (moradia, alimentação, transporte, etc.)
-- Veja o saldo atual de cada conta
-
-📊 **Relatórios e gráficos**
-
-- Dashboard com resumo mensal das suas finanças
-- Gráficos de evolução do patrimônio
-- Comparação de gastos por categoria
-- Entenda pra onde seu dinheiro está indo
-
-💳 **Faturas de cartão de crédito**
-
-- Cadastre seus cartões e acompanhe as faturas
-- Veja o que ainda não foi fechado na fatura atual
-- Controle de limites e vencimentos
-
-🎯 **Orçamentos**
-
-- Defina quanto quer gastar por categoria no mês
-- Acompanhe se está dentro do planejado
-
-### Stack técnica
-
-Construído com tecnologias modernas que facilitam o desenvolvimento:
-
-- **Next.js 16** com App Router e Turbopack
-- **TypeScript** em tudo
-- **PostgreSQL 18** como banco de dados
-- **Drizzle ORM** para trabalhar com o banco
-- **Better Auth** para login (email + OAuth)
-- **shadcn/ui** para os componentes da interface
-- **Docker** para facilitar deploy e desenvolvimento
-- **Tailwind CSS** para estilização
-
-O projeto é open source, seus dados ficam no seu controle (pode rodar localmente ou no seu próprio servidor), e você pode customizar o que quiser.
-
----
-
-## ✨ Features
-
-### 🔐 Autenticação
-
-- Better Auth integrado
-- OAuth (Google, GitHub)
-- Email magic links
-- Session management
-- Protected routes via middleware
-
-### 🗄️ Banco de Dados
-
-- PostgreSQL 18 (última versão estável)
-- Drizzle ORM com TypeScript
-- Migrations automáticas
-- Drizzle Studio (UI visual para DB)
-- Suporte para banco local (Docker) ou remoto (Supabase, Neon, etc)
-
-### 🎨 Interface
-
-- shadcn/ui components
-- Tailwind CSS v4
-- Dark mode suportado
-- Animações com Framer Motion
-
-### 🐳 Docker
-
-- Multi-stage build otimizado
-- Health checks para app e banco
-- Volumes persistentes
-- Network isolada
-- Scripts npm facilitados
-
-### 🧪 Desenvolvimento
-
-- Next.js 16 com App Router
-- Turbopack (fast refresh)
-- TypeScript 5.9
-- ESLint + Prettier
-- React 19
-
----
-
-## 🛠️ Tech Stack
-
-### Frontend
-
-- **Framework:** Next.js 16 (App Router)
-- **Linguagem:** TypeScript 5.9
-- **UI Library:** React 19
-- **Styling:** Tailwind CSS v4
-- **Components:** shadcn/ui (Radix UI)
-- **Icons:** Lucide React, Remixicon
-- **Animations:** Framer Motion
-
-### Backend
-
-- **Runtime:** Node.js 22
-- **Database:** PostgreSQL 18
-- **ORM:** Drizzle ORM
-- **Auth:** Better Auth
-- **Email:** Resend
-
-### DevOps
-
-- **Containerization:** Docker + Docker Compose
-- **Package Manager:** pnpm
-- **Build Tool:** Turbopack
-
-### AI Integration (Opcional)
-
-- Anthropic (Claude)
-- OpenAI (GPT)
-- Google Gemini
-- OpenRouter
-
----
-
-## 🚀 Início Rápido
-
-Escolha a opção que melhor se adequa ao seu caso:
-
-| Cenário     | Quando usar                               | Comando principal                      |
-| ----------- | ----------------------------------------- | -------------------------------------- |
-| **Opção 1** | Você vai **desenvolver** e alterar código | `docker compose up db -d` + `pnpm dev` |
-| **Opção 2** | Você só quer **usar** a aplicação         | `pnpm docker:up`                       |
-| **Opção 3** | Você já tem um **banco remoto**           | `docker compose up app --build`        |
-
----
-
-### Opção 1: Desenvolvimento Local (Recomendado para Devs)
-
-Esta é a **melhor opção para desenvolvedores** que vão modificar o código.
-
-#### Pré-requisitos
-
-- Node.js 22+ instalado (se usar nvm, execute `nvm install` ou `nvm use`)
-- pnpm instalado (ou npm/yarn)
-- Docker e Docker Compose instalados
-
-#### Passo a Passo
-
-1. **Clone o repositório**
-
-   ```bash
-   git clone https://github.com/felipegcoutinho/opensheets-app.git
-   cd opensheets-app
-   ```
-
-2. **Instale as dependências**
-
-   ```bash
-   pnpm install
-   ```
-
-3. **Configure as variáveis de ambiente**
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   Edite o `.env` e configure:
-
-   ```env
-   # Banco de dados (usando Docker)
-   DATABASE_URL=postgresql://opensheets:opensheets_dev_password@localhost:5432/opensheets_db
-   DB_PROVIDER=local
-
-   # Better Auth (gere com: openssl rand -base64 32)
-   BETTER_AUTH_SECRET=seu-secret-aqui
-   BETTER_AUTH_URL=http://localhost:3000
-   ```
-
-4. **Suba apenas o PostgreSQL em Docker**
-
-   ```bash
-   docker compose up db -d
-   ```
-
-   Isso sobe **apenas o banco de dados** em container. A aplicação roda localmente.
-
-5. **Ative as extensões necessárias no PostgreSQL**
-
-   ```bash
-   pnpm db:enableExtensions
-   ```
-
-   Ou você pode importar o script diretamente no banco de dados: `scripts/postgres/init.sql`
-
-6. **Execute as migrations**
-
-   ```bash
-   pnpm db:push
-   ```
-
-7. **Inicie o servidor de desenvolvimento**
-
-   ```bash
-   pnpm dev
-   ```
-
-8. **Acesse a aplicação**
-   ```
-   http://localhost:3000
-   ```
-
-#### Por que esta opção?
-
-- ✅ **Hot reload perfeito** - Mudanças no código refletem instantaneamente
-- ✅ **Debugger funciona** - Use breakpoints normalmente
-- ✅ **Menos recursos** - Só o banco roda em Docker
-- ✅ **Drizzle Studio** - Acesse com `pnpm db:studio`
-- ✅ **Melhor DX** - Developer Experience otimizada
-
----
-
-### Opção 2: Docker Completo (Usuários Finais)
-
-Ideal para quem quer apenas **usar a aplicação** sem mexer no código.
-
-#### Pré-requisitos
-
-- Docker e Docker Compose instalados
-
-#### Passo a Passo
-
-1. **Clone o repositório**
-
-   ```bash
-   git clone https://github.com/felipegcoutinho/opensheets-app.git
-   cd opensheets-app
-   ```
-
-2. **Configure as variáveis de ambiente**
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   Edite o `.env`:
-
-   ```env
-   # Use o host "db" (nome do serviço Docker)
-   DATABASE_URL=postgresql://opensheets:opensheets_dev_password@db:5432/opensheets_db
-   DB_PROVIDER=local
-
-   # Better Auth
-   BETTER_AUTH_SECRET=seu-secret-aqui
-   BETTER_AUTH_URL=http://localhost:3000
-   ```
-
-3. **Suba tudo em Docker**
-
-   ```bash
-   pnpm docker:up
-   # ou: docker compose up --build
-   ```
-
-   Isso sobe **aplicação + banco de dados** em containers.
-
-4. **Acesse a aplicação**
-
-   ```
-   http://localhost:3000
-   ```
-
-5. **Para parar**
-   ```bash
-   pnpm docker:down
-   # ou: docker compose down
-   ```
-
-#### Dicas
-
-- Use `pnpm docker:up:detached` para rodar em background
-- Veja logs com `pnpm docker:logs`
-- Reinicie com `pnpm docker:restart`
-
----
-
-### Opção 3: Docker + Banco Remoto
-
-Se você já tem PostgreSQL no **Supabase**, **Neon**, **Railway**, etc.
-
-#### Passo a Passo
-
-1. **Configure o `.env` com banco remoto**
-
-   ```env
-   DATABASE_URL=postgresql://user:password@host.region.provider.com:5432/database?sslmode=require
-   DB_PROVIDER=remote
-
-   BETTER_AUTH_SECRET=seu-secret-aqui
-   BETTER_AUTH_URL=http://localhost:3000
-   ```
-
-2. **Suba apenas a aplicação**
-
-   ```bash
-   docker compose up app --build
-   ```
-
-3. **Acesse a aplicação**
-   ```
-   http://localhost:3000
-   ```
-
----
-
-## 📜 Scripts Disponíveis
-
-### Desenvolvimento
+<p align="center">
+  <img src="apps/web/public/images/dashboard.png" width="1000" alt="Dashboard mensal do OpenMonetis" />
+</p>
+
+## O que você encontra
+
+- contas, cartões, faturas, transações e transferências (avulsas ou recorrentes, com opção de
+  permitir saldo negativo);
+- parcelas com simulação e antecipação, recorrências (de semanal e quinzenal até anual), orçamentos
+  que se repetem todo mês, metas com histórico de aportes, contas a pagar e acompanhamento de
+  **dívidas** com juros e acordo parcelado, com entrada opcional;
+- **regra 50/30/20**, com metas ajustáveis para Essenciais, Desejos e Poupança, classificação dos
+  lançamentos e evolução de 6 meses;
+- visão geral do mês com widgets configuráveis e o painel **Precisa de atenção**, que reúne faturas
+  e contas vencidas ou perto do vencimento, tarefas com prazo, orçamentos estourados e capturas a
+  revisar, do mais urgente para o menos urgente;
+- calendário do mês com vencimentos, faturas e tarefas, busca global com **Ctrl K** e calculadora
+  com histórico;
+- pessoas, divisões, acertos, extratos por e-mail/PDF e gastos compartilhados entre contas;
+- categorias e subcategorias, etiquetas, estabelecimentos com logo, e anotações em forma de nota,
+  lista ou tarefa com prazo, além de anexos quando um storage S3 está configurado;
+- relatórios de evolução por categoria, distribuição financeira, compromissos futuros,
+  parcelamentos e recorrências;
+- importação por planilha (XLSX) ou extrato OFX e caixa de entrada do Companion Android, ambos com
+  **conciliação** contra lançamentos já registrados e regras configuráveis de categorização e pessoa,
+  além da confirmação em lote das capturas que as regras já completaram;
+- modos claro e escuro com múltiplas paletas de temas, um aplicativo instalável pelo navegador,
+  pensado para o celular, e pareamento por QR Code com o aplicativo Android;
+- assistente de IA opcional, com diagnóstico da saúde financeira do mês e chat sobre os seus dados,
+  usando a própria assinatura de Claude, ChatGPT (Codex) ou a conta Google (Antigravity) de cada
+  pessoa.
+
+## Instalação rápida
+
+Tenha Git e Docker com o plugin Compose instalados.
+
+### Linux e macOS
 
 ```bash
-# Servidor de desenvolvimento (com Turbopack)
+curl -fsSL https://github.com/felipegcoutinho/openmonetis-v2/raw/refs/heads/main/install.sh | bash
+```
+
+### Windows
+
+No PowerShell, com o Docker Desktop em execução:
+
+```powershell
+irm https://github.com/felipegcoutinho/openmonetis-v2/raw/refs/heads/main/install.ps1 | iex
+```
+
+Abra [http://localhost:7002](http://localhost:7002) e crie sua conta. Antes de executar um script
+remoto, você pode revisar o [`install.sh`](install.sh) ou o [`install.ps1`](install.ps1).
+
+Os instaladores usam a versão publicada mais recente e fixam a tag do checkout e das imagens. Para
+escolher outra versão publicada, troque `| bash` por `| OPENMONETIS_VERSION=0.12.0 bash` no
+comando acima (no Windows, defina `$env:OPENMONETIS_VERSION` antes). Atualizações seguem o guia de produção
+abaixo. Após criar a primeira conta, configure `DISABLE_SIGNUP=true`
+para fechar novos cadastros por senha e Google, mantendo o login das contas existentes.
+
+Para publicar a aplicação com HTTPS, storage privado e segredos próprios, consulte o
+[`guia de produção`](docs/production-deployment.md).
+
+## Antes de usar
+
+- O OpenMonetis é self-hosted: banco, storage, HTTPS, atualizações e backups são responsabilidade de
+  quem mantém a instalação.
+- Não existe integração com Open Finance. Os dados são inseridos manualmente, por planilha/OFX ou
+  pelo fluxo de revisão do Companion.
+- O único cliente implementado neste monorepo é o web. O Companion e o aplicativo Android são
+  projetos externos que se conectam à sua instância pelos endpoints documentados: o Companion
+  captura notificações para a Caixa de entrada, e o aplicativo é pareado por QR Code em Ajustes.
+- O assistente de IA vem desligado. Quando habilitado, os dados do mês saem da instalação para o
+  fornecedor da assinatura conectada, conforme as permissões que cada pessoa escolhe; veja o
+  [guia do assistente de IA](docs/ai-diagnoses.md).
+- A recuperação da instalação é operacional: preserve o PostgreSQL com `pg_dump`, o bucket de
+  anexos e os segredos da implantação conforme o guia de produção.
+
+## Desenvolvimento
+
+Tenha Node.js 22.12 ou superior, preferencialmente uma versão LTS, Git e Docker com o plugin Compose instalados.
+
+```bash
+git clone https://github.com/felipegcoutinho/openmonetis-v2.git
+cd openmonetis-v2
+
+corepack enable
+corepack prepare pnpm@11.25.0 --activate
+pnpm install --frozen-lockfile
+
+cp .env.example .env
+pnpm docker:db
+pnpm db:migrate
 pnpm dev
+```
 
-# Build de produção
+A aplicação web fica em `http://localhost:7002`, a API em `http://localhost:7001`, o serviço de IA
+opcional em `http://localhost:7003` e o PostgreSQL em `127.0.0.1:7000`.
+
+Para explorar a aplicação com dados, `pnpm db:test-user` cria no banco local o usuário de teste
+`teste@openmonetis.local` (senha `openmonetis-teste`) com seis meses de dados demonstrativos; veja o
+[guia de testes](docs/testing.md).
+
+Comandos de validação:
+
+```bash
+pnpm check
+pnpm test
 pnpm build
-
-# Servidor de produção
-pnpm start
-
-# Linter
-pnpm lint
 ```
 
-### Banco de Dados (Drizzle)
+Os testes de integração com PostgreSQL têm comandos próprios e não fazem parte de `pnpm test`.
+Consulte os cenários e requisitos no [guia de contribuição](CONTRIBUTING.md#testes-de-integração).
 
-```bash
-# Gerar migrations a partir do schema
-pnpm db:generate
+`pnpm lint` executa o Biome e a integração de `@shadcn/lint` via Oxlint no frontend.
+Para executar apenas essa integração, use `pnpm lint:ui`. O plugin está registrado em
+`apps/web/.oxlintrc.json`, inicialmente sem regras visuais ativadas; adicione as regras em
+`rules` conforme a política visual desejada. Consulte as
+[regras disponíveis](https://github.com/shadcn-ui/lint#rules). O tema e os componentes são
+descobertos pelo `apps/web/components.json`. O Biome continua responsável pelas regras gerais.
 
-# Executar migrations
-pnpm db:migrate
+## Arquitetura
 
-# Push schema direto para o banco (dev only)
-pnpm db:push
+O projeto é um monorepo TypeScript API-first. A API é a fonte de verdade, o domínio concentra as
+regras financeiras e o cliente web apenas consulta e apresenta esse estado.
 
-# Abrir Drizzle Studio (UI visual do banco)
-pnpm db:studio
+```text
+TanStack Start -> Hono -> services -> domain
+                              └-----> repositories -> Drizzle -> PostgreSQL
 ```
 
-### Docker
-
-```bash
-# Subir todos os containers (app + banco)
-pnpm docker:up
-
-# Subir em background (detached mode)
-pnpm docker:up:detached
-
-# Parar todos os containers
-pnpm docker:down
-
-# Parar e REMOVER volumes (⚠️ apaga dados do banco!)
-pnpm docker:down:volumes
-
-# Ver logs em tempo real
-pnpm docker:logs
-
-# Logs apenas da aplicação
-pnpm docker:logs:app
-
-# Logs apenas do banco de dados
-pnpm docker:logs:db
-
-# Reiniciar containers
-pnpm docker:restart
-
-# Rebuild completo (força reconstrução)
-pnpm docker:rebuild
-```
-
-### Utilitários
-
-```bash
-# Setup automático de variáveis de ambiente
-pnpm env:setup
-```
-
----
-
-## 🐳 Docker - Guia Detalhado
-
-### Arquitetura Docker
-
-```
-┌─────────────────────────────────────────────────┐
-│              docker-compose.yml                 │
-├─────────────────────────────────────────────────┤
-│                                                 │
-│  ┌──────────────────┐      ┌─────────────────┐ │
-│  │   app            │      │      db         │ │
-│  │   (Next.js 16)   │◄─────┤  (PostgreSQL 18)│ │
-│  │   Port: 3000     │      │  Port: 5432     │ │
-│  │   Node.js 22     │      │  Alpine Linux   │ │
-│  └──────────────────┘      └─────────────────┘ │
-│                                                 │
-│  Network: opensheets_network (bridge)                │
-│  Volume: opensheets_postgres_data (persistent)       │
-│                                                 │
-└─────────────────────────────────────────────────┘
-```
-
-### Multi-Stage Build
-
-O `Dockerfile` usa **3 stages** para otimização:
-
-1. **deps** - Instala dependências
-2. **builder** - Builda a aplicação (Next.js standalone)
-3. **runner** - Imagem final mínima (apenas produção)
-
-**Benefícios:**
-
-- Imagem final **muito menor** (~200MB vs ~1GB)
-- Build cache eficiente
-- Apenas dependências de produção no final
-- Security: roda como usuário não-root
-
-### Health Checks
-
-Ambos os serviços têm health checks:
-
-**PostgreSQL:**
-
-- Comando: `pg_isready`
-- Intervalo: 10s
-- Timeout: 5s
-
-**Next.js App:**
-
-- Endpoint: `http://localhost:3000/api/health`
-- Intervalo: 30s
-- Start period: 40s (aguarda build)
-
-### Volumes e Persistência
-
-```yaml
-volumes:
-  postgres_data:
-    name: opensheets_postgres_data
-    driver: local
-```
-
-- Os dados do PostgreSQL **persistem** entre restarts
-- Para **apagar dados**: `pnpm docker:down:volumes`
-- Para **backup**: `docker compose exec db pg_dump...`
-
-### Network Isolada
-
-```yaml
-networks:
-  opensheets_network:
-    name: opensheets_network
-    driver: bridge
-```
-
-- App e banco se comunicam via network interna
-- Isolamento de segurança
-- DNS automático (app acessa `db:5432`)
-
-### Comandos Docker Avançados
-
-```bash
-# Entrar no container da aplicação
-docker compose exec app sh
-
-# Entrar no container do banco
-docker compose exec db psql -U opensheets -d opensheets_db
-
-# Ver status dos containers
-docker compose ps
-
-# Ver uso de recursos
-docker stats opensheets_app opensheets_postgres
-
-# Backup do banco
-docker compose exec db pg_dump -U opensheets opensheets_db > backup.sql
-
-# Restaurar backup
-docker compose exec -T db psql -U opensheets -d opensheets_db < backup.sql
-
-# Limpar tudo (containers, volumes, images)
-docker compose down -v
-docker system prune -a
-```
-
-### Customizando Portas
-
-No arquivo `.env`:
-
-```env
-# Porta da aplicação (padrão: 3000)
-APP_PORT=3001
-
-# Porta do banco de dados (padrão: 5432)
-DB_PORT=5433
-```
-
----
-
-## 🔐 Configuração de Variáveis de Ambiente
-
-Copie o `.env.example` para `.env` e configure:
-
-### Variáveis Obrigatórias
-
-```env
-# === Database ===
-DATABASE_URL=postgresql://opensheets:opensheets_dev_password@localhost:5432/opensheets_db
-DB_PROVIDER=local  # ou "remote"
-
-# === Better Auth ===
-# Gere com: openssl rand -base64 32
-BETTER_AUTH_SECRET=seu-secret-super-secreto-aqui
-BETTER_AUTH_URL=http://localhost:3000
-```
-
-### Variáveis Opcionais
-
-#### PostgreSQL (customização)
-
-```env
-POSTGRES_USER=opensheets
-POSTGRES_PASSWORD=opensheets_dev_password
-POSTGRES_DB=opensheets_db
-```
-
-#### Portas (customização)
-
-```env
-APP_PORT=3000
-DB_PORT=5432
-```
-
-#### OAuth Providers
-
-```env
-GOOGLE_CLIENT_ID=seu-google-client-id
-GOOGLE_CLIENT_SECRET=seu-google-client-secret
-
-GITHUB_CLIENT_ID=seu-github-client-id
-GITHUB_CLIENT_SECRET=seu-github-client-secret
-```
-
-#### Email (Resend)
-
-```env
-RESEND_API_KEY=re_seu_api_key
-EMAIL_FROM=noreply@seudominio.com
-```
-
-#### AI Providers
-
-```env
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-...
-GOOGLE_GENERATIVE_AI_API_KEY=...
-OPENROUTER_API_KEY=sk-or-...
-```
-
-### Gerando Secrets
-
-```bash
-# BETTER_AUTH_SECRET
-openssl rand -base64 32
-
-# Ou use o script automático
-pnpm env:setup
-```
-
----
-
-## 🗄️ Banco de Dados
-
-### Escolhendo entre Local e Remoto
-
-| Modo       | Quando usar                           | Como configurar                        |
-| ---------- | ------------------------------------- | -------------------------------------- |
-| **Local**  | Desenvolvimento, testes, prototipagem | `DB_PROVIDER=local` + Docker           |
-| **Remoto** | Produção, deploy, banco gerenciado    | `DB_PROVIDER=remote` + URL do provider |
-
-### Drizzle ORM
-
-#### Schema Definition
-
-Os schemas ficam em `/db/schema.ts`:
-
-```typescript
-import { pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
-
-export const users = pgTable("users", {
-  id: serial("id").primaryKey(),
-  email: text("email").notNull().unique(),
-  name: text("name"),
-  createdAt: timestamp("created_at").defaultNow(),
-});
-```
-
-#### Gerando Migrations
-
-```bash
-# Após alterar /db/schema.ts
-pnpm db:generate
-
-# Aplica migrations
-pnpm db:migrate
-
-# Ou push direto (dev only)
-pnpm db:push
-```
-
-#### Drizzle Studio
-
-Interface visual para explorar e editar dados:
-
-```bash
-pnpm db:studio
-```
-
-Abre em: `https://local.drizzle.studio`
-
-### Migrations Automáticas (Docker)
-
-No `docker-compose.yml`, migrations rodam automaticamente:
-
-```yaml
-command:
-  - |
-    echo "📦 Rodando migrations..."
-    pnpm db:push
-
-    echo "✅ Iniciando aplicação..."
-    node server.js
-```
-
-### Backup e Restore
-
-```bash
-# Backup (banco local Docker)
-docker compose exec db pg_dump -U opensheets opensheets_db > backup_$(date +%Y%m%d).sql
-
-# Backup (banco remoto)
-pg_dump $DATABASE_URL > backup.sql
-
-# Restore (Docker)
-docker compose exec -T db psql -U opensheets -d opensheets_db < backup.sql
-
-# Restore (remoto)
-psql $DATABASE_URL < backup.sql
-```
-
----
-
-## 🏗️ Arquitetura
-
-### Estrutura de Pastas
-
-```
-opensheets/
-├── app/                      # Next.js App Router
-│   ├── api/                  # API Routes
-│   │   ├── auth/            # Better Auth endpoints
-│   │   └── health/          # Health check
-│   ├── (dashboard)/         # Protected routes (com auth)
-│   └── layout.tsx           # Root layout
-│
-├── components/              # React Components
-│   ├── ui/                  # shadcn/ui components
-│   └── ...                  # Feature components
-│
-├── lib/                     # Shared utilities
-│   ├── db.ts               # Drizzle client
-│   ├── auth.ts             # Better Auth server
-│   └── auth-client.ts      # Better Auth client
-│
-├── db/                      # Drizzle schema
-│   └── schema.ts           # Database schema
-│
-├── drizzle/                 # Generated migrations
-│   └── migrations/
-│
-├── hooks/                   # Custom React hooks
-├── public/                  # Static assets
-├── scripts/                 # Utility scripts
-│   ├── setup-env.sh        # Env setup automation
-│   └── postgres/init.sql   # PostgreSQL init script
-│
-├── docker/                  # Docker configs
-│   └── postgres/init.sql
-│
-├── Dockerfile              # Production build
-├── docker-compose.yml      # Docker orchestration
-├── next.config.ts          # Next.js config
-├── drizzle.config.ts       # Drizzle ORM config
-├── tailwind.config.ts      # Tailwind config
-└── tsconfig.json           # TypeScript config
-```
-
-### Fluxo de Autenticação
-
-```
-1. Usuário acessa rota protegida
-   ↓
-2. middleware.ts verifica sessão (Better Auth)
-   ↓
-3. Se não autenticado → redirect /auth
-   ↓
-4. Usuário faz login (OAuth ou email)
-   ↓
-5. Better Auth valida e cria sessão
-   ↓
-6. Cookie de sessão é salvo
-   ↓
-7. Usuário acessa rota protegida ✅
-```
-
-### Fluxo de Build (Docker)
-
-```
-1. Stage deps: Instala dependências
-   ↓
-2. Stage builder: Builda Next.js (standalone)
-   ↓
-3. Stage runner: Copia apenas build + deps prod
-   ↓
-4. Container final: ~200MB (otimizado)
-```
-
----
-
-## 🤝 Contribuindo
-
-Contribuições são muito bem-vindas!
-
-### Como contribuir
-
-1. **Fork** o projeto
-2. **Clone** seu fork
-   ```bash
-   git clone https://github.com/seu-usuario/opensheets-app.git
-   ```
-3. **Crie uma branch** para sua feature
-   ```bash
-   git checkout -b feature/minha-feature
-   ```
-4. **Commit** suas mudanças
-   ```bash
-   git commit -m 'feat: adiciona minha feature'
-   ```
-5. **Push** para a branch
-   ```bash
-   git push origin feature/minha-feature
-   ```
-6. Abra um **Pull Request**
-
-### Padrões
-
-- Use **TypeScript**
-- Documente **features novas**
-- Use **commits semânticos** (feat, fix, docs, etc)
-
----
-
-## 📄 Licença
-
-Este projeto é open source e está disponível sob a [Licença MIT](LICENSE).
-
----
-
-## 🙏 Agradecimentos
-
-- [Next.js](https://nextjs.org/)
-- [Better Auth](https://better-auth.com/)
-- [Drizzle ORM](https://orm.drizzle.team/)
-- [shadcn/ui](https://ui.shadcn.com/)
-- [Vercel](https://vercel.com/)
-
----
-
-## 📞 Contato
-
-**Desenvolvido por:** Felipe Coutinho
-**GitHub:** [@felipegcoutinho](https://github.com/felipegcoutinho)
-**Repositório:** [opensheets](https://github.com/felipegcoutinho/opensheets-app)
-
----
-
-<div align="center">
-
-**⭐ Se este projeto foi útil, considere dar uma estrela!**
-
-Desenvolvido com ❤️ para a comunidade open source
-
-</div>
+Stack principal: React, TanStack Start, Hono, Zod, Better Auth, Drizzle e PostgreSQL. Veja os
+detalhes e as convenções no [`guia de arquitetura`](docs/architecture.md).
+
+## Documentação
+
+### Operação, arquitetura e desenvolvimento
+
+- [`docs/production-deployment.md`](docs/production-deployment.md): instalação, atualização,
+  segurança operacional e backups;
+- [`docs/architecture.md`](docs/architecture.md): camadas, decisões e estrutura do monorepo;
+- [`docs/environment-variables.md`](docs/environment-variables.md): configuração dos serviços e integrações;
+- [`docs/testing.md`](docs/testing.md): estratégia de testes, integrações PostgreSQL/S3Mock, E2E e cobertura;
+- [`docs/releases.md`](docs/releases.md): preparação, validação e publicação de versões;
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): fluxo para contribuições.
+
+### Contas, cartões e lançamentos
+
+- [`docs/accounts.md`](docs/accounts.md): contas financeiras, rendimentos, ajustes de saldo, fluxo
+  de caixa e exclusão;
+- [`docs/cards-and-invoices.md`](docs/cards-and-invoices.md): cartões, regras de fechamento,
+  faturas, pagamentos parciais e ajustes;
+- [`docs/transactions.md`](docs/transactions.md): origens de lançamento, estornos, ações em lote,
+  cópias, exportação e importação XLSX/OFX;
+- [`docs/installments.md`](docs/installments.md): parcelamentos, simulações e antecipação de
+  parcelas no cartão;
+- [`docs/recurring-transactions.md`](docs/recurring-transactions.md): séries, versões, ocorrências e ações de recorrência;
+- [`docs/settlements.md`](docs/settlements.md): baixas efetivas, juros e multa, extratos e contas a pagar;
+- [`docs/debts.md`](docs/debts.md): dívidas vencidas, pagamentos e acordos parcelados;
+- [`docs/transfers.md`](docs/transfers.md): transferências entre contas, verificação de saldo e
+  saldo negativo permitido;
+- [`docs/reconciliation.md`](docs/reconciliation.md): conciliação de capturas da Caixa de entrada e
+  importação de extratos;
+- [`docs/due-date-rules.md`](docs/due-date-rules.md): calendário compartilhado, ajustes e exceções de vencimento.
+
+### Planejamento, painel e relatórios
+
+- [`docs/dashboard.md`](docs/dashboard.md): snapshot mensal, widgets configuráveis, fundo colorido
+  do topo, regras contábeis e painel Precisa de atenção;
+- [`docs/calendar.md`](docs/calendar.md): calendário de vencimentos, faturas e tarefas do mês;
+- [`docs/budgets.md`](docs/budgets.md): limites do mês, orçamentos recorrentes e ajustes mensais;
+- [`docs/budget-rule.md`](docs/budget-rule.md): regra 50/30/20, classificação dos lançamentos e
+  metas por pilar;
+- [`docs/goals.md`](docs/goals.md): metas financeiras, vínculo com conta e histórico de aportes;
+- [`docs/notes.md`](docs/notes.md): anotações em texto, listas de verificação, tarefas com prazo e
+  arquivamento;
+- [`docs/commitments.md`](docs/commitments.md): relatório de compromissos futuros;
+- [`docs/financial-distribution.md`](docs/financial-distribution.md): distribuição financeira mensal
+  por categoria e subcategoria;
+- [`docs/category-trends.md`](docs/category-trends.md): evolução mensal por categoria e subcategoria
+  em até 24 meses.
+
+### Pessoas, integrações e aparência
+
+- [`docs/people-and-settlements.md`](docs/people-and-settlements.md): pessoas, divisões e acertos
+  mensais;
+- [`docs/person-connections.md`](docs/person-connections.md): conexões entre pessoas e sincronização
+  de gastos externos;
+- [`docs/person-reports.md`](docs/person-reports.md): extrato mensal de cada pessoa externa;
+- [`docs/inbox-rules.md`](docs/inbox-rules.md): regras de sugestão de categoria e pessoa na Caixa de
+  entrada e confirmação em lote das capturas sugeridas;
+- [`docs/attachments.md`](docs/attachments.md): anexos de lançamentos e anotações com storage S3;
+- [`docs/companion-api.md`](docs/companion-api.md): contrato do Companion;
+- [`docs/mobile-auth.md`](docs/mobile-auth.md): autenticação mobile por sessão Bearer, `/api/v1/*`,
+  pareamento por QR Code e `Idempotency-Key`;
+- [`docs/device-token-secret.md`](docs/device-token-secret.md): geração e rotação do segredo do Companion;
+- [`docs/ai-diagnoses.md`](docs/ai-diagnoses.md): assistente de IA, permissões de dados, serviço
+  `openmonetis-ai` e atualização das CLIs;
+- [`docs/themes.md`](docs/themes.md): modo, temas de cada modo, como adicionar um tema e regras de contraste.
+
+## Apoie o projeto
+
+O OpenMonetis é desenvolvido de forma independente. Se ele é útil para você, considere apoiar pelo
+[GitHub Sponsors](https://github.com/sponsors/felipegcoutinho). O apoio ajuda a manter o
+desenvolvimento e não muda nada no que o aplicativo oferece.
+
+## Licença
+
+O OpenMonetis usa a [Sustainable Use License 1.0](LICENSE). O uso pessoal, não comercial e interno é
+permitido; exploração comercial exige autorização separada do titular.
