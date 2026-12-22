@@ -38,7 +38,11 @@ export const authConfiguration = {
 };
 
 if (Boolean(googleClientId) !== Boolean(googleClientSecret)) {
-  throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured together");
+  // Misconfiguration must not take the whole API down: Google sign-in stays
+  // disabled (googleEnabled is false) until both variables are set.
+  console.error(
+    "[Auth] GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured together; Google sign-in disabled.",
+  );
 }
 
 if (!googleClientId && process.env.NODE_ENV === "development") {
@@ -91,7 +95,7 @@ function getPasskeyOriginConfiguration(url: string) {
     origin.hostname === "localhost" || origin.hostname.endsWith(".localhost");
 
   if (origin.origin !== configuredOrigin) {
-    throw new Error("WEB_URL must contain only the web origin");
+    console.warn("[Auth] WEB_URL should contain only the web origin; using its origin.");
   }
 
   if (origin.protocol !== "https:" && !isLocalhostOrigin) {

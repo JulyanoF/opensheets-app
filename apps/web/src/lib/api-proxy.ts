@@ -29,6 +29,13 @@ export async function proxyApiRequest(request: Request, upstreamPath: string) {
     try { return await dispatchInProcess(request, upstreamPath); }
     catch (error) {
       if (error instanceof ProxyBodyTooLargeError) return Response.json({ error: true, message: "Request body is too large", code: "payload_too_large" }, { status: 413 });
+      console.error("[api-proxy] in-process API failed", error);
+      const message = error instanceof Error ? error.message : "";
+      // Surface configuration errors (missing/invalid env vars) by name so a
+      // broken deployment is diagnosable from the response; never leak values.
+      if (/^[A-Z][A-Z0-9_]+ (is required|must be|uses an unsafe)/.test(message)) {
+        return Response.json({ error: true, message, code: "configuration_error" }, { status: 500 });
+      }
       throw error;
     }
   }

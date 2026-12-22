@@ -502,11 +502,9 @@ const requireDeviceToken = createRequireDeviceToken(
   sharedAccountService.resolveDataOwnerId,
 );
 
-const corsOrigins = parseCsvEnv(getRequiredProductionEnv("CORS_ORIGIN", "http://localhost:7002"));
-
-if (corsOrigins.includes("*")) {
-  throw new Error("CORS_ORIGIN cannot include wildcard origins when credentials are enabled");
-}
+const corsOrigins = parseCsvEnv(
+  getRequiredProductionEnv("CORS_ORIGIN", "http://localhost:7002"),
+).filter((origin) => origin !== "*");
 
 const mutationRateLimitConfig = resolveMutationRateLimitConfig();
 if (!mutationRateLimitConfig.enabled) {
