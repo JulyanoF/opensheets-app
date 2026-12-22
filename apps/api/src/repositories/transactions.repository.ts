@@ -1397,6 +1397,7 @@ export async function settleRecurringOccurrenceForUser(
   amount?: number,
   transferBalance?: RecurringTransferBalanceCheck,
   lateCharge?: LateChargeInput,
+  amendSettledAmount?: boolean,
 ) {
   return settleRecurringTransaction({
     id: recurringRuleId,
@@ -1407,6 +1408,7 @@ export async function settleRecurringOccurrenceForUser(
     accountId,
     amount,
     lateCharge,
+    amendSettledAmount,
     assertTransferBalance: transferBalance
       ? async (transaction, sourceAccountId, transferAmount) => {
           await lockTransferSourceAccounts(transaction, userId, [sourceAccountId]);
@@ -2462,6 +2464,7 @@ export async function settleTransactionsForUser(
   settledAmount?: number,
   accountId?: string,
   lateCharge?: LateChargeInput,
+  amendSettledAmount?: boolean,
 ) {
   if (!ids.length) return [];
   const targetRows = await db
@@ -2477,6 +2480,7 @@ export async function settleTransactionsForUser(
       amount: settledAmount,
       accountId,
       lateCharge,
+      amendSettledAmount,
     });
   if (
     settledAmount !== undefined ||

@@ -13,6 +13,7 @@ import {
   incomeScheduleSplitRatio,
   isCardBillPayment,
   isOwnBankTransfer,
+  isPayrollCredit,
   isThirteenthCredit,
   isVacationCredit,
   neutralOwnTransferIds,
@@ -501,48 +502,117 @@ export function createBankSyncService(
   }
 
   /**
-   * Expected-payday candidates for a credit: schedules filtered by kind
-   * (13º description only links 13º parcels, salary never links a 13º slot),
-   * skipping slots already paid or already created as a lançamento by hand.
+   * Expected-payday candidates for a credit, skipping slots already paid or
+   * already created as a lançamento by hand.
+   *
+   * A payroll credit in a 13º parcel month often carries no "13" in the
+   * statement description at all (just the payroll abbreviation), so in
+   * November/December both kinds compete and the nearest expected date —
+   * with the expected amount breaking ties — decides. On an exact salary
+   * day the salary wins; off that day, inside the parcel window, the 13º
+   * parcel wins. With no 13º schedule registered, that same off-day
+   * payroll credit still creates the 13º income by itself instead of
+   * waiting for manual linking.
    */
   function slotCandidates(
     schedules: IncomeScheduleRecord[],
     creditDate: string,
     description: string,
+    amount: number,
     existing: Candidate[],
     fulfilled: Set<string>,
   ): Candidate[] {
-    const thirteenth = isThirteenthCredit(description);
+    const explicitThirteenth = isThirteenthCredit(description);
+    const payroll = isPayrollCredit(description);
+    const month = Number(creditDate.slice(5, 7));
+    const day = Number(creditDate.slice(8, 10));
+    const parcelWindow = month === 11 || (month === 12 && day <= 20);
+    const all = schedules.map(toSchedule);
+    const hasThirteenthSchedule = all.some((schedule) => schedule.kind === "thirteenth");
+    const kinds =
+      explicitThirteenth || (payroll && parcelWindow && hasThirteenthSchedule) ? null : ["salary"];
     const slots = incomeScheduleSlots(
-      schedules
-        .map(toSchedule)
-        .filter((schedule) =>
-          thirteenth ? schedule.kind === "thirteenth" : schedule.kind === "salary",
-        ),
+      kinds ? all.filter((schedule) => kinds.includes(schedule.kind)) : all,
       creditDate,
+    ).filter(
+      (slot) =>
+        !fulfilled.has(`${slot.name}|${slot.expectedDate}`) &&
+        !existing.some(
+          (candidate) =>
+            candidate.kind === "income" &&
+            normalizeSearch(candidate.name) === normalizeSearch(slot.name) &&
+            (candidate.dueDate ?? candidate.purchaseDate) === slot.expectedDate,
+        ),
     );
-    return slots
-      .filter((slot) => !fulfilled.has(`${slot.name}|${slot.expectedDate}`))
-      .filter(
-        (slot) =>
-          !existing.some(
-            (candidate) =>
-              candidate.kind === "income" &&
-              normalizeSearch(candidate.name) === normalizeSearch(slot.name) &&
-              (candidate.dueDate ?? candidate.purchaseDate) === slot.expectedDate,
-          ),
-      )
-      .map((slot) => ({
-        id: `income-schedule:${slot.scheduleId}:${slot.expectedDate}`,
-        name: slot.name,
-        amount: slot.expectedAmount ?? 0,
-        dueDate: slot.expectedDate,
-        purchaseDate: slot.expectedDate,
-        kind: "income" as const,
-        recordId: null,
-        recurringRuleId: null,
-        scheduleSlot: slot,
-      }));
+    const toCandidate = (slot: IncomeScheduleSlot): Candidate => ({
+      id: `income-schedule:${slot.scheduleId}:${slot.expectedDate}`,
+      name: slot.name,
+      amount: slot.expectedAmount ?? 0,
+      dueDate: slot.expectedDate,
+      purchaseDate: slot.expectedDate,
+      kind: "income" as const,
+      recordId: null,
+      recurringRuleId: null,
+      scheduleSlot: slot,
+    });
+    if (explicitThirteenth) {
+      return slots.filter((slot) => slot.kind === "thirteenth").map(toCandidate);
+    }
+    if (!payroll || isVacationCredit(description)) return slots.map(toCandidate);
+
+    const distance = (slot: IncomeScheduleSlot) =>
+      Math.abs(Math.round((Date.parse(slot.expectedDate) - Date.parse(creditDate)) / 86_400_000));
+    const score = (slot: IncomeScheduleSlot) => {
+      const expected = slot.expectedAmount;
+      const amountPenalty =
+        expected && expected > 0 ? Math.min(20, Math.abs(amount - expected) / expected) * 10 : 0;
+      return distance(slot) + amountPenalty;
+    };
+    const salarySlots = slots.filter((slot) => slot.kind === "salary");
+    const onSalaryDay = salarySlots.some((slot) => slot.expectedDate === creditDate);
+    if (parcelWindow && !onSalaryDay) {
+      const thirteenthSlots = slots.filter((slot) => slot.kind === "thirteenth");
+      if (thirteenthSlots.length) {
+        const best = [...thirteenthSlots].sort((a, b) => score(a) - score(b))[0]!;
+        const bestSalary = [...salarySlots].sort((a, b) => score(a) - score(b))[0];
+        // Only an amount clearly matching the salary installment (and not
+        // the parcel) keeps this as salary; otherwise the parcel wins.
+        if (!bestSalary || score(best) <= score(bestSalary) + 5) return [toCandidate(best)];
+        return [toCandidate(bestSalary)];
+      }
+      if (!hasThirteenthSchedule) {
+        const expectedSalary = salarySlots.find(
+          (slot) => slot.expectedAmount && slot.expectedAmount > 0,
+        )?.expectedAmount;
+        const biggerThanUsual =
+          expectedSalary != null && amount > expectedSalary * incomeScheduleSplitRatio;
+        if (!biggerThanUsual && !fulfilled.has(`13º salário|${creditDate}`)) {
+          return [
+            toCandidate({
+              scheduleId: "thirteenth-inferred",
+              name: "13º salário",
+              kind: "thirteenth",
+              expectedDate: creditDate,
+              expectedAmount: null,
+              personId: salarySlots[0]?.personId ?? null,
+            }),
+          ];
+        }
+      }
+    }
+    if (!salarySlots.length) return slots.map(toCandidate);
+    // Nearest salary payday only: the neighbouring installment in the
+    // window must not turn a clear payroll credit into a manual choice.
+    // A bigger-than-usual credit keeps both slots for the split offer.
+    const biggerThanUsual = salarySlots.some(
+      (slot) =>
+        slot.expectedAmount != null &&
+        slot.expectedAmount > 0 &&
+        amount > slot.expectedAmount * incomeScheduleSplitRatio,
+    );
+    if (biggerThanUsual) return salarySlots.map(toCandidate);
+    const best = [...salarySlots].sort((a, b) => score(a) - score(b))[0]!;
+    return [toCandidate(best)];
   }
 
   /** Description keys the user named themselves; next occurrences auto-create. */
@@ -803,6 +873,14 @@ export function createBankSyncService(
           .map((match) => match.externalId),
       );
       for (const externalId of pendingBillPaymentIds) known.delete(externalId);
+      // A pending payroll credit in a 13º parcel month is likewise
+      // re-decided on every reading, so it links by itself on the next
+      // opening instead of waiting for a manual month re-read.
+      for (const match of pendingBefore) {
+        if (match.direction !== "credit" || !isPayrollCredit(match.description)) continue;
+        const monthNumber = Number(toDateString(match.date).slice(5, 7));
+        if (monthNumber === 11 || monthNumber === 12) known.delete(match.externalId);
+      }
       const fresh = debits.filter((debit) => !known.has(debit.externalId));
       const candidates = fresh.length ? await transactions.listUnpaid(userId, month) : [];
       const schedules = fresh.length ? await repository.listIncomeSchedules(userId) : [];
@@ -829,7 +907,14 @@ export function createBankSyncService(
         }
         const slots =
           debit.direction === "credit"
-            ? slotCandidates(schedules, debit.date, debit.description, candidates, fulfilled)
+            ? slotCandidates(
+                schedules,
+                debit.date,
+                debit.description,
+                debit.amount,
+                candidates,
+                fulfilled,
+              )
             : [];
         const available = [...candidates, ...slots].filter(
           (candidate) => !reserved.has(candidate.id),
@@ -873,9 +958,8 @@ export function createBankSyncService(
           decision.automatic &&
           decision.suggested?.scheduleSlot &&
           decision.reason !== "learned" &&
-          !/salario|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|ferias|13|decimo/.test(
-            normalizeSearch(debit.description),
-          )
+          !isPayrollCredit(debit.description) &&
+          !/pagamento|adiantamento|ferias|13|decimo/.test(normalizeSearch(debit.description))
         ) {
           decision = { ...decision, automatic: false, suggested: null, status: "multiple" };
         }
@@ -989,6 +1073,7 @@ export function createBankSyncService(
             await repository.listIncomeSchedules(userId),
             toDateString(match.date),
             match.description,
+            Math.abs(Number(match.amount)),
             existing,
             await fulfilledSlotKeys(userId),
           )
@@ -1069,6 +1154,7 @@ export function createBankSyncService(
                 await repository.listIncomeSchedules(userId),
                 date,
                 match.description,
+                Math.abs(Number(match.amount)),
                 existing,
                 await fulfilledSlotKeys(userId),
               )
@@ -1130,6 +1216,7 @@ export function createBankSyncService(
             await repository.listIncomeSchedules(userId),
             toDateString(match.date),
             match.description,
+            Math.abs(Number(match.amount)),
             existing,
             await fulfilledSlotKeys(userId),
           )

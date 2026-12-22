@@ -16,6 +16,8 @@ export const BankSyncCandidateSchema = z.object({
   dueDate: z.string().nullable(),
   purchaseDate: z.string(),
   kind: z.enum(["expense", "invoice", "transfer", "income"]).optional(),
+  /** Sum already paid toward a card bill entry, when known. */
+  settledAmount: z.number().nullable().optional(),
 });
 export type BankSyncCandidate = z.infer<typeof BankSyncCandidateSchema>;
 
@@ -145,7 +147,7 @@ export type BankSyncMatchOptions = z.infer<typeof BankSyncMatchOptionsSchema>;
 export const ConfirmBankSyncMatchInputSchema = z
   .object({
     candidateId: z.string().min(1).max(300).optional(),
-    /** Split one credit across two expected paydays (férias adiantadas). */
+    /** Split one credit across two expected paydays (advanced vacation pay). */
     candidateIds: z.array(z.string().min(1).max(300)).min(1).max(4).optional(),
     splitAmounts: z.array(z.number().positive().multipleOf(0.01)).max(4).optional(),
   })

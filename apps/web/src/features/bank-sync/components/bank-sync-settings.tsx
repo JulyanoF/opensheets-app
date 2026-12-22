@@ -382,6 +382,9 @@ function PendingMatch({
                 >
                   <span>
                     {option.name} — {formatCurrency(option.amount)}
+                    {option.settledAmount != null
+                      ? ` · já pago ${formatCurrency(option.settledAmount)}`
+                      : ""}
                     {option.dueDate
                       ? ` · vence ${new Date(`${option.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
                       : ""}

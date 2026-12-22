@@ -811,6 +811,102 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     assert.equal(settledAmounts[0]?.id, "income-schedule:sched-13:2026-12-20");
   });
 
+  it("abbreviated payroll credit in December links the 13º parcel by itself", async () => {
+    const { service, settledAmounts } = setup({
+      schedules: [
+        salarySchedule,
+        {
+          ...salarySchedule,
+          id: "sched-13",
+          name: "13º João",
+          kind: "thirteenth",
+          days: [20],
+          months: [11, 12],
+          expectedAmount: "1500.00",
+        },
+      ],
+      debits: [
+        {
+          externalId: "ted-sal-1",
+          description: "TED C SAL P/ C CORRENTE",
+          amount: 1480,
+          date: "2026-12-15",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.equal(settledAmounts[0]?.id, "income-schedule:sched-13:2026-12-20");
+  });
+
+  it("abbreviated payroll credit creates the 13º income with no 13º schedule", async () => {
+    const { service, settledAmounts } = setup({
+      schedules: [salarySchedule],
+      debits: [
+        {
+          externalId: "ted-sal-2",
+          description: "TED C SAL P/ C CORRENTE",
+          amount: 1480,
+          date: "2026-12-15",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.equal(settledAmounts[0]?.id, "income-schedule:thirteenth-inferred:2026-12-15");
+    const status = await service.status("user-1");
+    assert.equal(status.recent[0]?.matchedName, "13º salário · 2026-12-15");
+  });
+
+  it("pending December payroll credit re-links on the next reading, no manual month", async () => {
+    const { service, settledAmounts } = setup({
+      schedules: [salarySchedule],
+      seedMatches: [
+        {
+          id: "match-pending",
+          userId: "user-1",
+          externalId: "ted-sal-3",
+          description: "TED C SAL P/ C CORRENTE",
+          amount: "1480.00",
+          date: new Date("2026-12-15T12:00:00.000Z"),
+          status: "pending",
+          direction: "credit",
+          sourceBank: null,
+          candidates: [],
+          matchedName: null,
+        } as never,
+      ],
+      debits: [
+        {
+          externalId: "ted-sal-3",
+          description: "TED C SAL P/ C CORRENTE",
+          amount: 1480,
+          date: "2026-12-15",
+          direction: "credit",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.equal(settledAmounts.length, 1);
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 0);
+  });
+
   it("random pix recebido does not auto-settle an expected payday", async () => {
     const { service } = setup({
       schedules: [salarySchedule],

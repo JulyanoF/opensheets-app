@@ -3058,6 +3058,7 @@ export function createTransactionsService(
     settledAmount?: number,
     settlementAccountId?: string,
     lateCharge?: LateChargeInput,
+    amendSettledAmount?: boolean,
   ) {
     if (settlementAccountId) {
       const account = await findAccountByIdForUser(settlementAccountId, userId);
@@ -3097,6 +3098,7 @@ export function createTransactionsService(
         settledAmount,
         settlementAccountId,
         lateCharge,
+        amendSettledAmount,
       ),
     );
     if (settled.length !== new Set(ids).size)
@@ -3113,6 +3115,7 @@ export function createTransactionsService(
     settledAmount?: number,
     settlementAccountId?: string,
     lateCharge?: LateChargeInput,
+    amendSettledAmount?: boolean,
   ) {
     if (settlementAccountId) {
       const account = await findAccountByIdForUser(settlementAccountId, userId);
@@ -3162,6 +3165,7 @@ export function createTransactionsService(
         settledAmount,
         transferBalance,
         lateCharge,
+        amendSettledAmount,
       ),
     );
     if (!occurrence) throw notFound("Recurring rule not found", "RECURRING_RULE_NOT_FOUND");

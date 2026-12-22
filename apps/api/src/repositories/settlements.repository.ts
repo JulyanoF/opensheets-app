@@ -51,6 +51,8 @@ export async function settlePersistedTransactions(input: {
   amount?: number;
   accountId?: string;
   lateCharge?: LateChargeInput;
+  /** Amend an already-settled amount (accumulating card bill payments). */
+  amendSettledAmount?: boolean;
 }) {
   return db.transaction(async (tx) => {
     const dueDateVersions = await tx
@@ -85,13 +87,18 @@ export async function settlePersistedTransactions(input: {
     }
     for (const row of rows) {
       if (!input.isSettled && row.isSettled !== true) continue;
-      // A bill baixado before the bank was connected has no real amount yet:
+      // A bill settled before the bank was connected has no real amount yet:
       // confirming again with the bank amount amends that settlement instead
-      // of failing (bank-sync December/November re-read).
+      // of failing. Accumulating card bill payments amend explicitly.
       if (
         input.isSettled &&
         row.isSettled === true &&
-        !(row.settledAmount == null && input.amount !== undefined)
+        !(
+          input.amount !== undefined &&
+          (row.settledAmount == null ||
+            (input.amendSettledAmount &&
+              Math.abs(Math.abs(Number(row.settledAmount)) - Math.abs(input.amount)) >= 0.005))
+        )
       )
         throw new SettlementError("SETTLEMENT_ALREADY_CONFIRMED");
       const [lastConfirm] = !input.isSettled
@@ -255,6 +262,8 @@ export async function settleRecurringTransaction(input: {
   amount?: number;
   accountId?: string;
   lateCharge?: LateChargeInput;
+  /** Amend an already-settled amount (accumulating card bill payments). */
+  amendSettledAmount?: boolean;
   /**
    * Required to confirm a transfer occurrence: locks the source account and fails when it cannot
    * cover the amount, inside the same database transaction.
@@ -319,7 +328,12 @@ export async function settleRecurringTransaction(input: {
     if (
       input.isSettled &&
       previous?.isSettled &&
-      !(previous.settledAmount == null && input.amount !== undefined)
+      !(
+        input.amount !== undefined &&
+        (previous.settledAmount == null ||
+          (input.amendSettledAmount &&
+            Math.abs(Math.abs(Number(previous.settledAmount)) - Math.abs(input.amount)) >= 0.005))
+      )
     )
       throw new SettlementError("SETTLEMENT_ALREADY_CONFIRMED");
     if (input.isSettled && rule.type === "transfer") {

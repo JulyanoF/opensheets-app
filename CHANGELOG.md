@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Crédito de folha abreviado no extrato (descrição só com a abreviação de salário, sem
+  mencionar 13º) em novembro/dezembro, fora do dia de salário, vincula sozinho à parcela
+  do 13º — usando o dia de pagamento de 13º cadastrado quando existe, ou criando a
+  receita de 13º quando não existe. Pendência antiga desse tipo é reavaliada na próxima
+  leitura, sem precisar reprocessar o mês manualmente.
 - Lançamento baixado pelo extrato fica vinculado à conta financeira do banco de origem:
   a conta existente é encontrada pelo nome da instituição e, se ainda não existir, é
   criada automaticamente na primeira movimentação daquele banco. Vale para baixa

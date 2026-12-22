@@ -6,8 +6,8 @@ export type BankSyncMatchStatus = (typeof bankSyncMatchStatuses)[number];
 export const bankSyncToleranceDays = 10;
 /**
  * Bills are often paid as soon as the boleto arrives, weeks before the due
- * date (Conta de luz due on the 20th, paid on the 28th of the previous month = 22
- * days early). Early payments get a wider window, used only when nothing
+ * date (a utility bill due on the 20th, paid on the 28th of the previous month
+ * = 22 days early). Early payments get a wider window, used only when nothing
  * matches inside the normal tolerance, so a neighbouring month's entry of
  * the same bill never steals the match.
  */
@@ -30,6 +30,8 @@ export type BankSyncMatchCandidate = {
   /** Already marked paid in the app but without the real bank amount yet. */
   alreadySettled?: boolean;
   settledDate?: string | null;
+  /** Sum already paid toward this entry, when the bank amount is known. */
+  settledAmount?: number | null;
 };
 
 export type BankSyncDecision<T extends BankSyncMatchCandidate> = {
@@ -132,7 +134,7 @@ export function incomeScheduleExpectedDates(
 
 /**
  * Slots a credit on `creditDate` could pay: up to 10 days late, or paid early
- * (férias adianta o pagamento) up to 45 days before the expected date, so the
+ * (vacation pay is advanced) up to 45 days before the expected date, so the
  * next two paydays are both offered for splitting one bigger credit.
  */
 export function incomeScheduleSlots(
@@ -159,11 +161,33 @@ export function incomeScheduleSlots(
 }
 
 const invoicePattern = /fatura|cartao|cartão|credito|crédito/;
+const cardBillPaymentPattern =
+  /(pagamento|pagto|pago|adiantamento|antecipacao|antecipação)[^a-z0-9]{0,24}(de )?(fatura|cartao|cartão)|fatura[^a-z0-9]{0,24}(paga|pagamento)|pagamento[^a-z0-9]{0,24}cartao de credito/;
+
+/**
+ * Explicit credit-card bill payment in a bank statement. It is not a new
+ * expense: the card lançamento already represents the bill, and a payment
+ * may be partial or an advance toward the still-open bill. The credit leg
+ * on the receiving account is likewise neutral, never income.
+ */
+export function isCardBillPayment(description: string) {
+  return cardBillPaymentPattern.test(normalize(description));
+}
 const transferPattern = /transfer|pix|caixa|debito automatico|débito automático|apartamento/;
+const payrollPattern =
+  /salario|\bsal\b|provento|remuneracao|ordenado|vencimento|folha de pagamento|pagamento salarial/;
 const incomePattern =
-  /salario|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|credito em conta|ted recebida|pix recebido/;
+  /salario|\bsal\b|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|credito em conta|ted recebida|pix recebido/;
 const thirteenthPattern = /13|decimo terceiro|gratificacao natalina/;
 const vacationPattern = /ferias|adiantamento/;
+
+/**
+ * Payroll credit, including the abbreviations banks use in statements
+ * (for example, a TED whose description only carries "SAL").
+ */
+export function isPayrollCredit(description: string) {
+  return payrollPattern.test(normalize(description));
+}
 
 /** Credit description says it is the 13º (two parcels at year end). */
 export function isThirteenthCredit(description: string) {
@@ -334,7 +358,7 @@ function dayDistance(a: string, b: string) {
  * due/purchase date is the reference.
  */
 function candidateDistance(candidate: BankSyncMatchCandidate, date: string) {
-  if (candidate.alreadySettled && candidate.settledDate)
+  if (candidate.alreadySettled && candidate.settledDate && candidate.settledAmount == null)
     return dayDistance(candidate.settledDate, date);
   return dayDistance(candidate.dueDate ?? candidate.purchaseDate, date);
 }
@@ -342,7 +366,7 @@ function candidateDistance(candidate: BankSyncMatchCandidate, date: string) {
 /** Signed distance: positive when the bank movement is before the reference date. */
 function candidateDaysEarly(candidate: BankSyncMatchCandidate, date: string) {
   const reference =
-    candidate.alreadySettled && candidate.settledDate
+    candidate.alreadySettled && candidate.settledDate && candidate.settledAmount == null
       ? candidate.settledDate
       : (candidate.dueDate ?? candidate.purchaseDate);
   return Math.round((Date.parse(reference) - Date.parse(date)) / 86_400_000);
@@ -360,18 +384,99 @@ function inWindowCandidates<T extends BankSyncMatchCandidate>(
 }
 
 export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
-  target: { amount: number; date: string; description: string; direction?: BankSyncDirection },
+  target: {
+    amount: number;
+    date: string;
+    description: string;
+    direction?: BankSyncDirection;
+    sourceBank?: string | null;
+  },
   candidates: readonly T[],
   learnedTargetName?: string | null,
 ): BankSyncDecision<T> {
   const direction = target.direction ?? "debit";
-  const pool = candidates.filter((candidate) =>
-    direction === "credit" ? candidate.kind === "income" : candidate.kind !== "income",
-  );
+  const billPayment = direction === "debit" && isCardBillPayment(target.description);
+  const pool = candidates.filter((candidate) => {
+    if (direction === "credit") return candidate.kind === "income";
+    if (candidate.kind === "income") return false;
+    // An entry already settled with a known bank amount is only eligible
+    // again for another payment toward the same card bill (partial/advance);
+    // it must never compete for ordinary expenses.
+    if (candidate.alreadySettled && candidate.settledAmount != null)
+      return billPayment && candidate.kind === "invoice";
+    return true;
+  });
+  if (billPayment) return decideCardBillPayment(target, pool, learnedTargetName);
   const primary = decideInWindow(target, pool, learnedTargetName, bankSyncToleranceDays);
   if (primary.status !== "none") return primary;
   // Nothing close: the bill may have been paid weeks before its due date.
   return decideInWindow(target, pool, learnedTargetName, bankSyncEarlyToleranceDays);
+}
+
+/**
+ * Card bill payment (full, partial or advance while the bill is still open):
+ * link it to the card lançamento instead of creating another expense.
+ * Occurrence choice follows the due date: a late unpaid bill wins over the
+ * next cycle, an advance after the previous due date goes to the next
+ * cycle, and a further payment before the due date accumulates on the same
+ * bill. Distinct cards are only chosen automatically when a learned link,
+ * an institution token or the exact expected amount identifies one.
+ */
+function decideCardBillPayment<T extends BankSyncMatchCandidate>(
+  target: { amount: number; date: string; description: string; sourceBank?: string | null },
+  pool: readonly T[],
+  learnedTargetName?: string | null,
+): BankSyncDecision<T> {
+  const invoices = pool.filter(
+    (candidate) => candidate.kind === "invoice" || invoicePattern.test(normalize(candidate.name)),
+  );
+  const eligible = invoices.filter((candidate) => {
+    const daysEarly = candidateDaysEarly(candidate, target.date);
+    // Advance payments can land early in the cycle; late payment tolerance
+    // stays the normal one so an old settled bill is never topped up.
+    return daysEarly <= 45 && daysEarly >= -bankSyncToleranceDays;
+  });
+  if (!eligible.length) return decision("none", false, null, [], "none");
+
+  const due = (candidate: T) => candidate.dueDate ?? candidate.purchaseDate;
+  const rank = (candidate: T) => {
+    const settledWithAmount = candidate.alreadySettled && candidate.settledAmount != null;
+    if (due(candidate) < target.date && !settledWithAmount) return 0; // late, still unpaid
+    if (due(candidate) >= target.date) return 1; // current or next cycle
+    return 2; // previous cycle already paid: an advance belongs to the next
+  };
+  const bestRank = Math.min(...eligible.map(rank));
+  let options = eligible.filter((candidate) => rank(candidate) === bestRank);
+
+  if (learnedTargetName) {
+    const learned = options.filter(
+      (candidate) => normalize(candidate.name) === normalize(learnedTargetName),
+    );
+    if (learned.length) options = learned;
+  }
+  const identityTokens = new Set(nameTokens(`${target.description} ${target.sourceBank ?? ""}`));
+  const identified = options.filter((candidate) =>
+    nameTokens(candidate.name)
+      .filter((token) => !["cartao", "fatura", "banco", "credito"].includes(token))
+      .some((token) => identityTokens.has(token)),
+  );
+  if (identified.length && identified.length < options.length) options = identified;
+  const exact = options.filter(
+    (candidate) =>
+      Math.abs(candidate.amount) > 1 &&
+      candidate.settledAmount == null &&
+      Math.abs(Math.abs(candidate.amount) - target.amount) < 0.005,
+  );
+  if (exact.length && exact.length < options.length) options = exact;
+
+  const names = new Set(options.map((candidate) => normalize(candidate.name)));
+  const sorted = [...options].sort(
+    (a, b) =>
+      due(a).localeCompare(due(b)) ||
+      candidateDistance(a, target.date) - candidateDistance(b, target.date),
+  );
+  if (names.size > 1) return decision("multiple", false, null, sorted.slice(0, 5), "ambiguous");
+  return decision("single", true, sorted[0], sorted, "invoice");
 }
 
 function decideInWindow<T extends BankSyncMatchCandidate>(
@@ -406,7 +511,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
   // It only settles alone when the amount is plausible for that lançamento:
   // A generic learned description must not auto-settle an entry when the
   // amount is implausible for it.
-  // Variable bills identified in the description (Conta de luz) may swing more;
+  // Variable bills identified in the description may swing more;
   // placeholder/invoice amounts are dynamic by design. Otherwise the
   // learned entry is offered for confirmation instead of guessed.
   if (learnedTargetName) {
@@ -429,7 +534,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     if (learned.length > 1) return decision("multiple", false, null, learned, "ambiguous");
   }
 
-  // Income (salário em dias fixos em um banco, outro banco da parceira): amount is
+  // Income (salary on fixed days): amount is
   // approximate and may be a placeholder (0/0,01/1) in the lançamento, so a
   // single open income in the window with a salary-like description settles
   // with the real amount; more than one asks the user to confirm the link.
@@ -446,7 +551,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     return decision("none", false, null, [], "none");
   }
 
-  // Placeholder amount (cartão/outras contas lançados com 0, 0,01 ou 1 real):
+  // Placeholder amount (card/other bills entered as 0, 0.01 or 1):
   // the real amount comes from the bank; description must identify it.
   const placeholders = inWindow.filter(
     (candidate) =>
@@ -503,7 +608,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     return decision("multiple", false, null, ranked, "ambiguous");
   }
 
-  // Approximate amount (Conta de luz e afins): needs description support to settle alone.
+  // Approximate amount (variable utility bills and similar): needs description support to settle alone.
   const supported = approximate.filter(
     (candidate) => getDescriptionSimilarity(target.description, candidate.name) > 0,
   );

@@ -219,7 +219,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
       {
         amount: 1847.32,
         date: "2026-12-20",
-        description: "PAGAMENTO FATURA CARTAO BARBARA",
+        description: "PAGAMENTO FATURA CARTAO MARIA",
         direction: "debit",
       },
       [
@@ -249,7 +249,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
 describe("decideBankSyncMatch already baixado", () => {
   it("updates real amount when baixado on the bank debit day", () => {
     const d = decideBankSyncMatch(
-      { amount: 38, date: "2026-12-16", description: "PAGTO ELETRON COBRANCA VIA NEXT" },
+      { amount: 38, date: "2026-12-16", description: "PAGTO ELETRON COBRANCA VIA BANCO" },
       [
         {
           ...candidate("tel", "Telefonia", 38, "expense", "2026-12-20"),
@@ -262,12 +262,12 @@ describe("decideBankSyncMatch already baixado", () => {
     assert.equal(d.suggested?.id, "tel");
   });
 
-  it("placeholder card invoices ask which card (his vs Maria)", () => {
+  it("placeholder card invoices ask which card", () => {
     const d = decideBankSyncMatch(
       { amount: 400, date: "2026-12-15", description: "Pagamento de fatura" },
       [
         {
-          ...candidate("barbara", "Cartão Maria", 1, "invoice", "2026-12-20"),
+          ...candidate("maria", "Cartão Maria", 1, "invoice", "2026-12-20"),
           alreadySettled: true,
           settledDate: "2026-12-21",
         },
@@ -341,6 +341,88 @@ describe("decideBankSyncMatch already baixado", () => {
     );
     assert.equal(d.automatic, true);
     assert.equal(d.suggested?.id, "aluguel-dez");
+  });
+});
+
+describe("card bill payments (partial and advance)", () => {
+  const invoice = (id: string, dueDate: string, extra: Record<string, unknown> = {}) => ({
+    ...candidate(id, "Cartão principal", 1, "invoice", dueDate),
+    ...extra,
+  });
+
+  it("advance after the previous due date goes to the next cycle, not a new expense", () => {
+    const d = decideBankSyncMatch(
+      { amount: 300, date: "2026-12-22", description: "Pagamento de fatura (Banco Alfa)" },
+      [
+        invoice("dec", "2026-12-20", {
+          alreadySettled: true,
+          settledDate: "2026-12-15",
+          settledAmount: 900,
+        }),
+        invoice("jan", "2027-01-20"),
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "jan");
+    assert.equal(d.reason, "invoice");
+  });
+
+  it("a further payment before the due date accumulates on the same bill", () => {
+    const d = decideBankSyncMatch(
+      { amount: 250, date: "2026-12-18", description: "Pagamento de fatura" },
+      [
+        invoice("dec", "2026-12-20", {
+          alreadySettled: true,
+          settledDate: "2026-12-10",
+          settledAmount: 400,
+        }),
+        invoice("jan", "2027-01-20"),
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "dec");
+  });
+
+  it("late unpaid bill wins over the next cycle", () => {
+    const d = decideBankSyncMatch(
+      { amount: 900, date: "2026-12-22", description: "Pagamento de fatura" },
+      [invoice("dec", "2026-12-20"), invoice("jan", "2027-01-20")],
+    );
+    assert.equal(d.suggested?.id, "dec");
+  });
+
+  it("distinct cards ask unless the institution identifies one", () => {
+    const candidates = [
+      candidate("a", "Cartão Banco Alfa", 1, "invoice", "2026-12-20"),
+      candidate("b", "Cartão Banco Beta", 1, "invoice", "2026-12-20"),
+    ];
+    const ambiguous = decideBankSyncMatch(
+      { amount: 300, date: "2026-12-15", description: "Pagamento de fatura" },
+      candidates,
+    );
+    assert.equal(ambiguous.automatic, false);
+    const identified = decideBankSyncMatch(
+      {
+        amount: 300,
+        date: "2026-12-15",
+        description: "Pagamento de fatura",
+        sourceBank: "Banco Beta",
+      },
+      candidates,
+    );
+    assert.equal(identified.automatic, true);
+    assert.equal(identified.suggested?.id, "b");
+  });
+
+  it("settled bill never competes for an ordinary expense", () => {
+    const d = decideBankSyncMatch({ amount: 900, date: "2026-12-22", description: "MERCADO" }, [
+      invoice("dec", "2026-12-20", {
+        alreadySettled: true,
+        settledDate: "2026-12-15",
+        settledAmount: 900,
+      }),
+    ]);
+    assert.equal(d.status, "none");
   });
 });
 
