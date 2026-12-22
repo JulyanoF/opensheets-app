@@ -3320,8 +3320,8 @@ export const bankCardExpenses = pgTable(
 );
 
 /**
- * Income payment schedule ("dias de pagamento"): fixed days (5 e 20) or the
- * nth business day (quinto dia útil), for salary or 13º parcels (months
+ * Income payment schedule ("dias de pagamento"): fixed days or the
+ * nth business day, for salary or 13º parcels (months
  * restricted). Lets a bank credit link to the right expected date — including
  * férias adiantadas split across two paydays — without a hand-made lançamento.
  */

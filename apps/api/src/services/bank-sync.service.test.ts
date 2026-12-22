@@ -198,7 +198,7 @@ function setup(
             cardExpenses: (options.cardExpenses as never) ?? [
               {
                 externalId: "card-tx-1",
-                cardName: "Nubank",
+                cardName: "Banco A",
                 description: "MERCADO LIVRE",
                 amount: 120.5,
                 date: "2026-12-10",
@@ -210,7 +210,7 @@ function setup(
               },
               {
                 externalId: "card-tx-2",
-                cardName: "Nubank",
+                cardName: "Banco A",
                 description: "FARMACIA",
                 amount: 79.5,
                 date: "2026-12-21",
@@ -276,11 +276,10 @@ describe("bank sync service", () => {
     assert.equal(status.pending.length, 2);
     assert.equal(status.pending[0]?.candidates.length, 2);
     // Card purchases live inside the card lançamento, not in Integrações:
-    // status no longer carries bills, and the December card entry gets its
     // fatura (total, installment), while a non-card entry gets none.
     assert.ok(!("cardBills" in status));
     const december = await service.cardBill("user-1", {
-      name: "Cartão João",
+      name: "Cartão principal",
       period: "2026-12",
       dueDate: "2026-12-20",
       amount: 120.5,
@@ -291,7 +290,7 @@ describe("bank sync service", () => {
     assert.equal(december.bill?.expenses[0]?.installmentNumber, 2);
     assert.equal(december.bill?.expenses[0]?.totalInstallments, 6);
     const january = await service.cardBill("user-1", {
-      name: "Cartão João",
+      name: "Cartão principal",
       period: "2027-01",
       dueDate: "2027-01-20",
       amount: 1,
@@ -312,12 +311,9 @@ describe("bank sync service", () => {
   });
 
   it("shows the closed fatura when purchases have no billId (legacy aberta group)", async () => {
-    // Nubank via Open Finance tags few purchases with a billId: rows stored
-    // before the cycle inference all sit in ":aberta" stamped with the next
-    // due date (2027-01-01), which hid December's fatura from its lançamento.
     const legacy = (externalId: string, date: string, amount: number, status = "posted") => ({
       externalId,
-      cardName: "Nubank",
+      cardName: "Banco A",
       description: "COMPRA",
       amount,
       date,
@@ -340,7 +336,7 @@ describe("bank sync service", () => {
       "user-1",
     );
     const december = await service.cardBill("user-1", {
-      name: "Cartão João",
+      name: "Cartão principal",
       period: "2026-12",
       dueDate: "2026-12-21",
       amount: 2590,
@@ -350,7 +346,7 @@ describe("bank sync service", () => {
     assert.equal(december.bill?.total, 2590);
     assert.equal(december.bill?.expenses.length, 2);
     const january = await service.cardBill("user-1", {
-      name: "Cartão João",
+      name: "Cartão principal",
       period: "2027-01",
       dueDate: "2027-01-21",
       amount: 1,
@@ -437,8 +433,8 @@ describe("bank sync service", () => {
     const { service, settled, rules } = setup({
       debits: [
         {
-          externalId: "agua-1",
-          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
+          externalId: "named-1",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 000001",
           amount: 45,
           date: "2026-12-18",
         },
@@ -450,19 +446,19 @@ describe("bank sync service", () => {
     );
     assert.equal(result.pending, 1);
     const status = await service.status("user-1");
-    const named = await service.confirmNamed(status.pending[0]!.id, "Água", "user-1");
+    const named = await service.confirmNamed(status.pending[0]!.id, "Mercado", "user-1");
     assert.equal(named.pending.length, 0);
-    assert.equal(named.recent[0]?.matchedName, "Água");
+    assert.equal(named.recent[0]?.matchedName, "Mercado");
     assert.ok(settled.some((id) => id.startsWith("named:")));
-    assert.ok(rules.some((rule) => rule.targetName === "Água"));
+    assert.ok(rules.some((rule) => rule.targetName === "Mercado"));
   });
 
   it("confirming twice is idempotent and never creates the named entry twice", async () => {
     const { service, settled } = setup({
       debits: [
         {
-          externalId: "agua-retry",
-          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
+          externalId: "named-retry",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 000001",
           amount: 19.9,
           date: "2026-12-18",
         },
@@ -473,8 +469,8 @@ describe("bank sync service", () => {
       "user-1",
     );
     const pending = (await service.status("user-1")).pending[0]!;
-    await service.confirmNamed(pending.id, "Água", "user-1");
-    const again = await service.confirmNamed(pending.id, "Água", "user-1");
+    await service.confirmNamed(pending.id, "Mercado", "user-1");
+    const again = await service.confirmNamed(pending.id, "Mercado", "user-1");
     assert.equal(again.pending.length, 0);
     assert.equal(settled.filter((id) => id.startsWith("named:")).length, 1);
     // Confirm/ignore on the resolved match also succeed instead of erroring.
@@ -503,27 +499,27 @@ describe("bank sync service", () => {
   it("next occurrence of a named description enters alone with that name", async () => {
     const { service, settled, settledAmounts } = setup({
       seedRules: [
-        { descriptionKey: "compra cartao visa distribuidora bebidas docto", targetName: "Água" },
+        { descriptionKey: "compra cartao loja exemplo docto", targetName: "Mercado" },
       ],
       seedMatches: [
         {
-          id: "match-agua-old",
+          id: "match-old-named",
           userId: "user-1",
-          externalId: "agua-0",
-          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 111111",
+          externalId: "named-0",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 111111",
           amount: "45.00",
           date: new Date("2026-12-05T12:00:00.000Z"),
           status: "confirmed",
           direction: "debit",
           sourceBank: null,
           candidates: [{ namedNew: true }],
-          matchedName: "Água",
+          matchedName: "Mercado",
         },
       ],
       debits: [
         {
-          externalId: "agua-2",
-          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 999999",
+          externalId: "named-2",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 999999",
           amount: 52.5,
           date: "2026-12-20",
         },
@@ -538,7 +534,7 @@ describe("bank sync service", () => {
     assert.ok(settled.some((id) => id.startsWith("named:")));
     assert.equal(settledAmounts[0]?.amount, 52.5);
     const status = await service.status("user-1");
-    assert.equal(status.recent[0]?.matchedName, "Água");
+    assert.equal(status.recent[0]?.matchedName, "Mercado");
   });
 
   it("a movement the user ignored does not resurrect as pending", async () => {
@@ -565,13 +561,11 @@ describe("bank sync manual month", () => {
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
     );
-    // December debits were read; a manual November re-read must not settle
     // them again (auto/confirmed are never reprocessed), and must report month.
     const november = await service.sync("user-1", "2026-11");
     assert.equal(november.month, "2026-11");
     assert.equal(november.settled, 0);
     assert.equal(settled.length, 1);
-    // Pending December row is reprocessed on a manual December re-read and
     // stays pending (still ambiguous), without duplicating the match row.
     const before = matches.length;
     const december = await service.sync("user-1", "2026-12");
@@ -585,7 +579,7 @@ describe("bank sync manual month", () => {
 const salarySchedule = {
   id: "sched-salary",
   userId: "user-1",
-  name: "Salário João",
+  name: "Salário mensal",
   kind: "salary",
   ruleType: "fixed_days",
   days: [5, 20],
@@ -618,7 +612,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     ]);
     const status = await service.status("user-1");
     assert.equal(status.incomeSchedules[0]?.nextExpectedDate, "2027-01-05");
-    assert.equal(status.recent[0]?.matchedName, "Salário João · 2026-12-05");
+    assert.equal(status.recent[0]?.matchedName, "Salário mensal · 2026-12-05");
     assert.equal(status.recent[0]?.direction, "credit");
   });
 
@@ -716,7 +710,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     const { service } = setup({ debits: [] });
     const status = await service.saveIncomeSchedule(
       {
-        name: "Salário Maria",
+        name: "Salário mensal B",
         kind: "salary",
         ruleType: "business_day",
         days: [5],
@@ -755,13 +749,13 @@ describe("bank sync income schedules (dias de pagamento)", () => {
 });
 
 describe("bank sync own-account transfers", () => {
-  it("Pix to himself settles nothing, waits for nothing and unlearns the generic rule", async () => {
+  it("Own transfer settles nothing, waits for nothing and unlearns the generic rule", async () => {
     const { service, settled, rules, matches } = setup({
       ownerNames: ["João", "Maria"],
       seedRules: [
         {
           descriptionKey: "transferencia enviada pelo pix joao silva",
-          targetName: "Vivo João",
+          targetName: "Telefonia",
         },
       ],
       debits: [
@@ -855,7 +849,7 @@ describe("bank sync own-account transfers", () => {
       userId: "user-1",
       externalId: "legacy-own-tx",
       description: "Transferência enviada pelo Pix João Silva",
-      amount: "1300.00",
+      amount: "900.00",
       date: new Date("2026-12-20T12:00:00.000Z"),
       status: "pending",
       direction: "debit",
@@ -874,7 +868,7 @@ describe("bank sync own-account transfers", () => {
           id: "match-old",
           userId: "user-1",
           externalId: "tx-old",
-          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 000001",
           amount: "45.00",
           date: new Date("2026-12-18T12:00:00.000Z"),
           status: "pending",
@@ -887,17 +881,17 @@ describe("bank sync own-account transfers", () => {
       debits: [
         {
           externalId: "tx-old",
-          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 000001",
           amount: 45,
           date: "2026-12-18",
-          sourceBank: "Next",
+          sourceBank: "Banco B",
         },
         {
           externalId: "tx-new",
           description: "PIX ENVIADO LOJA",
           amount: 500,
           date: "2026-12-19",
-          sourceBank: "Nubank",
+          sourceBank: "Banco A",
         },
       ],
     });
@@ -907,8 +901,8 @@ describe("bank sync own-account transfers", () => {
     );
     const status = await service.status("user-1");
     const byExternal = new Map(matches.map((match) => [match.externalId, match.sourceBank]));
-    assert.equal(byExternal.get("tx-old"), "Next");
-    assert.equal(byExternal.get("tx-new"), "Nubank");
-    assert.deepEqual(status.pending.map((match) => match.sourceBank).sort(), ["Next", "Nubank"]);
+    assert.equal(byExternal.get("tx-old"), "Banco B");
+    assert.equal(byExternal.get("tx-new"), "Banco A");
+    assert.deepEqual(status.pending.map((match) => match.sourceBank).sort(), ["Banco A", "Banco B"]);
   });
 });

@@ -13,7 +13,7 @@ export const bankSyncToleranceDays = 10;
  */
 export const bankSyncEarlyToleranceDays = 31;
 export const bankSyncLookbackDays = 45;
-/** Approximate bills (luz, água) may differ from the configured amount by this much. */
+/** Approximate bills may differ from the configured amount by this much. */
 export const bankSyncApproximateToleranceRatio = 0.35;
 export const bankSyncApproximateToleranceFloor = 40;
 
@@ -52,8 +52,8 @@ export type BankSyncDecision<T extends BankSyncMatchCandidate> = {
  * Income payment schedule ("dias de pagamento"): when salary/13º is expected,
  * so a bank credit can be linked to the right expected date even when the
  * user never created the income lançamento by hand. Fixed days (5 and 20) or
- * the nth business day of the month (quinto dia útil). Thirteenth salary is
- * the same schedule restricted to its parcel months (e.g. November/December).
+ * the nth business day of the month. Thirteenth salary is the same
+ * schedule restricted to its parcel months.
  */
 export const incomeScheduleKinds = ["salary", "thirteenth"] as const;
 export type IncomeScheduleKind = (typeof incomeScheduleKinds)[number];
@@ -82,7 +82,7 @@ export type IncomeScheduleSlot = {
   personId: string | null;
 };
 
-/** A credit this much above the expected amount is probably two payments in one (férias). */
+/** A credit this much above the expected amount is probably two payments in one. */
 export const incomeScheduleSplitRatio = 1.4;
 
 function pad(value: number) {
@@ -170,7 +170,7 @@ export function isThirteenthCredit(description: string) {
   return thirteenthPattern.test(normalize(description));
 }
 
-/** Credit description says férias/adiantamento: next payday may not come. */
+/** Credit description says vacation/advance. */
 export function isVacationCredit(description: string) {
   return vacationPattern.test(normalize(description));
 }
@@ -245,8 +245,7 @@ function ownerNameMatches(tokens: string[], ownerNames: readonly string[]) {
 /**
  * Transfer between the user's own accounts: money only changed pockets, so it
  * is neutral — it must never settle an expense/income lançamento and never
- * teach a learned link (the generic "Pix enviado <próprio nome>" description
- * serves a different purpose every time). Detected by payer == receiver in
+ * teach a learned link. Detected by payer == receiver in
  * the Pluggy payment data, by explicit same-holder wording, or by the
  * counterparty in the description being one of the account owners.
  */
@@ -331,9 +330,8 @@ function dayDistance(a: string, b: string) {
 
 /**
  * Distance to the bank movement. An entry already baixado in the app has an
- * authoritative settlement date, so only that counts (the November Conta de luz
- * baixado on 07/11 must not look 8 days from a 28/11 debit just because its
- * due date was 20/11). Otherwise the due/purchase date is the reference.
+ * authoritative settlement date, so only that counts. Otherwise the
+ * due/purchase date is the reference.
  */
 function candidateDistance(candidate: BankSyncMatchCandidate, date: string) {
   if (candidate.alreadySettled && candidate.settledDate)
@@ -406,8 +404,8 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
 
   // Learned link: this description was confirmed for that lançamento before.
   // It only settles alone when the amount is plausible for that lançamento:
-  // a generic "Transferência enviada pelo Pix <próprio nome>" learned once
-  // must not auto-settle Vivo (expected R$ 38) with a R$ 70 Pix to himself.
+  // A generic learned description must not auto-settle an entry when the
+  // amount is implausible for it.
   // Variable bills identified in the description (Conta de luz) may swing more;
   // placeholder/invoice amounts are dynamic by design. Otherwise the
   // learned entry is offered for confirmation instead of guessed.
@@ -475,7 +473,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     if (pool.length > 1) return decision("multiple", false, null, bySimilarity(pool), "ambiguous");
   }
 
-  // Identified transfer (e.g. apartamento, débito automático para outra conta).
+  // Identified transfer.
   if (transferPattern.test(description)) {
     const transfers = exact.filter((candidate) => candidate.kind === "transfer");
     if (transfers.length === 1)
@@ -489,7 +487,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     const clear =
       getDescriptionSimilarity(target.description, only.name) > 0 ||
       candidateDistance(only, target.date) <= 3 ||
-      // Already baixado on the exact day the bank debit happened (e.g. Vivo 38).
+      // Already baixado on the exact day the bank debit happened.
       (only.alreadySettled === true && only.settledDate === target.date);
     return decision("single", clear, clear ? only : null, exact, clear ? "exact" : "ambiguous");
   }

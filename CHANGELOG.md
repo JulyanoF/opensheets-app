@@ -9,9 +9,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Valor do lançamento colorido pelo tipo, igual no celular e no desktop: receita em verde e
+  despesa em vermelho (transferência continua azul), na lista, no detalhe e na revisão de
+  importação.
 - Banco de origem em Integrações: cada movimentação aguardando confirmação e cada lançamento
   marcado como pago pelo banco mostram de qual banco ela veio (instituição da conexão Meu
-  Pluggy, ex.: Next ou Nubank). Movimentações já pendentes recebem o banco de origem na
+  Pluggy). Movimentações já pendentes recebem o banco de origem na
   próxima leitura do extrato.
 - Correção no **Cadastrar nome novo** e nos dias de pagamento: o lançamento criado já baixado
   com o valor real não é baixado uma segunda vez (era o erro "Este lançamento já foi baixado"
@@ -20,21 +23,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   vincular a lançamento já baixado por outra movimentação explica em português.
 
 - **Cadastrar nome novo** na confirmação de pagamento do banco (Ajustes → Integrações): para
-  gasto recorrente sem data fixa e sem lançamento cadastrado (ex.: compra de água que vem no
-  extrato como "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001"), o usuário dá o próprio
-  nome (ex.: Água), o lançamento nasce já baixado com o valor real na categoria Outros e a
+  gasto recorrente sem data fixa e sem lançamento cadastrado, o usuário dá o próprio
+  nome, o lançamento nasce já baixado com o valor real na categoria Outros e a
   descrição do extrato é aprendida — nas próximas leituras a mesma descrição já entra sozinha
   com esse nome. Gasto sem lançamento correspondente não é mais ignorado em silêncio: aguarda
   confirmação para vincular, nomear ou ignorar, e o que o usuário ignora não volta.
 - Observação do vínculo no lançamento baixado pelo banco: o detalhe mostra **Como veio no
   extrato** (descrição como vem no extrato, data, valor e se o vínculo foi automático ou
   confirmado), para saber com qual movimentação o lançamento foi baixado.
-- Vínculo aprendido não baixa mais sozinho com valor implausível para o lançamento (ex.: Pix
-  genérico de R$ 70 para o próprio nome casando com a Vivo de R$ 38): nesses casos o
-  lançamento aprendido é oferecido para confirmação em vez de chutado.
+- Vínculo aprendido não baixa mais sozinho com valor implausível para o lançamento: nesses
+  casos o lançamento aprendido é oferecido para confirmação em vez de chutado.
 - Transferência entre contas próprias é neutra na conciliação: não baixa despesa nem receita,
-  não aguarda confirmação e não ensina vínculo aprendido (a descrição genérica "Pix enviado
-  para o próprio nome" serve a um fim diferente a cada vez); regra genérica aprendida antes é
+  não aguarda confirmação e não ensina vínculo aprendido; regra genérica aprendida antes é
   removida. Detecção por pagador igual ao recebedor nos dados da Pluggy, pelo par
   débito/crédito entre contas conectadas e pelo nome do dono na descrição.
 
@@ -47,26 +47,26 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   de cartão com valor dinâmico identificada pela descrição e aprendizado do vínculo
   descrição→lançamento a cada confirmação, para os meses seguintes baixarem sozinhos.
 - Em Ajustes → Integrações → Banco conectado, dá para marcar um mês e reprocessar o extrato
-  dele manualmente (ex.: novembro), atualizando os valores reais daquele mês e reavaliando
+  dele manualmente, atualizando os valores reais daquele mês e reavaliando
   pagamentos ignorados ou aguardando confirmação; a leitura normal dos últimos dias continua
   sozinha depois disso.
 - Na confirmação de pagamento do banco, além das sugestões e de **Nenhum desses**, dá para
   tocar em **Escolher outro lançamento** e buscar qualquer lançamento existente pelo nome;
   o vínculo escolhido é aprendido para os meses seguintes.
 - Gastos do cartão de crédito: a leitura do banco também lê as contas de cartão (CREDIT) e
-  os gastos da fatura aparecem dentro do lançamento do cartão (ex.: Cartão João), com o
+  os gastos da fatura aparecem dentro do lançamento do cartão, com o
   total e todos os gastos que a compõem (descrição, data, parcela quando houver e compras
   ainda em aberto) — não na tela de Integrações. Pagamento da fatura e estornos não entram
-  como gasto. Compras sem vínculo de fatura no banco (comum no Nubank via Open Finance) são
+  como gasto. Compras sem vínculo de fatura no banco são
   agrupadas pelo ciclo inferido da data da compra e do dia de vencimento do cartão, e a
   leitura do cartão alcança o ciclo inteiro da fatura, para os gastos aparecerem no
   lançamento mesmo quando o banco não marca a fatura de cada compra.
 
 - Dias de pagamento (receitas): em Ajustes → Integrações → Banco conectado dá para cadastrar
-  quando cada receita cai — dias fixos (ex.: 5 e 20), dia útil do mês (ex.: quinto dia útil) ou
+  quando cada receita cai — dias fixos, dia útil do mês ou
   as parcelas do 13º nos seus meses — com valor esperado e pessoa opcionais. O crédito do
   banco vincula na data esperada certa e cria a receita já recebida com o valor real, mesmo sem
-  lançamento criado à mão; crédito maior que o esperado ou de férias pede confirmação e pode
+  lançamento criado à mão; crédito maior que o esperado pede confirmação e pode
   ser dividido entre os dois próximos dias de pagamento, e o 13º só vincula nas suas parcelas.
 - Conta compartilhada: um segundo login pode ser vinculado como membro e passa a ver, criar,
   editar e dar baixa nos mesmos dados financeiros do dono, mantendo login, preferências e ajustes

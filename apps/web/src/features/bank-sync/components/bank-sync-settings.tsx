@@ -134,9 +134,9 @@ export function BankSyncSettings() {
           <>
             <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground text-sm">
               <li>
-                Em <strong>meu.pluggy.ai</strong>, crie a conta gratuita e conecte seus bancos
-                (Next, Nubank, Mercado Pago, PicPay ou Neon) pelo Open Finance. É tudo por lá: não
-                precisa do dashboard da Pluggy nem liberar modo produção.
+                Em <strong>meu.pluggy.ai</strong>, crie a conta gratuita e conecte seus bancos pelo
+                Open Finance. É tudo por lá: não precisa do dashboard da Pluggy nem liberar modo
+                produção.
               </li>
               <li>
                 Ainda no <strong>Meu Pluggy</strong>, abra o menu do seu perfil e entre em{" "}
@@ -286,7 +286,7 @@ function PendingMatch({
       ) : null}
       <p className="text-muted-foreground text-sm">
         {match.direction === "credit"
-          ? "Qual receita foi essa entrada? Se adiantou dois pagamentos (férias), divida entre os dois dias."
+          ? "Qual receita foi essa entrada? Se adiantou dois pagamentos, divida entre os dois dias."
           : "Qual lançamento foi esse pagamento?"}
       </p>
       <div className="flex flex-wrap gap-2">
@@ -337,15 +337,15 @@ function PendingMatch({
         <div className="grid gap-2">
           <Label htmlFor={`bank-sync-new-name-${match.id}`}>Nome desse gasto</Label>
           <p className="text-muted-foreground text-sm">
-            Ex.: Água. Cria o lançamento já baixado com esse nome e aprende a descrição do extrato:
-            nas próximas vezes já entra sozinho com esse nome, mesmo sem data fixa.
+            Ex.: Mercado. Cria o lançamento já baixado com esse nome e aprende a descrição do
+            extrato: nas próximas vezes já entra sozinho com esse nome, mesmo sem data fixa.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id={`bank-sync-new-name-${match.id}`}
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
-              placeholder="Ex.: Água"
+              placeholder="Ex.: Mercado"
               autoComplete="off"
               maxLength={120}
             />
@@ -423,9 +423,8 @@ function scheduleSummary(schedule: BankIncomeSchedule) {
 }
 
 /**
- * "Dias de pagamento": cadastra quando a receita cai (dia 5 e 20, quinto dia
- * útil, parcelas do 13º) para o crédito do banco vincular na data certa,
- * inclusive férias adiantadas divididas entre dois dias.
+ * "Dias de pagamento": cadastra quando a receita cai para o crédito do
+ * banco vincular na data certa.
  */
 function IncomeSchedules({
   schedules,
@@ -479,7 +478,7 @@ function IncomeSchedules({
       <div className="grid gap-1">
         <h3 className="font-medium text-sm">Dias de pagamento (receitas)</h3>
         <p className="text-muted-foreground text-sm">
-          Cadastre quando cada receita cai — dia 5 e 20, quinto dia útil ou as parcelas do 13º. O
+          Cadastre quando cada receita cai — dias fixos, dia útil do mês ou as parcelas do 13º. O
           crédito do banco vincula na data certa, mesmo sem lançamento criado à mão. Férias que
           adiantam o pagamento podem ser divididas entre os dois dias.
         </p>
@@ -526,7 +525,7 @@ function IncomeSchedules({
             id="income-schedule-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Ex.: Salário João"
+            placeholder="Ex.: Salário mensal"
           />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

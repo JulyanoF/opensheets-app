@@ -205,7 +205,7 @@ const pluggyBaseUrl = "https://api.pluggy.ai";
 export const bankSyncUserIgnoredName = "Ignorado pelo usuário";
 /** candidates marker on a match created from a user-registered name, so later
  * occurrences of the same description auto-create with that name (recurring
- * purchase without fixed dates, ex.: água). Stored in the existing jsonb
+ * purchase without fixed dates). Stored in the existing jsonb
  * candidates column, so no schema change is needed. */
 const namedNewMarker = { namedNew: true } as const;
 
@@ -229,7 +229,7 @@ export const pluggyGateway: BankSyncGateway = {
     const cardExpenses: BankCardExpense[] = [];
     for (const itemId of itemIds) {
       // Origin bank for every movement of this connection: the item's
-      // connector is the institution (Next, Nubank, ...). Account names
+      // connector is the institution. Account names
       // alone are often just "Conta corrente", so prefer the connector.
       let connectorName: string | null = null;
       try {
@@ -310,7 +310,7 @@ export const pluggyGateway: BankSyncGateway = {
               const billId = row.creditCardMetadata?.billId ?? null;
               const pending = row.status === "PENDING";
               const purchaseDate = row.date.slice(0, 10);
-              // Some institutions (Nubank via Open Finance) tag few or no
+              // Some institutions tag few or no
               // purchases with a billId. Stamping those with the next due
               // date (balanceDueDate) hid the closed fatura inside the open
               // one, so infer the cycle due date from the purchase date and
@@ -553,7 +553,7 @@ export function createBankSyncService(
   }
 
   /**
-   * The fatura behind one card lançamento (ex.: "Cartão João" de dezembro):
+   * The fatura behind one card lançamento:
    * its purchases belong inside that lançamento, not in Integrações. Only a
    * lançamento that is a card bill gets one, matched by due month and, when
    * two cards share the month, by total/person/card name — never guessed.
@@ -792,9 +792,8 @@ export function createBankSyncService(
           decision = { ...decision, automatic: false, suggested: null, status: "multiple" };
         }
         const descriptionKey = bankSyncDescriptionKey(debit.description);
-        // Description the user named themselves (ex.: "Água" for
-        // "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001", recurring
-        // without fixed dates): no lançamento waits for it, so each new
+        // Description the user named themselves: no lançamento waits
+        // for it, so each new
         // occurrence creates its own já baixado with that name. Only when
         // nothing existing was suggested, so a real lançamento never loses.
         if (
@@ -960,7 +959,7 @@ export function createBankSyncService(
     }
     // A manually confirmed own-account transfer (legacy pending) settles the
     // chosen lançamento, but its generic description must not be learned:
-    // the next transfer to himself may serve a completely different purpose.
+    // the next such transfer may serve a completely different purpose.
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
     if (
       isOwnBankTransfer(
@@ -1015,7 +1014,7 @@ export function createBankSyncService(
   }
 
   /**
-   * Register a new own name for a pending movement (ex.: "Água"): creates the
+   * Register a new own name for a pending movement: creates the
    * lançamento já baixado with the real amount/date and learns the bank
    * description, so the next occurrences enter alone with that name even
    * without fixed dates.
