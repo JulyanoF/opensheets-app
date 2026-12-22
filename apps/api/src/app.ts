@@ -434,6 +434,7 @@ const bankSyncRoute = createBankSyncRoute(
               (item) =>
                 item.isSettled === false &&
                 (item.type === "transfer" ||
+                  item.type === "income" ||
                   (item.type === "expense" &&
                     (!item.cardId ||
                       item.origin === "invoicePayment" ||
@@ -448,11 +449,13 @@ const bankSyncRoute = createBankSyncRoute(
               recordId: item.recordId,
               recurringRuleId: item.recurringRuleId,
               kind:
-                item.type === "transfer"
-                  ? ("transfer" as const)
-                  : item.origin === "invoicePayment" || /fatura|cart/i.test(item.name)
-                    ? ("invoice" as const)
-                    : ("expense" as const),
+                item.type === "income"
+                  ? ("income" as const)
+                  : item.type === "transfer"
+                    ? ("transfer" as const)
+                    : item.origin === "invoicePayment" || /fatura|cart/i.test(item.name)
+                      ? ("invoice" as const)
+                      : ("expense" as const),
             })),
         );
       },

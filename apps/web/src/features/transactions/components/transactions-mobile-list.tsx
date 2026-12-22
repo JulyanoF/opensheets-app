@@ -35,6 +35,7 @@ import {
   formatCompactDate,
   getSwipeSettleLabel,
   getTransactionSettlementShortLabel,
+  getVisibleTransactionAmount,
   shouldShowPositiveSign,
 } from "../transactions.presentation";
 import { useSwipeToSettle } from "../useSwipeToSettle";
@@ -222,7 +223,7 @@ function MobileTransactionRow({
   selectable: boolean;
   onSelectionChange: (selected: boolean) => void;
 }) {
-  const visibleAmount = transaction.allocation?.amount ?? transaction.amount;
+  const visibleAmount = getVisibleTransactionAmount(transaction);
   const isBalanceAdjustment =
     transaction.categoryName === balanceAdjustmentCategoryName ||
     transaction.paymentMethod === null;

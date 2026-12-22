@@ -102,3 +102,125 @@ describe("decideBankSyncMatch", () => {
     assert.equal(bankSyncDescriptionKey("DEB AUTOMATICO COPEL 123456 789"), "deb automatico copel");
   });
 });
+
+describe("decideBankSyncMatch income and placeholder amounts", () => {
+  it("salary credit day 5 settles the single open income with real amount", () => {
+    const d = decideBankSyncMatch(
+      {
+        amount: 5231.77,
+        date: "2026-12-05",
+        description: "CREDITO SALARIO NEXT",
+        direction: "credit",
+      },
+      [
+        {
+          id: "sal",
+          name: "Salário Julyano",
+          amount: 5000,
+          kind: "income" as const,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+        },
+        {
+          id: "luz",
+          name: "Copel",
+          amount: 180,
+          kind: "expense" as const,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+        },
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.reason, "income");
+    assert.equal(d.suggested?.id, "sal");
+  });
+
+  it("two open incomes ask for confirmation instead of guessing", () => {
+    const d = decideBankSyncMatch(
+      { amount: 3100, date: "2026-12-05", description: "PAGAMENTO SALARIO", direction: "credit" },
+      [
+        {
+          id: "a",
+          name: "Salário Julyano",
+          amount: 3000,
+          kind: "income" as const,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+        },
+        {
+          id: "b",
+          name: "Salário Bárbara Bradesco",
+          amount: 3200,
+          kind: "income" as const,
+          dueDate: "2026-12-06",
+          purchaseDate: "2026-12-06",
+        },
+      ],
+    );
+    assert.equal(d.automatic, false);
+    assert.equal(d.candidates.length, 2);
+  });
+
+  it("credit never settles an expense and debit never settles income", () => {
+    const credit = decideBankSyncMatch(
+      { amount: 180, date: "2026-12-05", description: "PIX RECEBIDO", direction: "credit" },
+      [
+        {
+          id: "luz",
+          name: "Copel",
+          amount: 180,
+          kind: "expense" as const,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+        },
+      ],
+    );
+    assert.equal(credit.candidates.length, 0);
+    const debit = decideBankSyncMatch(
+      { amount: 5000, date: "2026-12-05", description: "PAGAMENTO", direction: "debit" },
+      [
+        {
+          id: "sal",
+          name: "Salário",
+          amount: 5000,
+          kind: "income" as const,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+        },
+      ],
+    );
+    assert.equal(debit.automatic, false);
+  });
+
+  it("placeholder card amount settles by description with the real amount", () => {
+    const d = decideBankSyncMatch(
+      {
+        amount: 1847.32,
+        date: "2026-12-20",
+        description: "PAGAMENTO FATURA CARTAO BARBARA",
+        direction: "debit",
+      },
+      [
+        {
+          id: "cartao",
+          name: "Cartão Bárbara",
+          amount: 0.01,
+          kind: "invoice" as const,
+          dueDate: "2026-12-20",
+          purchaseDate: "2026-12-20",
+        },
+        {
+          id: "outro",
+          name: "Internet",
+          amount: 120,
+          kind: "expense" as const,
+          dueDate: "2026-12-20",
+          purchaseDate: "2026-12-20",
+        },
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "cartao");
+  });
+});

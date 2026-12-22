@@ -352,6 +352,20 @@ export function formatCompactDate(value: string) {
     .toLocaleLowerCase("pt-BR");
 }
 
+/**
+ * Amount shown in the list: once settled (manually or by bank reconciliation)
+ * the real bank amount wins over the planned/placeholder amount, which stays
+ * preserved as plannedAmount for history ("Valor ajustado").
+ */
+export function getVisibleTransactionAmount(
+  transaction: Pick<TransactionOutput, "amount" | "allocation" | "isSettled" | "settledAmount">,
+) {
+  if (transaction.isSettled && transaction.settledAmount != null) {
+    return (transaction.amount < 0 ? -1 : 1) * transaction.settledAmount;
+  }
+  return transaction.allocation?.amount ?? transaction.amount;
+}
+
 // A merged transfer moves money between the user's own accounts, so it carries no direction sign.
 export function shouldShowPositiveSign(
   transaction: Pick<TransactionOutput, "type" | "transferLeg">,

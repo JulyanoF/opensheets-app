@@ -72,9 +72,10 @@ export type BankSyncRepository = {
 export type BankDebit = {
   externalId: string;
   description: string;
-  /** Positive amount that left the account. */
+  /** Positive amount; direction says whether it left or entered the account. */
   amount: number;
   date: string;
+  direction?: "debit" | "credit";
 };
 
 export type BankSyncGateway = {
@@ -127,12 +128,13 @@ export const pluggyGateway: BankSyncGateway = {
             next: string | null;
           } = await pluggyJson(path, { headers });
           for (const row of page.results) {
-            if (row.amount >= 0 || row.status === "PENDING") continue;
+            if (row.amount === 0 || row.status === "PENDING") continue;
             debits.push({
               externalId: row.id,
               description: (row.description ?? row.descriptionRaw ?? "Pagamento").slice(0, 500),
               amount: Math.abs(row.amount),
               date: row.date.slice(0, 10),
+              direction: row.amount < 0 ? "debit" : "credit",
             });
           }
           path = page.next ? `/v2/transactions${page.next}` : null;

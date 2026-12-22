@@ -18,6 +18,7 @@ import {
   getTransactionSettlementAction,
   getTransactionSettlementLabel,
   getTransactionSettlementShortLabel,
+  getVisibleTransactionAmount,
   groupTransactionRows,
   labelTransactionExportFileName,
   selectBulkTransactionIds,
@@ -347,4 +348,19 @@ test("the swipe strip names the settlement in one short verb", () => {
   assert.equal(getSwipeSettleLabel({ type: "expense" }), "Pagar");
   assert.equal(getSwipeSettleLabel({ type: "income" }), "Receber");
   assert.equal(getSwipeSettleLabel({ type: "transfer" }), "Confirmar");
+});
+
+test("settled list amount is the real bank amount, planned stays for history", () => {
+  const base = { amount: 0.01, allocation: null, isSettled: true, settledAmount: 1847.32 };
+  assert.equal(getVisibleTransactionAmount(base), 1847.32);
+  assert.equal(getVisibleTransactionAmount({ ...base, isSettled: false }), 0.01);
+  assert.equal(
+    getVisibleTransactionAmount({
+      amount: -150,
+      allocation: null,
+      isSettled: true,
+      settledAmount: 213.47,
+    }),
+    -213.47,
+  );
 });

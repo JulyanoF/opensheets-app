@@ -9,7 +9,8 @@ export const bankSyncLookbackDays = 45;
 export const bankSyncApproximateToleranceRatio = 0.35;
 export const bankSyncApproximateToleranceFloor = 40;
 
-export type BankSyncCandidateKind = "expense" | "invoice" | "transfer";
+export type BankSyncCandidateKind = "expense" | "invoice" | "transfer" | "income";
+export type BankSyncDirection = "debit" | "credit";
 
 export type BankSyncMatchCandidate = {
   id: string;
@@ -25,11 +26,21 @@ export type BankSyncDecision<T extends BankSyncMatchCandidate> = {
   automatic: boolean;
   suggested: T | null;
   candidates: T[];
-  reason: "learned" | "invoice" | "transfer" | "exact" | "approximate" | "ambiguous" | "none";
+  reason:
+    | "learned"
+    | "invoice"
+    | "transfer"
+    | "income"
+    | "exact"
+    | "approximate"
+    | "ambiguous"
+    | "none";
 };
 
 const invoicePattern = /fatura|cartao|cartão|credito|crédito/;
 const transferPattern = /transfer|pix|caixa|debito automatico|débito automático|apartamento/;
+const incomePattern =
+  /salario|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|credito em conta|ted recebida|pix recebido/;
 
 function normalize(value: string) {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");
@@ -50,12 +61,16 @@ function dayDistance(a: string, b: string) {
 }
 
 export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
-  target: { amount: number; date: string; description: string },
+  target: { amount: number; date: string; description: string; direction?: BankSyncDirection },
   candidates: readonly T[],
   learnedTargetName?: string | null,
 ): BankSyncDecision<T> {
   const description = normalize(target.description);
-  const inWindow = candidates.filter(
+  const direction = target.direction ?? "debit";
+  const pool = candidates.filter((candidate) =>
+    direction === "credit" ? candidate.kind === "income" : candidate.kind !== "income",
+  );
+  const inWindow = pool.filter(
     (candidate) =>
       dayDistance(candidate.dueDate ?? candidate.purchaseDate, target.date) <=
       bankSyncToleranceDays,
@@ -88,6 +103,35 @@ export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
     if (learned.length === 1) return decision("single", true, learned[0], learned, "learned");
     if (learned.length > 1) return decision("multiple", false, null, learned, "ambiguous");
   }
+
+  // Income (salário dia 5/20 no Next, Bradesco da Bárbara): amount is
+  // approximate and may be a placeholder (0/0,01/1) in the lançamento, so a
+  // single open income in the window with a salary-like description settles
+  // with the real amount; more than one asks the user to confirm the link.
+  if (direction === "credit") {
+    const supported = inWindow.filter(
+      (candidate) =>
+        getDescriptionSimilarity(target.description, candidate.name) > 0 ||
+        incomePattern.test(description),
+    );
+    const list = supported.length ? supported : inWindow;
+    if (list.length === 1 && supported.length === 1)
+      return decision("single", true, list[0], list, "income");
+    if (list.length) return decision("multiple", false, null, bySimilarity(list), "ambiguous");
+    return decision("none", false, null, [], "none");
+  }
+
+  // Placeholder amount (cartão/outras contas lançados com 0, 0,01 ou 1 real):
+  // the real amount comes from the bank; description must identify it.
+  const placeholders = inWindow.filter(
+    (candidate) =>
+      Math.abs(candidate.amount) <= 1 &&
+      getDescriptionSimilarity(target.description, candidate.name) > 0,
+  );
+  if (placeholders.length === 1)
+    return decision("single", true, placeholders[0], placeholders, "approximate");
+  if (placeholders.length > 1)
+    return decision("multiple", false, null, bySimilarity(placeholders), "ambiguous");
 
   // Card invoice: amount is dynamic, description identifies it.
   if (invoicePattern.test(description)) {

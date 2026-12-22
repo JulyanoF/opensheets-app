@@ -18,6 +18,7 @@ import {
   formatPaymentMethodTable,
   getTransactionSettlementAction,
   getTransactionSettlementShortLabel,
+  getVisibleTransactionAmount,
   paymentMethodIcons,
   shouldShowPositiveSign,
   transactionConditionIcons,
@@ -55,7 +56,7 @@ export function TransactionRow({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [installmentDeleteOpen, setInstallmentDeleteOpen] = useState(false);
   const [recurringAction, setRecurringAction] = useState<"pause" | "stop" | "skip" | null>(null);
-  const visibleAmount = transaction.allocation?.amount ?? transaction.amount;
+  const visibleAmount = getVisibleTransactionAmount(transaction);
   const amountClassName =
     transaction.type === "income"
       ? "text-success"
