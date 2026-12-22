@@ -13,11 +13,17 @@ export function bankSyncQueryOptions() {
   return queryOptions({ queryKey: bankSyncKeys.all, queryFn: getBankSyncStatus });
 }
 
-export function bankSyncMatchOptionsQueryOptions(id: string, search: string, enabled: boolean) {
+/**
+ * Options are fetched once per pending match and filtered locally while
+ * typing: a request per keystroke re-ran the whole three-month candidate
+ * listing on the server and took over ten seconds per letter.
+ */
+export function bankSyncMatchOptionsQueryOptions(id: string, enabled: boolean) {
   return queryOptions({
-    queryKey: [...bankSyncKeys.all, "match-options", id, search.trim()] as const,
-    queryFn: () => getBankSyncMatchOptions(id, search),
+    queryKey: [...bankSyncKeys.all, "match-options", id] as const,
+    queryFn: () => getBankSyncMatchOptions(id, ""),
     enabled,
+    staleTime: 60_000,
   });
 }
 

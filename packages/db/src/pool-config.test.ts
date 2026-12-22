@@ -34,3 +34,8 @@ test("asks PostgreSQL to drop idle sessions server-side on Vercel", () => {
 test("rejects a non-positive DB_POOL_MAX", () => {
   assert.throws(() => resolvePoolConfig({ DB_POOL_MAX: "0" }), /DB_POOL_MAX/);
 });
+
+test("Vercel queueing on the single connection does not time out at 5s", () => {
+  assert.equal(resolvePoolConfig({ VERCEL: "1" }).connectionTimeoutMillis, 30_000);
+  assert.equal(resolvePoolConfig({}).connectionTimeoutMillis, 5_000);
+});

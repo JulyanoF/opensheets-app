@@ -225,6 +225,22 @@ export type BankSyncTransactions = {
 };
 
 const pluggyBaseUrl = "https://api.pluggy.ai";
+
+/** Provider JSON is untyped at runtime (a document number can be a number). */
+function providerText(value: unknown): string | null {
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function providerParticipant(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const participant = value as { name?: unknown; documentNumber?: unknown };
+  return {
+    name: providerText(participant.name),
+    documentNumber: providerText(participant.documentNumber),
+  };
+}
 /** matchedName marker: the user explicitly ignored this movement; never resurrect it. */
 export const bankSyncUserIgnoredName = "Ignorado pelo usuário";
 /** candidates marker on a match created from a user-registered name, so later
@@ -384,10 +400,11 @@ export const pluggyGateway: BankSyncGateway = {
           } = await pluggyJson(path, { headers });
           for (const row of page.results) {
             if (row.amount === 0) continue;
-            const description = (row.description ?? row.descriptionRaw ?? "Pagamento").slice(
-              0,
-              500,
-            );
+            const description = (
+              providerText(row.description) ??
+              providerText(row.descriptionRaw) ??
+              "Pagamento"
+            ).slice(0, 500);
             if (account.type === "CREDIT") {
               // On a card, a positive amount is a purchase; negative is the
               // bill payment or a refund, which never enters as an expense.
@@ -410,7 +427,7 @@ export const pluggyGateway: BankSyncGateway = {
                 externalId: row.id,
                 cardName,
                 sourceBank,
-                ownerName: account.owner?.trim() || null,
+                ownerName: providerText(account.owner),
                 description,
                 amount: row.amount,
                 date: purchaseDate,
@@ -428,7 +445,10 @@ export const pluggyGateway: BankSyncGateway = {
             }
             if (row.status === "PENDING") continue;
             // Internal investment movements are not bill payments.
-            if (/resgate rdb|aplicacao rdb|rentab\.invest/i.test(row.description ?? "")) continue;
+            if (
+              /resgate rdb|aplicacao rdb|rentab\.invest/i.test(providerText(row.description) ?? "")
+            )
+              continue;
             debits.push({
               externalId: row.id,
               description,
@@ -436,9 +456,9 @@ export const pluggyGateway: BankSyncGateway = {
               date: row.date.slice(0, 10),
               direction: row.amount < 0 ? "debit" : "credit",
               sourceBank,
-              payer: row.paymentData?.payer ?? null,
-              receiver: row.paymentData?.receiver ?? null,
-              accountOwner: account.owner?.trim() || null,
+              payer: providerParticipant(row.paymentData?.payer),
+              receiver: providerParticipant(row.paymentData?.receiver),
+              accountOwner: providerText(account.owner),
             });
           }
           path = page.next ? `/v2/transactions${page.next}` : null;
@@ -1463,7 +1483,7 @@ export function createBankSyncService(
       )
       .filter((candidate) => !term || normalizeSearch(candidate.name).includes(term))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-      .slice(0, 50)
+      .slice(0, 200)
       .map(publicCandidate);
     return { options };
   }

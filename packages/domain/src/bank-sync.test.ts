@@ -595,6 +595,21 @@ describe("own-account transfers are neutral", () => {
     );
   });
 
+  it("numeric document numbers from the provider do not crash the sync", () => {
+    // Provider JSON can carry documentNumber as a number; the runtime
+    // guard must coerce it instead of throwing on .replace.
+    const movement = {
+      description: "PIX ENVIADO",
+      direction: "debit" as const,
+      payer: { name: null, documentNumber: 12345678901 },
+      receiver: { name: null, documentNumber: 12345678901 },
+    };
+    assert.equal(
+      isOwnBankTransfer(movement as unknown as Parameters<typeof isOwnBankTransfer>[0]),
+      true,
+    );
+  });
+
   it("payer equal to receiver in payment data is own, even without owner names", () => {
     assert.equal(
       isOwnBankTransfer({

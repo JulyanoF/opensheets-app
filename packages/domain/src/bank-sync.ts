@@ -213,8 +213,11 @@ export function isVacationCredit(description: string) {
   return vacationPattern.test(normalize(description));
 }
 
-function normalize(value: string) {
-  return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");
+function normalize(value: unknown) {
+  // Provider payloads are not typed at runtime: a document number can arrive
+  // as a JSON number, and calling .replace on it crashed the whole sync.
+  const text = typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");
 }
 
 export type BankSyncParticipant = {
@@ -238,21 +241,21 @@ const ownTransferPattern =
   /transferencia entre contas|mesma titularidade|conta propria|transferencia propria|entre contas proprias/;
 const transferMovementPattern = /transferencia|pix|ted|doc|transferido|enviado|recebido/;
 
-function nameTokens(value: string | null | undefined) {
-  return normalize(value ?? "")
+function nameTokens(value: unknown) {
+  return normalize(value)
     .split(/[^a-z]+/)
     .filter((token) => token.length >= 2);
 }
 
-function samePersonName(a: string | null | undefined, b: string | null | undefined) {
+function samePersonName(a: unknown, b: unknown) {
   const left = nameTokens(a);
   const right = nameTokens(b);
   return left.length >= 2 && left.join(" ") === right.join(" ");
 }
 
-function sameDocument(a: string | null | undefined, b: string | null | undefined) {
-  const left = (a ?? "").replace(/\D/g, "");
-  const right = (b ?? "").replace(/\D/g, "");
+function sameDocument(a: unknown, b: unknown) {
+  const left = normalize(a).replace(/\D/g, "");
+  const right = normalize(b).replace(/\D/g, "");
   // Masked CPFs still carry enough digits to compare alongside the name;
   // a short fragment alone never proves same holder.
   return left.length >= 6 && left === right;

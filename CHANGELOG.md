@@ -7,6 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Unreleased]
 
+### Corrigido
+
+- Busca de lançamento existente nos pagamentos aguardando confirmação não faz
+  mais uma requisição por letra: as opções são buscadas uma vez e filtradas
+  localmente com debounce enquanto digita.
+- Sincronização do extrato não quebra mais quando o provedor envia o número
+  do documento do participante como número JSON em vez de texto.
+- Pool do banco vira singleton por instância e, no ambiente serverless, a
+  espera na fila da única conexão não expira mais em 5 segundos, o que gerava
+  erro de timeout de conexão em telas com consultas paralelas.
+
 ### Adicionado
 
 - O 13º salário ficou isolado na conciliação bancária: confirmar ou cadastrar um

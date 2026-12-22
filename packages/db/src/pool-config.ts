@@ -41,7 +41,15 @@ export function resolvePoolConfig(environment: PoolEnvironment = process.env) {
 
   return {
     max: isVercel ? Math.min(configuredMax, VERCEL_POOL_MAX) : configuredMax,
-    connectionTimeoutMillis: positiveIntegerFromEnv(environment, "DB_CONNECTION_TIMEOUT_MS", 5_000),
+    // On Vercel the single connection serializes a request's parallel
+    // queries, and pg counts queueing for that connection against this
+    // timeout: 5s expired while earlier queries were still running
+    // ("timeout exceeded when trying to connect" on a healthy database).
+    connectionTimeoutMillis: positiveIntegerFromEnv(
+      environment,
+      "DB_CONNECTION_TIMEOUT_MS",
+      isVercel ? 30_000 : 5_000,
+    ),
     idleTimeoutMillis: positiveIntegerFromEnv(
       environment,
       "DB_IDLE_TIMEOUT_MS",

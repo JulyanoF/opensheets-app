@@ -2,7 +2,7 @@ import type { BankSyncMatch } from "@openmonetis/validators/bank-sync";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Landmark, LoaderCircle, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { formatCurrency } from "@/lib/money-presentation";
 import { cn } from "@/lib/utils";
 import {
@@ -254,8 +255,23 @@ function PendingMatch({
   const [namingNew, setNamingNew] = useState(false);
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
-  const optionsQuery = useQuery(bankSyncMatchOptionsQueryOptions(match.id, search, choosingOther));
-  const options = optionsQuery.data?.options ?? [];
+  const debouncedSearch = useDebouncedValue(search.trim(), 300);
+  const optionsQuery = useQuery(bankSyncMatchOptionsQueryOptions(match.id, choosingOther));
+  const options = useMemo(() => {
+    const term = debouncedSearch
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    const all = optionsQuery.data?.options ?? [];
+    if (!term) return all;
+    return all.filter((option) =>
+      option.name
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .includes(term),
+    );
+  }, [optionsQuery.data, debouncedSearch]);
 
   return (
     <div className="grid gap-2 rounded-lg border p-3">
