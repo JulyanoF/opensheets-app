@@ -4,6 +4,14 @@ export const bankSyncProviders = ["pluggy"] as const;
 export const bankSyncMatchStatuses = ["pending", "auto", "confirmed", "ignored"] as const;
 export type BankSyncMatchStatus = (typeof bankSyncMatchStatuses)[number];
 export const bankSyncToleranceDays = 10;
+/**
+ * Bills are often paid as soon as the boleto arrives, weeks before the due
+ * date (Copel due on the 20th, paid on the 28th of the previous month = 22
+ * days early). Early payments get a wider window, used only when nothing
+ * matches inside the normal tolerance, so a neighbouring month's entry of
+ * the same bill never steals the match.
+ */
+export const bankSyncEarlyToleranceDays = 31;
 export const bankSyncLookbackDays = 45;
 /** Approximate bills (luz, água) may differ from the configured amount by this much. */
 export const bankSyncApproximateToleranceRatio = 0.35;
@@ -63,12 +71,36 @@ function dayDistance(a: string, b: string) {
   return Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000));
 }
 
-/** Closest of due/purchase/settlement dates: December bills are often paid in late November. */
+/**
+ * Distance to the bank movement. An entry already baixado in the app has an
+ * authoritative settlement date, so only that counts (the November Copel
+ * baixado on 07/11 must not look 8 days from a 28/11 debit just because its
+ * due date was 20/11). Otherwise the due/purchase date is the reference.
+ */
 function candidateDistance(candidate: BankSyncMatchCandidate, date: string) {
-  const dates = [candidate.dueDate ?? candidate.purchaseDate, candidate.settledDate].filter(
-    (entry): entry is string => Boolean(entry),
-  );
-  return Math.min(...dates.map((entry) => dayDistance(entry, date)));
+  if (candidate.alreadySettled && candidate.settledDate)
+    return dayDistance(candidate.settledDate, date);
+  return dayDistance(candidate.dueDate ?? candidate.purchaseDate, date);
+}
+
+/** Signed distance: positive when the bank movement is before the reference date. */
+function candidateDaysEarly(candidate: BankSyncMatchCandidate, date: string) {
+  const reference =
+    candidate.alreadySettled && candidate.settledDate
+      ? candidate.settledDate
+      : (candidate.dueDate ?? candidate.purchaseDate);
+  return Math.round((Date.parse(reference) - Date.parse(date)) / 86_400_000);
+}
+
+function inWindowCandidates<T extends BankSyncMatchCandidate>(
+  pool: readonly T[],
+  date: string,
+  earlyToleranceDays: number,
+) {
+  return pool.filter((candidate) => {
+    const daysEarly = candidateDaysEarly(candidate, date);
+    return daysEarly <= earlyToleranceDays && daysEarly >= -bankSyncToleranceDays;
+  });
 }
 
 export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
@@ -76,14 +108,25 @@ export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
   candidates: readonly T[],
   learnedTargetName?: string | null,
 ): BankSyncDecision<T> {
-  const description = normalize(target.description);
   const direction = target.direction ?? "debit";
   const pool = candidates.filter((candidate) =>
     direction === "credit" ? candidate.kind === "income" : candidate.kind !== "income",
   );
-  const inWindow = pool.filter(
-    (candidate) => candidateDistance(candidate, target.date) <= bankSyncToleranceDays,
-  );
+  const primary = decideInWindow(target, pool, learnedTargetName, bankSyncToleranceDays);
+  if (primary.status !== "none") return primary;
+  // Nothing close: the bill may have been paid weeks before its due date.
+  return decideInWindow(target, pool, learnedTargetName, bankSyncEarlyToleranceDays);
+}
+
+function decideInWindow<T extends BankSyncMatchCandidate>(
+  target: { amount: number; date: string; description: string; direction?: BankSyncDirection },
+  pool: readonly T[],
+  learnedTargetName: string | null | undefined,
+  earlyToleranceDays: number,
+): BankSyncDecision<T> {
+  const description = normalize(target.description);
+  const direction = target.direction ?? "debit";
+  const inWindow = inWindowCandidates(pool, target.date, earlyToleranceDays);
   const exact = inWindow.filter(
     (candidate) => Math.abs(Math.abs(candidate.amount) - target.amount) < 0.005,
   );

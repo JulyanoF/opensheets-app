@@ -261,6 +261,52 @@ describe("decideBankSyncMatch already baixado in December", () => {
     assert.equal(d.candidates.length, 2);
   });
 
+  it("Copel paid 22 days before the due date links to that month (28/11 -> 20/12)", () => {
+    const d = decideBankSyncMatch(
+      {
+        amount: 243.91,
+        date: "2026-11-28",
+        description: "PIX QR CODE ESTATICO - DES COPEL DISTRIBUICAO S. 28/11",
+      },
+      [candidate("copel-dez", "Copel", 240, "expense", "2026-12-20")],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "copel-dez");
+  });
+
+  it("previous month already baixado does not steal the early payment", () => {
+    const d = decideBankSyncMatch(
+      {
+        amount: 243.91,
+        date: "2026-11-28",
+        description: "PIX QR CODE ESTATICO - DES COPEL DISTRIBUICAO S. 28/11",
+      },
+      [
+        {
+          ...candidate("copel-nov", "Copel", 240, "expense", "2026-11-20"),
+          alreadySettled: true,
+          settledDate: "2026-11-07",
+        },
+        {
+          ...candidate("copel-dez", "Copel", 240, "expense", "2026-12-20"),
+          alreadySettled: true,
+          settledDate: "2026-11-28",
+        },
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "copel-dez");
+  });
+
+  it("payment more than 10 days after the due date still does not link alone", () => {
+    const d = decideBankSyncMatch(
+      { amount: 243.91, date: "2026-12-05", description: "PIX COPEL DISTRIBUICAO" },
+      [candidate("copel-nov", "Copel", 240, "expense", "2026-11-20")],
+    );
+    assert.equal(d.status, "none");
+    assert.equal(d.candidates.length, 0);
+  });
+
   it("December apartamento paid in late November is in window via settledDate", () => {
     const d = decideBankSyncMatch(
       { amount: 1300, date: "2026-11-28", description: "PIX ENVIADO JULYANO FELIPE KRAMER" },
