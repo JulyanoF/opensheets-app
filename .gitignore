@@ -1,134 +1,55 @@
-# ============================================
-# OPENSHEETS - .gitignore
-# ============================================
+node_modules
+.DS_Store
+dist
+dist-ssr
+*.local
+.env
+.env.*
+!.env.example
+.tanstack
+.wrangler
+.output
+.vinxi
+__unconfig*
+todos.json
+*.log
+.vite
 
-# === Dependencies ===
-/node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
+# local maintainer playbooks
+/commits.md
+/deploy.md
+/cleanup.md
+/oracles.md
+/promote.md
+/.agents/skills/openmonetis-commits/
+/.agents/skills/openmonetis-deploy/
+/.agents/skills/openmonetis-cleanup/
+/.agents/skills/openmonetis-oracles/
+/.agents/skills/openmonetis-promote/
+/.claude/skills/openmonetis-commits
+/.claude/skills/openmonetis-deploy
+/.claude/skills/openmonetis-cleanup
+/.claude/skills/openmonetis-oracles
+/.claude/skills/openmonetis-promote
 
-# === Next.js ===
-/.next/
-/out/
-next-env.d.ts
+# turbo
 .turbo
 
-# === Build ===
-/build
-/dist
+# typescript
 *.tsbuildinfo
-.pnpm-store
 
-# === Testing ===
-/coverage
-*.lcov
+# pnpm
+/.pnpm-store/
 
-# === Environment Variables ===
-# Ignora todos os .env exceto .env.example
-.env*
-!.env.example
+# local AI provider sign-ins
+/apps/ai/.ai-homes/
+/apps/ai/.ai-tools/
 
-# === Logs ===
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# test artifacts
+/coverage/
+/playwright-report/
+/test-results/
 
-# === OS Files ===
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-*.swp
-*.swo
-*~
-
-# === IDEs ===
-# VSCode
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-*.code-workspace
-
-# JetBrains (WebStorm, IntelliJ, etc)
-.idea/
-*.iml
-*.iws
-*.ipr
-
-# Sublime Text
-*.sublime-workspace
-*.sublime-project
-
-# Vim
-[._]*.s[a-v][a-z]
-[._]*.sw[a-p]
-[._]s[a-rt-v][a-z]
-[._]ss[a-gi-z]
-[._]sw[a-p]
-
-# === Certificates ===
-*.pem
-*.key
-*.cert
-*.crt
-
-# === Deploy Platforms ===
+# local Claude Code launch configuration
+/.claude/launch.json
 .vercel
-.netlify
-
-# === Database ===
-*.sqlite
-*.sqlite3
-*.db
-
-# === Docker ===
-# Não ignora docker-compose.yml e Dockerfile
-# Ignora apenas dados e logs locais
-docker-compose.override.yml
-*.log
-
-# === AI Assistants (Claude, Gemini, Cursor, etc) ===
-# Arquivos de configuração de assistentes de IA
-.claude/
-.gemini/
-.cursor/
-CLAUDE.md
-AGENTS.md
-claude.md
-agents.md
-
-# === Backups e Temporários ===
-*.bak
-*.backup
-*.tmp
-*.temp
-~$*
-
-# === Outros ===
-# Arquivos de lock temporários
-package-lock.json  # Se usa pnpm, não precisa do npm lock
-yarn.lock          # Se usa pnpm, não precisa do yarn lock
-
-# Drizzle Studio local cache
-.drizzle/
-
-# TypeScript cache
-.tsbuildinfo
-
-# Local development files
-.local/
-local/
-scratch/
-playground/

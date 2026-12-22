@@ -1,0 +1,40 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/.ai-homes",
+      "!**/.ai-tools",
+      "!!**/.claude",
+      "!**/dist",
+      "!**/.output",
+      "!**/.vinxi",
+      "!**/.tanstack",
+      "!**/.turbo",
+      "!**/coverage",
+      "!**/playwright-report",
+      "!**/test-results",
+      "!**/drizzle",
+      "!**/public/flags/*.svg",
+      "!**/src/routeTree.gen.ts"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  }
+}

@@ -1,17 +1,4 @@
 {
-  "files.exclude": {
-    "**/.git": true,
-    "**/.svn": true,
-    "**/.hg": true,
-    "**/.DS_Store": true,
-    "**/Thumbs.db": true,
-    "**/node_modules": true,
-    "node_modules": true,
-    "**/.vscode": true,
-    ".vscode": true,
-    "**/.next": true,
-    ".next": true
-  },
-  "explorerExclude.backup": {},
-  "editor.defaultFormatter": "esbenp.prettier-vscode"
+  "chat.fontFamily": "Anthropic Sans Text, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, Noto Sans, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji",
+  "chat.fontSize": 14
 }

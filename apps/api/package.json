@@ -1,0 +1,46 @@
+{
+  "name": "@openmonetis/api",
+  "version": "0.24.0",
+  "type": "module",
+  "private": true,
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "dev": "DOTENV_CONFIG_PATH=../../.env tsx watch --import dotenv/config src/index.ts",
+    "build": "tsc --noEmit",
+    "db:seed": "DOTENV_CONFIG_PATH=../../.env tsx --import dotenv/config src/scripts/mock-data.ts",
+    "db:test-user": "DOTENV_CONFIG_PATH=../../.env tsx --import dotenv/config src/scripts/test-user.ts",
+    "db:shared-account": "DOTENV_CONFIG_PATH=../../.env tsx --import dotenv/config src/scripts/shared-account.ts",
+    "worker:recurring-external-expenses": "DOTENV_CONFIG_PATH=../../.env tsx --import dotenv/config src/scripts/recurring-external-expenses.worker.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1169.0",
+    "@aws-sdk/s3-request-presigner": "^3.1169.0",
+    "@better-auth/drizzle-adapter": "^1.7.25",
+    "@better-auth/passkey": "1.7.25",
+    "@hono/node-server": "^2.1.8",
+    "@hono/zod-openapi": "^1.6.3",
+    "@openmonetis/db": "workspace:*",
+    "@openmonetis/domain": "workspace:*",
+    "@openmonetis/shared": "workspace:*",
+    "@openmonetis/validators": "workspace:*",
+    "better-auth": "^1.7.25",
+    "dotenv": "^18.0.10",
+    "drizzle-orm": "^0.45.4",
+    "exceljs": "^4.4.0",
+    "hono": "^4.13.19",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  },
+  "exports": {
+    "./app": "./src/app.ts"
+  }
+}

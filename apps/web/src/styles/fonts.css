@@ -1,0 +1,50 @@
+/*
+ * Self-hosted fonts. Geist is variable (100-900) and split by unicode-range,
+ * so browsers only download the subsets a page actually renders.
+ */
+
+@import "@fontsource-variable/geist";
+
+@font-face {
+  font-family: "Aeonik Fono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/aeonik-fono-regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Aeonik Fono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/aeonik-fono-medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Aeonik Fono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/aeonik-fono-bold.woff2") format("woff2");
+}
+
+:root {
+  --font-aeonik: "Aeonik Fono", ui-monospace, monospace;
+  --font-geist: "Geist Variable", system-ui, sans-serif;
+  --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Every palette scope starts from these, so a theme swatch never inherits the page's faces. */
+:root,
+[data-palette] {
+  --font-app-sans: var(--font-geist);
+  --font-app-mono: var(--font-aeonik);
+  --font-app-heading: var(--font-geist);
+}
+
+/* The Terminal palette sets every text in the monospace face. */
+[data-palette="terminal-dark"] {
+  --font-app-sans: var(--font-app-mono);
+  --font-app-heading: var(--font-app-mono);
+}
