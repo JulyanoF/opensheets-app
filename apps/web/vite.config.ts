@@ -49,15 +49,47 @@ const config = defineConfig(({ mode }) => {
     }
   }
 
+  // On Vercel the API runs in-process inside the web function. CommonJS
+  // dependencies of the API break when bundled by Rolldown (broken interop,
+  // e.g. pg's Pool and exceljs's readable-stream), so they stay external and
+  // Nitro traces them into the function node_modules instead.
+  const vercelExternal = ["pg", "exceljs"];
+  const vercel = Boolean(process.env.VERCEL);
+
   return {
     envDir,
+    ...(vercel
+      ? {
+          environments: {
+            ssr: { build: { rollupOptions: { external: vercelExternal } } },
+            nitro: { build: { rollupOptions: { external: vercelExternal } } },
+          },
+        }
+      : {}),
     resolve: { tsconfigPaths: true },
     plugins: [
       ignoreExpectedClientDisconnects(),
       devtools(),
       tailwindcss(),
       tanstackStart(),
-      ...(process.env.VERCEL ? [nitro()] : []),
+      ...(vercel
+        ? [
+            nitro({
+              config: {
+                plugins: ["./src/nitro/vite-setup.ts"],
+                externals: {
+                  external: vercelExternal,
+                  traceInclude: [
+                    "./node_modules/pg/lib/index.js",
+                    "./node_modules/pg/esm/index.mjs",
+                    "./node_modules/exceljs/excel.js",
+                  ],
+                },
+                rollupConfig: { external: vercelExternal },
+              },
+            }),
+          ]
+        : []),
       viteReact(),
     ],
     build: {

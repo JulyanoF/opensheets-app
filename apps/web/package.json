@@ -19,6 +19,7 @@
     "@base-ui/react": "^1.9.0",
     "@better-auth/passkey": "1.7.25",
     "@fontsource-variable/geist": "5.3.0",
+    "@openmonetis/api": "workspace:*",
     "@openmonetis/domain": "workspace:*",
     "@openmonetis/shared": "workspace:*",
     "@openmonetis/validators": "workspace:*",
@@ -35,8 +36,10 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.4.0",
+    "exceljs": "4.4.0",
     "lucide-react": "^1.73.0",
     "nitro": "^3.0.0",
+    "pg": "^8.23.1",
     "qrcode.react": "4.2.0",
     "react": "^19.3.1",
     "react-day-picker": "^10.0.2",
@@ -47,8 +50,7 @@
     "streamdown": "2.7.1",
     "tailwind-merge": "^3.7.0",
     "use-stick-to-bottom": "1.1.6",
-    "zod": "^4.6.7",
-    "@openmonetis/api": "workspace:*"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@shadcn/lint": "0.2.5",
