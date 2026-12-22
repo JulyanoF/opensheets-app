@@ -87,12 +87,14 @@ export function BankSyncSettings() {
           <>
             <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground text-sm">
               <li>
-                Em <strong>meu.pluggy.ai</strong>, crie a conta gratuita e conecte seu banco (Next,
-                Nubank, Mercado Pago, PicPay ou Neon) pelo Open Finance.
+                Em <strong>meu.pluggy.ai</strong>, crie a conta gratuita e conecte seus bancos
+                (Next, Nubank, Mercado Pago, PicPay ou Neon) pelo Open Finance. É tudo por lá: não
+                precisa do dashboard da Pluggy nem liberar modo produção.
               </li>
               <li>
-                Em <strong>dashboard.pluggy.ai</strong>, crie uma aplicação, ative o conector{" "}
-                <strong>MeuPluggy</strong> e conecte cada banco por ele para pegar o item ID.
+                Ainda no <strong>Meu Pluggy</strong>, abra o menu do seu perfil e entre em{" "}
+                <strong>Acesso via API</strong> para pegar o Client ID, o Client Secret e o item ID
+                de cada banco conectado.
               </li>
               <li>
                 Cole abaixo o Client ID, o Client Secret e os item IDs. O segredo fica cifrado e
