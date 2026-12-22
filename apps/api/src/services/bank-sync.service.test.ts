@@ -15,6 +15,7 @@ function setup(
       amount: number;
       date: string;
       direction?: "debit" | "credit";
+      sourceBank?: string | null;
       payer?: { name?: string | null; documentNumber?: string | null } | null;
       receiver?: { name?: string | null; documentNumber?: string | null } | null;
     }>;
@@ -118,6 +119,12 @@ function setup(
       if (index < 0) return false;
       schedules.splice(index, 1);
       return true;
+    },
+    async updateMatchSources(_userId, sources) {
+      for (const source of sources) {
+        const match = matches.find((entry) => entry.externalId === source.externalId);
+        if (match) match.sourceBank = source.sourceBank;
+      }
     },
     async updateMatch(_userId, id, data) {
       const match = matches.find((entry) => entry.id === id);
@@ -273,22 +280,22 @@ describe("bank sync service", () => {
     // fatura (total, installment), while a non-card entry gets none.
     assert.ok(!("cardBills" in status));
     const december = await service.cardBill("user-1", {
-      name: "Cartão Julyano",
+      name: "Cartão João",
       period: "2026-12",
       dueDate: "2026-12-20",
       amount: 120.5,
-      personName: "Julyano",
+      personName: "João",
     });
     assert.equal(december.bill?.dueDate, "2026-12-20");
     assert.equal(december.bill?.total, 120.5);
     assert.equal(december.bill?.expenses[0]?.installmentNumber, 2);
     assert.equal(december.bill?.expenses[0]?.totalInstallments, 6);
     const january = await service.cardBill("user-1", {
-      name: "Cartão Julyano",
+      name: "Cartão João",
       period: "2027-01",
       dueDate: "2027-01-20",
       amount: 1,
-      personName: "Julyano",
+      personName: "João",
     });
     assert.equal(january.bill?.expenses[0]?.status, "pending");
     const notCard = await service.cardBill("user-1", {
@@ -333,21 +340,21 @@ describe("bank sync service", () => {
       "user-1",
     );
     const december = await service.cardBill("user-1", {
-      name: "Cartão Julyano",
+      name: "Cartão João",
       period: "2026-12",
       dueDate: "2026-12-21",
       amount: 2590,
-      personName: "Julyano",
+      personName: "João",
     });
     assert.equal(december.bill?.dueDate, "2026-12-01");
     assert.equal(december.bill?.total, 2590);
     assert.equal(december.bill?.expenses.length, 2);
     const january = await service.cardBill("user-1", {
-      name: "Cartão Julyano",
+      name: "Cartão João",
       period: "2027-01",
       dueDate: "2027-01-21",
       amount: 1,
-      personName: "Julyano",
+      personName: "João",
     });
     assert.equal(january.bill?.total, 300);
   });
@@ -431,7 +438,7 @@ describe("bank sync service", () => {
       debits: [
         {
           externalId: "agua-1",
-          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556",
+          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
           amount: 45,
           date: "2026-12-18",
         },
@@ -455,7 +462,7 @@ describe("bank sync service", () => {
       debits: [
         {
           externalId: "agua-retry",
-          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556",
+          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
           amount: 19.9,
           date: "2026-12-18",
         },
@@ -496,18 +503,19 @@ describe("bank sync service", () => {
   it("next occurrence of a named description enters alone with that name", async () => {
     const { service, settled, settledAmounts } = setup({
       seedRules: [
-        { descriptionKey: "compra cartao visa leomaster bebid docto", targetName: "Água" },
+        { descriptionKey: "compra cartao visa distribuidora bebidas docto", targetName: "Água" },
       ],
       seedMatches: [
         {
           id: "match-agua-old",
           userId: "user-1",
           externalId: "agua-0",
-          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 111111",
+          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 111111",
           amount: "45.00",
           date: new Date("2026-12-05T12:00:00.000Z"),
           status: "confirmed",
           direction: "debit",
+          sourceBank: null,
           candidates: [{ namedNew: true }],
           matchedName: "Água",
         },
@@ -515,7 +523,7 @@ describe("bank sync service", () => {
       debits: [
         {
           externalId: "agua-2",
-          description: "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 999999",
+          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 999999",
           amount: 52.5,
           date: "2026-12-20",
         },
@@ -577,7 +585,7 @@ describe("bank sync manual month", () => {
 const salarySchedule = {
   id: "sched-salary",
   userId: "user-1",
-  name: "Salário Julyano",
+  name: "Salário João",
   kind: "salary",
   ruleType: "fixed_days",
   days: [5, 20],
@@ -610,7 +618,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     ]);
     const status = await service.status("user-1");
     assert.equal(status.incomeSchedules[0]?.nextExpectedDate, "2027-01-05");
-    assert.equal(status.recent[0]?.matchedName, "Salário Julyano · 2026-12-05");
+    assert.equal(status.recent[0]?.matchedName, "Salário João · 2026-12-05");
     assert.equal(status.recent[0]?.direction, "credit");
   });
 
@@ -658,7 +666,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
         {
           ...salarySchedule,
           id: "sched-13",
-          name: "13º Julyano",
+          name: "13º João",
           kind: "thirteenth",
           days: [20],
           months: [11, 12],
@@ -708,7 +716,7 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     const { service } = setup({ debits: [] });
     const status = await service.saveIncomeSchedule(
       {
-        name: "Salário Bárbara",
+        name: "Salário Maria",
         kind: "salary",
         ruleType: "business_day",
         days: [5],
@@ -749,24 +757,24 @@ describe("bank sync income schedules (dias de pagamento)", () => {
 describe("bank sync own-account transfers", () => {
   it("Pix to himself settles nothing, waits for nothing and unlearns the generic rule", async () => {
     const { service, settled, rules, matches } = setup({
-      ownerNames: ["Julyano", "Bárbara"],
+      ownerNames: ["João", "Maria"],
       seedRules: [
         {
-          descriptionKey: "transferencia enviada pelo pix julyano felipe",
-          targetName: "Vivo Julyano",
+          descriptionKey: "transferencia enviada pelo pix joao silva",
+          targetName: "Vivo João",
         },
       ],
       debits: [
         {
           externalId: "own-out",
-          description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+          description: "Transferência enviada pelo Pix João Silva",
           amount: 200,
           date: "2026-12-20",
           direction: "debit",
         },
         {
           externalId: "own-in",
-          description: "Transferência recebida pelo Pix Julyano Felipe Kramer",
+          description: "Transferência recebida pelo Pix João Silva",
           amount: 200,
           date: "2026-12-20",
           direction: "credit",
@@ -791,12 +799,12 @@ describe("bank sync own-account transfers", () => {
 
   it("own credit does not settle an expected payday", async () => {
     const { service, settledAmounts } = setup({
-      ownerNames: ["Julyano"],
+      ownerNames: ["João"],
       schedules: [salarySchedule],
       debits: [
         {
           externalId: "own-credit",
-          description: "Transferência recebida pelo Pix Julyano Felipe Kramer",
+          description: "Transferência recebida pelo Pix João Silva",
           amount: 3000,
           date: "2026-12-05",
           direction: "credit",
@@ -821,8 +829,8 @@ describe("bank sync own-account transfers", () => {
           amount: 200,
           date: "2026-12-20",
           direction: "debit",
-          payer: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
-          receiver: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
+          payer: { name: "João Silva", documentNumber: "***.123.456-**" },
+          receiver: { name: "João Silva", documentNumber: "***.123.456-**" },
         },
       ],
     });
@@ -837,7 +845,7 @@ describe("bank sync own-account transfers", () => {
   });
 
   it("manually confirming a legacy own pending settles but does not learn the generic link", async () => {
-    const { service, settled, rules, matches } = setup({ ownerNames: ["Julyano"], debits: [] });
+    const { service, settled, rules, matches } = setup({ ownerNames: ["João"], debits: [] });
     await service.connect(
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
@@ -846,16 +854,61 @@ describe("bank sync own-account transfers", () => {
       id: "legacy-own",
       userId: "user-1",
       externalId: "legacy-own-tx",
-      description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+      description: "Transferência enviada pelo Pix João Silva",
       amount: "1300.00",
       date: new Date("2026-12-20T12:00:00.000Z"),
       status: "pending",
       direction: "debit",
+      sourceBank: null,
       candidates: [],
       matchedName: null,
     });
     await service.confirm("legacy-own", ["b"], "user-1");
     assert.deepEqual(settled, ["b"]);
     assert.deepEqual(rules, []);
+  });
+  it("shows the origin bank and backfills it on an already pending movement", async () => {
+    const { service, matches } = setup({
+      seedMatches: [
+        {
+          id: "match-old",
+          userId: "user-1",
+          externalId: "tx-old",
+          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
+          amount: "45.00",
+          date: new Date("2026-12-18T12:00:00.000Z"),
+          status: "pending",
+          direction: "debit",
+          sourceBank: null,
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+      debits: [
+        {
+          externalId: "tx-old",
+          description: "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001",
+          amount: 45,
+          date: "2026-12-18",
+          sourceBank: "Next",
+        },
+        {
+          externalId: "tx-new",
+          description: "PIX ENVIADO LOJA",
+          amount: 500,
+          date: "2026-12-19",
+          sourceBank: "Nubank",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    const byExternal = new Map(matches.map((match) => [match.externalId, match.sourceBank]));
+    assert.equal(byExternal.get("tx-old"), "Next");
+    assert.equal(byExternal.get("tx-new"), "Nubank");
+    assert.deepEqual(status.pending.map((match) => match.sourceBank).sort(), ["Next", "Nubank"]);
   });
 });

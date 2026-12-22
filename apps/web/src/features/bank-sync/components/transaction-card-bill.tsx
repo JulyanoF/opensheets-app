@@ -6,7 +6,7 @@ import { formatCurrency } from "@/lib/money-presentation";
 import { bankCardBillQueryOptions } from "../bank-sync.queries";
 
 /**
- * Gastos da fatura dentro do lançamento do cartão (ex.: Cartão Julyano),
+ * Gastos da fatura dentro do lançamento do cartão (ex.: Cartão João),
  * não na tela de Integrações. Só aparece em lançamento de fatura de cartão.
  */
 export function TransactionCardBill({ detail }: { detail: TransactionOutput }) {

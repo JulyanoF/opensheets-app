@@ -45,6 +45,7 @@ export type BankSyncMatchRecord = {
   date: Date;
   status: string;
   direction: string;
+  sourceBank: string | null;
   candidates: unknown[];
   matchedName: string | null;
 };
@@ -97,12 +98,18 @@ export type BankSyncRepository = {
     date: Date;
     status: string;
     direction: string;
+    sourceBank: string | null;
     candidates: unknown[];
     matchedName: string | null;
   }): Promise<BankSyncMatchRecord | null>;
   listRules(userId: string): Promise<Array<{ descriptionKey: string; targetName: string }>>;
   upsertRule(userId: string, descriptionKey: string, targetName: string): Promise<void>;
   deleteRule(userId: string, descriptionKey: string): Promise<void>;
+  /** Backfill origin bank on already-known movements (pending list). */
+  updateMatchSources?(
+    userId: string,
+    sources: Array<{ externalId: string; sourceBank: string }>,
+  ): Promise<void>;
   updateMatch(
     userId: string,
     id: string,
@@ -142,6 +149,8 @@ export type BankDebit = {
   amount: number;
   date: string;
   direction?: "debit" | "credit";
+  /** Origin bank/institution name reported by the provider. */
+  sourceBank?: string | null;
   /** Pluggy paymentData participants; used in memory only, never stored. */
   payer?: { name?: string | null; documentNumber?: string | null } | null;
   receiver?: { name?: string | null; documentNumber?: string | null } | null;
@@ -219,6 +228,18 @@ export const pluggyGateway: BankSyncGateway = {
     const debits: BankDebit[] = [];
     const cardExpenses: BankCardExpense[] = [];
     for (const itemId of itemIds) {
+      // Origin bank for every movement of this connection: the item's
+      // connector is the institution (Next, Nubank, ...). Account names
+      // alone are often just "Conta corrente", so prefer the connector.
+      let connectorName: string | null = null;
+      try {
+        const item = await pluggyJson<{
+          connector?: { name?: string | null } | null;
+        }>(`/items/${encodeURIComponent(itemId)}`, { headers });
+        connectorName = item.connector?.name?.trim() || null;
+      } catch {
+        // Origin is presentation; the statement reading must not fail for it.
+      }
       const accounts = await pluggyJson<{
         results: Array<{
           id: string;
@@ -327,6 +348,10 @@ export const pluggyGateway: BankSyncGateway = {
               amount: Math.abs(row.amount),
               date: row.date.slice(0, 10),
               direction: row.amount < 0 ? "debit" : "credit",
+              sourceBank: (connectorName ?? account.marketingName ?? account.name ?? null)?.slice(
+                0,
+                160,
+              ),
               payer: row.paymentData?.payer ?? null,
               receiver: row.paymentData?.receiver ?? null,
             });
@@ -528,7 +553,7 @@ export function createBankSyncService(
   }
 
   /**
-   * The fatura behind one card lançamento (ex.: "Cartão Julyano" de dezembro):
+   * The fatura behind one card lançamento (ex.: "Cartão João" de dezembro):
    * its purchases belong inside that lançamento, not in Integrações. Only a
    * lançamento that is a card bill gets one, matched by due month and, when
    * two cards share the month, by total/person/card name — never guessed.
@@ -622,7 +647,7 @@ export function createBankSyncService(
         throw badRequest("Escolha um mês até o mês atual.", "BANK_SYNC_INVALID_MONTH");
       }
       // Manual month: read that month's statement, reaching back the early
-      // tolerance (bills paid weeks before the due date, e.g. Copel due
+      // tolerance (bills paid weeks before the due date, e.g. Conta de luz due
       // 20/12 paid 28/11) and forward the normal tolerance for late payments,
       // and reprocess ignored/pending rows. Normal reading keeps the recent
       // lookback window.
@@ -639,6 +664,15 @@ export function createBankSyncService(
       });
       const debits = read.debits.filter(
         (debit) => debit.date >= dateFrom && (!dateTo || debit.date <= dateTo),
+      );
+      // Movements already known (pending/auto) are skipped below, so stamp
+      // their origin bank here; otherwise the pending list would keep
+      // showing old rows without the bank until they are resolved.
+      await repository.updateMatchSources?.(
+        userId,
+        debits.flatMap((debit) =>
+          debit.sourceBank ? [{ externalId: debit.externalId, sourceBank: debit.sourceBank }] : [],
+        ),
       );
       // Card purchases reach further back than the statement window (the
       // gateway already bounds them); only the manual month's end applies.
@@ -759,7 +793,7 @@ export function createBankSyncService(
         }
         const descriptionKey = bankSyncDescriptionKey(debit.description);
         // Description the user named themselves (ex.: "Água" for
-        // "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556", recurring
+        // "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001", recurring
         // without fixed dates): no lançamento waits for it, so each new
         // occurrence creates its own já baixado with that name. Only when
         // nothing existing was suggested, so a real lançamento never loses.
@@ -1182,6 +1216,7 @@ function matchData(
     date: new Date(`${debit.date}T12:00:00.000Z`),
     status,
     direction: debit.direction ?? "debit",
+    sourceBank: debit.sourceBank ?? null,
     candidates,
     matchedName,
   };
@@ -1195,6 +1230,7 @@ function present(record: BankSyncMatchRecord): BankSyncMatch {
     date: toDateString(record.date),
     status: record.status as BankSyncMatch["status"],
     direction: record.direction === "credit" ? "credit" : "debit",
+    sourceBank: record.sourceBank ?? null,
     candidates: record.candidates as BankSyncCandidate[],
     matchedName: record.matchedName,
   };

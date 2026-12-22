@@ -17,7 +17,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 - **Cadastrar nome novo** na confirmação de pagamento do banco (Ajustes → Integrações): para
   gasto recorrente sem data fixa e sem lançamento cadastrado (ex.: compra de água que vem no
-  extrato como "COMPRA CARTAO VISA - LEOMASTER BEBID - DOCTO: 214556"), o usuário dá o próprio
+  extrato como "COMPRA CARTAO VISA - DISTRIBUIDORA BEBIDAS - DOCTO: 000001"), o usuário dá o próprio
   nome (ex.: Água), o lançamento nasce já baixado com o valor real na categoria Outros e a
   descrição do extrato é aprendida — nas próximas leituras a mesma descrição já entra sozinha
   com esse nome. Gasto sem lançamento correspondente não é mais ignorado em silêncio: aguarda
@@ -39,7 +39,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   pelo botão **Ler extrato agora**, e pagamentos feitos no banco marcam o lançamento como pago
   automaticamente quando o casamento por valor, data e descrição é claro. Pagamentos ambíguos
   aguardam confirmação na mesma tela, escolhendo qual lançamento foi. As regras cobrem valor
-  exato (boleto, transferência identificada), valor aproximado com descrição (luz/Copel), fatura
+  exato (boleto, transferência identificada), valor aproximado com descrição (luz/Conta de luz), fatura
   de cartão com valor dinâmico identificada pela descrição e aprendizado do vínculo
   descrição→lançamento a cada confirmação, para os meses seguintes baixarem sozinhos.
 - Em Ajustes → Integrações → Banco conectado, dá para marcar um mês e reprocessar o extrato
@@ -50,7 +50,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   tocar em **Escolher outro lançamento** e buscar qualquer lançamento existente pelo nome;
   o vínculo escolhido é aprendido para os meses seguintes.
 - Gastos do cartão de crédito: a leitura do banco também lê as contas de cartão (CREDIT) e
-  os gastos da fatura aparecem dentro do lançamento do cartão (ex.: Cartão Julyano), com o
+  os gastos da fatura aparecem dentro do lançamento do cartão (ex.: Cartão João), com o
   total e todos os gastos que a compõem (descrição, data, parcela quando houver e compras
   ainda em aberto) — não na tela de Integrações. Pagamento da fatura e estornos não entram
   como gasto. Compras sem vínculo de fatura no banco (comum no Nubank via Open Finance) são

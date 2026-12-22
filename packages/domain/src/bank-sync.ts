@@ -6,7 +6,7 @@ export type BankSyncMatchStatus = (typeof bankSyncMatchStatuses)[number];
 export const bankSyncToleranceDays = 10;
 /**
  * Bills are often paid as soon as the boleto arrives, weeks before the due
- * date (Copel due on the 20th, paid on the 28th of the previous month = 22
+ * date (Conta de luz due on the 20th, paid on the 28th of the previous month = 22
  * days early). Early payments get a wider window, used only when nothing
  * matches inside the normal tolerance, so a neighbouring month's entry of
  * the same bill never steals the match.
@@ -235,7 +235,7 @@ function ownerNameMatches(tokens: string[], ownerNames: readonly string[]) {
     const ownerTokens = nameTokens(owner).filter((token) => token.length >= 3);
     if (!ownerTokens.length) return false;
     // Owner tokens must appear as a contiguous name at the start of the
-    // counterparty segment ("Pix enviado Julyano Felipe Kramer"), so a
+    // counterparty segment ("Pix enviado João Silva"), so a
     // payment to someone else that merely mentions the owner later in the
     // description is not treated as own-account.
     return ownerTokens.every((token, index) => tokens[index] === token);
@@ -331,7 +331,7 @@ function dayDistance(a: string, b: string) {
 
 /**
  * Distance to the bank movement. An entry already baixado in the app has an
- * authoritative settlement date, so only that counts (the November Copel
+ * authoritative settlement date, so only that counts (the November Conta de luz
  * baixado on 07/11 must not look 8 days from a 28/11 debit just because its
  * due date was 20/11). Otherwise the due/purchase date is the reference.
  */
@@ -408,7 +408,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
   // It only settles alone when the amount is plausible for that lançamento:
   // a generic "Transferência enviada pelo Pix <próprio nome>" learned once
   // must not auto-settle Vivo (expected R$ 38) with a R$ 70 Pix to himself.
-  // Variable bills identified in the description (Copel) may swing more;
+  // Variable bills identified in the description (Conta de luz) may swing more;
   // placeholder/invoice amounts are dynamic by design. Otherwise the
   // learned entry is offered for confirmation instead of guessed.
   if (learnedTargetName) {
@@ -431,7 +431,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     if (learned.length > 1) return decision("multiple", false, null, learned, "ambiguous");
   }
 
-  // Income (salário dia 5/20 no Next, Bradesco da Bárbara): amount is
+  // Income (salário em dias fixos em um banco, outro banco da parceira): amount is
   // approximate and may be a placeholder (0/0,01/1) in the lançamento, so a
   // single open income in the window with a salary-like description settles
   // with the real amount; more than one asks the user to confirm the link.
@@ -505,7 +505,7 @@ function decideInWindow<T extends BankSyncMatchCandidate>(
     return decision("multiple", false, null, ranked, "ambiguous");
   }
 
-  // Approximate amount (Copel e afins): needs description support to settle alone.
+  // Approximate amount (Conta de luz e afins): needs description support to settle alone.
   const supported = approximate.filter(
     (candidate) => getDescriptionSimilarity(target.description, candidate.name) > 0,
   );

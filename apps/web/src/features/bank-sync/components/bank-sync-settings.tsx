@@ -241,6 +241,7 @@ export function BankSyncSettings() {
               <p key={match.id} className="text-muted-foreground text-sm">
                 {match.matchedName ?? match.description} — {formatCurrency(match.amount)} em{" "}
                 {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")}
+                {match.sourceBank ? ` · Banco de origem: ${match.sourceBank}` : ""}
               </p>
             ))}
           </div>
@@ -280,6 +281,9 @@ function PendingMatch({
         <strong>{formatCurrency(match.amount)}</strong> em{" "}
         {new Date(`${match.date}T12:00:00`).toLocaleDateString("pt-BR")} — {match.description}
       </p>
+      {match.sourceBank ? (
+        <p className="text-muted-foreground text-sm">Banco de origem: {match.sourceBank}</p>
+      ) : null}
       <p className="text-muted-foreground text-sm">
         {match.direction === "credit"
           ? "Qual receita foi essa entrada? Se adiantou dois pagamentos (férias), divida entre os dois dias."
@@ -522,7 +526,7 @@ function IncomeSchedules({
             id="income-schedule-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Ex.: Salário Julyano"
+            placeholder="Ex.: Salário João"
           />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

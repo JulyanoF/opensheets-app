@@ -26,10 +26,10 @@ describe("decideBankSyncMatch", () => {
     assert.equal(d.suggested?.id, "a");
   });
 
-  it("Copel approximate amount with description settles", () => {
+  it("Conta de luz approximate amount with description settles", () => {
     const d = decideBankSyncMatch(
-      { amount: 213.47, date: "2026-12-19", description: "DEB AUTOMATICO COPEL DISTRIBUICAO" },
-      [candidate("luz", "Copel luz", 180), candidate("net", "Internet", 120)],
+      { amount: 213.47, date: "2026-12-19", description: "DEB AUTOMATICO COMPANHIA DE LUZ" },
+      [candidate("luz", "Conta de luz", 180), candidate("net", "Internet", 120)],
     );
     assert.equal(d.automatic, true);
     assert.equal(d.reason, "approximate");
@@ -96,26 +96,26 @@ describe("decideBankSyncMatch", () => {
 
   it("learned link settles next month even with new amount", () => {
     const d = decideBankSyncMatch(
-      { amount: 260.1, date: "2027-01-19", description: "DEB AUTOMATICO COPEL 123456" },
-      [candidate("luz", "Copel luz", 180, "expense", "2027-01-20")],
-      "Copel luz",
+      { amount: 260.1, date: "2027-01-19", description: "DEB AUTOMATICO LUZ 123456" },
+      [candidate("luz", "Conta de luz", 180, "expense", "2027-01-20")],
+      "Conta de luz",
     );
     assert.equal(d.automatic, true);
     assert.equal(d.reason, "learned");
   });
 
   it("learned generic Pix does not auto-settle Vivo with implausible amount", () => {
-    // Real case: Pix de R$ 70 para ele mesmo casou sozinho com Vivo Julyano
+    // Real case: Pix de R$ 70 para ele mesmo casou sozinho com Vivo João
     // (esperado R$ 38) por regra aprendida genérica; o boleto real de R$ 38
     // depois foi parar no mês seguinte.
     const d = decideBankSyncMatch(
       {
         amount: 70,
         date: "2026-12-06",
-        description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+        description: "Transferência enviada pelo Pix João Silva",
       },
-      [candidate("vivo", "Vivo Julyano", 38, "expense", "2026-12-20")],
-      "Vivo Julyano",
+      [candidate("vivo", "Vivo João", 38, "expense", "2026-12-20")],
+      "Vivo João",
     );
     assert.equal(d.automatic, false);
     assert.equal(d.status, "multiple");
@@ -123,7 +123,7 @@ describe("decideBankSyncMatch", () => {
   });
 
   it("description key drops numbers", () => {
-    assert.equal(bankSyncDescriptionKey("DEB AUTOMATICO COPEL 123456 789"), "deb automatico copel");
+    assert.equal(bankSyncDescriptionKey("DEB AUTOMATICO LUZ 123456 789"), "deb automatico luz");
   });
 });
 
@@ -139,7 +139,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
       [
         {
           id: "sal",
-          name: "Salário Julyano",
+          name: "Salário João",
           amount: 5000,
           kind: "income" as const,
           dueDate: "2026-12-05",
@@ -147,7 +147,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
         },
         {
           id: "luz",
-          name: "Copel",
+          name: "Conta de luz",
           amount: 180,
           kind: "expense" as const,
           dueDate: "2026-12-05",
@@ -166,7 +166,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
       [
         {
           id: "a",
-          name: "Salário Julyano",
+          name: "Salário João",
           amount: 3000,
           kind: "income" as const,
           dueDate: "2026-12-05",
@@ -174,7 +174,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
         },
         {
           id: "b",
-          name: "Salário Bárbara Bradesco",
+          name: "Salário Maria Bradesco",
           amount: 3200,
           kind: "income" as const,
           dueDate: "2026-12-06",
@@ -192,7 +192,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
       [
         {
           id: "luz",
-          name: "Copel",
+          name: "Conta de luz",
           amount: 180,
           kind: "expense" as const,
           dueDate: "2026-12-05",
@@ -228,7 +228,7 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
       [
         {
           id: "cartao",
-          name: "Cartão Bárbara",
+          name: "Cartão Maria",
           amount: 0.01,
           kind: "invoice" as const,
           dueDate: "2026-12-20",
@@ -255,7 +255,7 @@ describe("decideBankSyncMatch already baixado in December", () => {
       { amount: 38, date: "2026-12-16", description: "PAGTO ELETRON COBRANCA VIA NEXT" },
       [
         {
-          ...candidate("vivo", "Vivo Julyano", 38, "expense", "2026-12-20"),
+          ...candidate("vivo", "Vivo João", 38, "expense", "2026-12-20"),
           alreadySettled: true,
           settledDate: "2026-12-16",
         },
@@ -265,17 +265,17 @@ describe("decideBankSyncMatch already baixado in December", () => {
     assert.equal(d.suggested?.id, "vivo");
   });
 
-  it("placeholder card invoices ask which card (his vs Bárbara)", () => {
+  it("placeholder card invoices ask which card (his vs Maria)", () => {
     const d = decideBankSyncMatch(
       { amount: 400, date: "2026-12-15", description: "Pagamento de fatura" },
       [
         {
-          ...candidate("barbara", "Cartão Bárbara", 1, "invoice", "2026-12-20"),
+          ...candidate("barbara", "Cartão Maria", 1, "invoice", "2026-12-20"),
           alreadySettled: true,
           settledDate: "2026-12-21",
         },
         {
-          ...candidate("julyano", "Cartão Julyano", 1, "invoice", "2026-12-24"),
+          ...candidate("joao", "Cartão João", 1, "invoice", "2026-12-24"),
           alreadySettled: true,
           settledDate: "2026-12-21",
         },
@@ -285,47 +285,47 @@ describe("decideBankSyncMatch already baixado in December", () => {
     assert.equal(d.candidates.length, 2);
   });
 
-  it("Copel paid 22 days before the due date links to that month (28/11 -> 20/12)", () => {
+  it("Conta de luz paid 22 days before the due date links to that month (28/11 -> 20/12)", () => {
     const d = decideBankSyncMatch(
       {
-        amount: 243.91,
+        amount: 241.50,
         date: "2026-11-28",
-        description: "PIX QR CODE ESTATICO - DES COPEL DISTRIBUICAO S. 28/11",
+        description: "PIX QR CODE ESTATICO - DES COMPANHIA DE LUZ S. 28/11",
       },
-      [candidate("copel-dez", "Copel", 240, "expense", "2026-12-20")],
+      [candidate("luz-dez", "Conta de luz", 240, "expense", "2026-12-20")],
     );
     assert.equal(d.automatic, true);
-    assert.equal(d.suggested?.id, "copel-dez");
+    assert.equal(d.suggested?.id, "luz-dez");
   });
 
   it("previous month already baixado does not steal the early payment", () => {
     const d = decideBankSyncMatch(
       {
-        amount: 243.91,
+        amount: 241.50,
         date: "2026-11-28",
-        description: "PIX QR CODE ESTATICO - DES COPEL DISTRIBUICAO S. 28/11",
+        description: "PIX QR CODE ESTATICO - DES COMPANHIA DE LUZ S. 28/11",
       },
       [
         {
-          ...candidate("copel-nov", "Copel", 240, "expense", "2026-11-20"),
+          ...candidate("luz-nov", "Conta de luz", 240, "expense", "2026-11-20"),
           alreadySettled: true,
           settledDate: "2026-11-07",
         },
         {
-          ...candidate("copel-dez", "Copel", 240, "expense", "2026-12-20"),
+          ...candidate("luz-dez", "Conta de luz", 240, "expense", "2026-12-20"),
           alreadySettled: true,
           settledDate: "2026-11-28",
         },
       ],
     );
     assert.equal(d.automatic, true);
-    assert.equal(d.suggested?.id, "copel-dez");
+    assert.equal(d.suggested?.id, "luz-dez");
   });
 
   it("payment more than 10 days after the due date still does not link alone", () => {
     const d = decideBankSyncMatch(
-      { amount: 243.91, date: "2026-12-05", description: "PIX COPEL DISTRIBUICAO" },
-      [candidate("copel-nov", "Copel", 240, "expense", "2026-11-20")],
+      { amount: 241.50, date: "2026-12-05", description: "PIX COMPANHIA DE LUZ" },
+      [candidate("luz-nov", "Conta de luz", 240, "expense", "2026-11-20")],
     );
     assert.equal(d.status, "none");
     assert.equal(d.candidates.length, 0);
@@ -333,7 +333,7 @@ describe("decideBankSyncMatch already baixado in December", () => {
 
   it("December apartamento paid in late November is in window via settledDate", () => {
     const d = decideBankSyncMatch(
-      { amount: 1300, date: "2026-11-28", description: "PIX ENVIADO JULYANO FELIPE KRAMER" },
+      { amount: 1300, date: "2026-11-28", description: "PIX ENVIADO JOAO SILVA" },
       [
         {
           ...candidate("apto-dez", "Apartamento", 1300, "expense", "2026-12-20"),
@@ -397,17 +397,17 @@ describe("own-account transfers are neutral", () => {
     assert.equal(
       isOwnBankTransfer(
         {
-          description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+          description: "Transferência enviada pelo Pix João Silva",
           direction: "debit",
         },
-        ["Julyano", "Bárbara"],
+        ["João", "Maria"],
       ),
       true,
     );
     assert.equal(
       isOwnBankTransfer(
-        { description: "Transferência enviada pelo Pix Regiane Silva", direction: "debit" },
-        ["Julyano", "Bárbara"],
+        { description: "Transferência enviada pelo Pix Ana Souza", direction: "debit" },
+        ["João", "Maria"],
       ),
       false,
     );
@@ -418,8 +418,8 @@ describe("own-account transfers are neutral", () => {
       isOwnBankTransfer({
         description: "TED ENVIADA",
         direction: "debit",
-        payer: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
-        receiver: { name: "Julyano Felipe Kramer", documentNumber: "***.123.456-**" },
+        payer: { name: "João Silva", documentNumber: "***.123.456-**" },
+        receiver: { name: "João Silva", documentNumber: "***.123.456-**" },
       }),
       true,
     );
@@ -427,8 +427,8 @@ describe("own-account transfers are neutral", () => {
       isOwnBankTransfer({
         description: "TED ENVIADA",
         direction: "debit",
-        payer: { name: "Julyano Felipe Kramer" },
-        receiver: { name: "Regiane Silva" },
+        payer: { name: "João Silva" },
+        receiver: { name: "Ana Souza" },
       }),
       false,
     );
@@ -441,14 +441,14 @@ describe("own-account transfers are neutral", () => {
           externalId: "out",
           amount: 70,
           date: "2026-12-06",
-          description: "Transferência enviada pelo Pix Julyano Felipe Kramer",
+          description: "Transferência enviada pelo Pix João Silva",
           direction: "debit",
         },
         {
           externalId: "in",
           amount: 70,
           date: "2026-12-06",
-          description: "Transferência recebida pelo Pix Julyano Felipe Kramer",
+          description: "Transferência recebida pelo Pix João Silva",
           direction: "credit",
         },
         {
@@ -466,7 +466,7 @@ describe("own-account transfers are neutral", () => {
           direction: "debit",
         },
       ],
-      ["Julyano"],
+      ["João"],
     );
     assert.deepEqual([...ids].sort(), ["in", "out"]);
   });
