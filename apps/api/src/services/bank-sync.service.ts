@@ -908,6 +908,100 @@ export function createBankSyncService(
     return { options };
   }
 
+  /**
+   * Resolving one pending movement also resolves every other pending
+   * movement with the same bank description (document numbers stripped by
+   * the description key) and direction: the user just taught what that
+   * description is, so equal cases must not wait for another manual tap.
+   * Existing-entry links pick the same-named lançamento of each movement's
+   * own month; a registered new name creates one lançamento per movement.
+   * A movement whose lançamento does not exist yet, or whose settlement is
+   * refused, stays pending instead of failing the manual confirmation.
+   */
+  async function resolveEqualPending(
+    source: BankSyncMatchRecord,
+    targetName: string,
+    mode: "existing" | "named",
+    userId: string,
+    reservedIds: ReadonlySet<string> = new Set(),
+  ) {
+    const key = bankSyncDescriptionKey(source.description);
+    const equal = (await repository.listMatches(userId, ["pending"], 500))
+      .filter(
+        (match) =>
+          match.id !== source.id &&
+          match.direction === source.direction &&
+          bankSyncDescriptionKey(match.description) === key,
+      )
+      .sort((a, b) => a.date.getTime() - b.date.getTime());
+    const reserved = new Set(reservedIds);
+    for (const match of equal) {
+      const date = toDateString(match.date);
+      const amount = Math.abs(Number(match.amount));
+      try {
+        if (mode === "named") {
+          await transactions.settle(
+            userId,
+            {
+              id: `named:${match.id}`,
+              name: targetName,
+              amount,
+              dueDate: date,
+              purchaseDate: date,
+              kind: match.direction === "credit" ? "income" : "expense",
+              recordId: null,
+              recurringRuleId: null,
+              customName: true,
+              statementDescription: match.description,
+            },
+            date,
+            amount,
+          );
+          await repository.updateMatch(userId, match.id, {
+            status: "confirmed",
+            matchedName: targetName,
+            candidates: [namedNewMarker],
+          });
+          continue;
+        }
+        const existing = await transactions.listUnpaid(userId, date.slice(0, 7));
+        const slots =
+          match.direction === "credit"
+            ? slotCandidates(
+                await repository.listIncomeSchedules(userId),
+                date,
+                match.description,
+                existing,
+                await fulfilledSlotKeys(userId),
+              )
+            : [];
+        const candidate = [...existing, ...slots]
+          .filter(
+            (entry) =>
+              !reserved.has(entry.id) &&
+              normalizeSearch(entry.name) === normalizeSearch(targetName) &&
+              (match.direction === "credit" ? entry.kind === "income" : entry.kind !== "income") &&
+              (!entry.alreadySettled || entry.settledDate === date),
+          )
+          .sort(
+            (a, b) =>
+              Math.abs(Date.parse(a.dueDate ?? a.purchaseDate) - Date.parse(date)) -
+                Math.abs(Date.parse(b.dueDate ?? b.purchaseDate) - Date.parse(date)) ||
+              Math.abs(a.amount - amount) - Math.abs(b.amount - amount),
+          )[0];
+        if (!candidate) continue;
+        await transactions.settle(userId, candidate, date, amount);
+        reserved.add(candidate.id);
+        await repository.updateMatch(userId, match.id, {
+          status: "confirmed",
+          matchedName: matchedLabel(candidate),
+        });
+      } catch {
+        // Leave this equal case pending; the manual confirmation stands.
+      }
+    }
+  }
+
   async function confirm(
     matchId: string,
     candidateIds: string[],
@@ -961,15 +1055,14 @@ export function createBankSyncService(
     // chosen lançamento, but its generic description must not be learned:
     // the next such transfer may serve a completely different purpose.
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
-    if (
-      isOwnBankTransfer(
-        {
-          description: match.description,
-          direction: match.direction === "credit" ? "credit" : "debit",
-        },
-        ownerNames,
-      )
-    ) {
+    const ownTransfer = isOwnBankTransfer(
+      {
+        description: match.description,
+        direction: match.direction === "credit" ? "credit" : "debit",
+      },
+      ownerNames,
+    );
+    if (ownTransfer) {
       await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
     } else {
       await repository.upsertRule(
@@ -982,6 +1075,17 @@ export function createBankSyncService(
       status: "confirmed",
       matchedName: chosen.map(matchedLabel).join(" + ").slice(0, 160),
     });
+    // A split across paydays is specific to this credit; a single link
+    // teaches the description, so equal pending cases resolve with it.
+    if (!ownTransfer && chosen.length === 1) {
+      await resolveEqualPending(
+        match,
+        chosen[0].name,
+        "existing",
+        userId,
+        new Set(chosen.map((candidate) => candidate.id)),
+      );
+    }
     return status(userId);
   }
 
@@ -1065,6 +1169,7 @@ export function createBankSyncService(
       matchedName: name,
       candidates: [namedNewMarker],
     });
+    await resolveEqualPending(match, name, "named", userId);
     return status(userId);
   }
 

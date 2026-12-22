@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Ao vincular uma movimentação aguardando confirmação a uma despesa existente ou cadastrar
+  um nome novo para ela em Integrações, os outros casos pendentes com a mesma descrição do
+  extrato são vinculados automaticamente também, cada um no lançamento do seu mês ou com o
+  nome cadastrado, sem precisar confirmar um por um.
 - Valor do lançamento colorido pelo tipo, igual no celular e no desktop: receita em verde e
   despesa em vermelho (transferência continua azul), na lista, no detalhe e na revisão de
   importação.

@@ -24,6 +24,16 @@ function setup(
     ownerNames?: string[];
     seedRules?: Array<{ descriptionKey: string; targetName: string }>;
     seedMatches?: BankSyncMatchRecord[];
+    candidates?: Array<{
+      id: string;
+      name: string;
+      amount: number;
+      dueDate: string;
+      purchaseDate: string;
+      recordId: string | null;
+      recurringRuleId: string | null;
+      kind: "expense" | "income";
+    }>;
   } = {},
 ) {
   const matches: BankSyncMatchRecord[] = [...(options.seedMatches ?? [])];
@@ -137,6 +147,7 @@ function setup(
     repository,
     {
       async listUnpaid() {
+        if (options.candidates) return options.candidates;
         return [
           {
             id: "rule-1:2026-12-20",
@@ -453,6 +464,117 @@ describe("bank sync service", () => {
     assert.ok(rules.some((rule) => rule.targetName === "Mercado"));
   });
 
+  it("linking one pending movement also links equal pending cases", async () => {
+    const pendingMatch = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+    ): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "debit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled, settledAmounts } = setup({
+      seedMatches: [
+        pendingMatch("eq-dec", "BOLETO CONDOMINIO - DOCTO: 000001", "200.00", "2026-12-20"),
+        pendingMatch("eq-nov", "BOLETO CONDOMINIO - DOCTO: 000002", "195.00", "2026-11-20"),
+        pendingMatch("eq-other", "BOLETO INTERNET - DOCTO: 000003", "99.00", "2026-12-10"),
+      ],
+      candidates: [
+        {
+          id: "cond-dec",
+          name: "Condominio",
+          amount: 200,
+          dueDate: "2026-12-20",
+          purchaseDate: "2026-12-20",
+          recordId: "cond-dec",
+          recurringRuleId: null,
+          kind: "expense",
+        },
+        {
+          id: "cond-nov",
+          name: "Condominio",
+          amount: 200,
+          dueDate: "2026-11-20",
+          purchaseDate: "2026-11-20",
+          recordId: "cond-nov",
+          recurringRuleId: null,
+          kind: "expense",
+        },
+      ],
+    });
+    const result = await service.confirm("eq-dec", ["cond-dec"], "user-1");
+    assert.deepEqual(settled.sort(), ["cond-dec", "cond-nov"]);
+    assert.equal(settledAmounts.find((entry) => entry.id === "cond-nov")?.amount, 195);
+    assert.deepEqual(
+      result.pending.map((match) => match.id),
+      ["eq-other"],
+    );
+  });
+
+  it("naming one pending movement also names equal pending cases", async () => {
+    const pendingMatch = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+    ): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "debit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled, settledAmounts } = setup({
+      seedMatches: [
+        pendingMatch(
+          "named-dec",
+          "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 000001",
+          "45.00",
+          "2026-12-18",
+        ),
+        pendingMatch(
+          "named-nov",
+          "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 000002",
+          "40.00",
+          "2026-11-18",
+        ),
+        pendingMatch(
+          "named-other",
+          "COMPRA CARTAO - OUTRA LOJA - DOCTO: 000003",
+          "30.00",
+          "2026-12-19",
+        ),
+      ],
+    });
+    const result = await service.confirmNamed("named-dec", "Mercado", "user-1");
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 2);
+    assert.deepEqual(
+      settledAmounts.map((entry) => entry.amount).sort((a, b) => a - b),
+      [40, 45],
+    );
+    assert.deepEqual(
+      result.pending.map((match) => match.id),
+      ["named-other"],
+    );
+    assert.ok(result.recent.every((match) => match.matchedName === "Mercado"));
+  });
+
   it("confirming twice is idempotent and never creates the named entry twice", async () => {
     const { service, settled } = setup({
       debits: [
@@ -498,9 +620,7 @@ describe("bank sync service", () => {
 
   it("next occurrence of a named description enters alone with that name", async () => {
     const { service, settled, settledAmounts } = setup({
-      seedRules: [
-        { descriptionKey: "compra cartao loja exemplo docto", targetName: "Mercado" },
-      ],
+      seedRules: [{ descriptionKey: "compra cartao loja exemplo docto", targetName: "Mercado" }],
       seedMatches: [
         {
           id: "match-old-named",
@@ -903,6 +1023,9 @@ describe("bank sync own-account transfers", () => {
     const byExternal = new Map(matches.map((match) => [match.externalId, match.sourceBank]));
     assert.equal(byExternal.get("tx-old"), "Banco B");
     assert.equal(byExternal.get("tx-new"), "Banco A");
-    assert.deepEqual(status.pending.map((match) => match.sourceBank).sort(), ["Banco A", "Banco B"]);
+    assert.deepEqual(status.pending.map((match) => match.sourceBank).sort(), [
+      "Banco A",
+      "Banco B",
+    ]);
   });
 });
