@@ -1,5 +1,5 @@
 import { bankSyncConnections, bankSyncMatches, bankSyncRules, db } from "@openmonetis/db";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import type { BankSyncRepository } from "../services/bank-sync.service";
 
 export const bankSyncRepository: BankSyncRepository = {
@@ -59,12 +59,32 @@ export const bankSyncRepository: BankSyncRepository = {
       .select({ externalId: bankSyncMatches.externalId })
       .from(bankSyncMatches)
       .where(
-        and(eq(bankSyncMatches.userId, userId), inArray(bankSyncMatches.externalId, externalIds)),
+        and(
+          eq(bankSyncMatches.userId, userId),
+          inArray(bankSyncMatches.externalId, externalIds),
+          // Ignored rows are re-evaluated on the next sync: matching rules and
+          // candidates change (e.g. December already baixado without real amount).
+          ne(bankSyncMatches.status, "ignored"),
+        ),
       );
     return new Set(rows.map((row) => row.externalId));
   },
   async insertMatch(data) {
-    const [row] = await db.insert(bankSyncMatches).values(data).onConflictDoNothing().returning();
+    const [row] = await db
+      .insert(bankSyncMatches)
+      .values(data)
+      .onConflictDoUpdate({
+        target: [bankSyncMatches.userId, bankSyncMatches.externalId],
+        set: {
+          description: data.description,
+          amount: data.amount,
+          date: data.date,
+          status: data.status,
+          candidates: data.candidates,
+          matchedName: data.matchedName,
+        },
+      })
+      .returning();
     return row ?? null;
   },
   async listRules(userId) {

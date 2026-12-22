@@ -91,6 +91,8 @@ type Candidate = BankSyncCandidate & {
   recordId: string | null;
   recurringRuleId: string | null;
   kind: BankSyncCandidateKind;
+  alreadySettled?: boolean;
+  settledDate?: string | null;
 };
 
 export type BankSyncTransactions = {
@@ -129,6 +131,8 @@ export const pluggyGateway: BankSyncGateway = {
           } = await pluggyJson(path, { headers });
           for (const row of page.results) {
             if (row.amount === 0 || row.status === "PENDING") continue;
+            // Internal investment movements are not bill payments.
+            if (/resgate rdb|aplicacao rdb|rentab\.invest/i.test(row.description ?? "")) continue;
             debits.push({
               externalId: row.id,
               description: (row.description ?? row.descriptionRaw ?? "Pagamento").slice(0, 500),
@@ -256,7 +260,16 @@ export function createBankSyncService(
           pending += 1;
           const optionsForUser = decision.candidates
             .slice(0, 5)
-            .map(({ recordId: _r, recurringRuleId: _rr, kind: _k, ...candidate }) => candidate);
+            .map(
+              ({
+                recordId: _r,
+                recurringRuleId: _rr,
+                kind: _k,
+                alreadySettled: _as,
+                settledDate: _sd,
+                ...candidate
+              }) => candidate,
+            );
           await repository.insertMatch(matchData(userId, debit, "pending", optionsForUser, null));
         } else {
           await repository.insertMatch(matchData(userId, debit, "ignored", [], null));

@@ -423,7 +423,7 @@ const bankSyncRoute = createBankSyncRoute(
           periods.map((period) =>
             transactionsService.listTransactions(
               userId,
-              ListTransactionsQuerySchema.parse({ period, settlement: "unpaid", pageSize: 100 }),
+              ListTransactionsQuerySchema.parse({ period, pageSize: 100 }),
               false,
             ),
           ),
@@ -432,7 +432,10 @@ const bankSyncRoute = createBankSyncRoute(
           page.items
             .filter(
               (item) =>
-                item.isSettled === false &&
+                // Unpaid, plus already baixado without the real bank amount
+                // (December marked paid before connecting the bank).
+                (item.isSettled === false ||
+                  (item.isSettled === true && item.settledAmount == null)) &&
                 (item.type === "transfer" ||
                   item.type === "income" ||
                   (item.type === "expense" &&
@@ -448,6 +451,8 @@ const bankSyncRoute = createBankSyncRoute(
               purchaseDate: item.purchaseDate,
               recordId: item.recordId,
               recurringRuleId: item.recurringRuleId,
+              alreadySettled: item.isSettled === true,
+              settledDate: item.settledDate ?? null,
               kind:
                 item.type === "income"
                   ? ("income" as const)

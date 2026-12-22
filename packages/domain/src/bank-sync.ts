@@ -19,6 +19,9 @@ export type BankSyncMatchCandidate = {
   dueDate: string | null;
   purchaseDate: string;
   kind: BankSyncCandidateKind;
+  /** Already marked paid in the app but without the real bank amount yet. */
+  alreadySettled?: boolean;
+  settledDate?: string | null;
 };
 
 export type BankSyncDecision<T extends BankSyncMatchCandidate> = {
@@ -60,6 +63,14 @@ function dayDistance(a: string, b: string) {
   return Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000));
 }
 
+/** Closest of due/purchase/settlement dates: December bills are often paid in late November. */
+function candidateDistance(candidate: BankSyncMatchCandidate, date: string) {
+  const dates = [candidate.dueDate ?? candidate.purchaseDate, candidate.settledDate].filter(
+    (entry): entry is string => Boolean(entry),
+  );
+  return Math.min(...dates.map((entry) => dayDistance(entry, date)));
+}
+
 export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
   target: { amount: number; date: string; description: string; direction?: BankSyncDirection },
   candidates: readonly T[],
@@ -71,9 +82,7 @@ export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
     direction === "credit" ? candidate.kind === "income" : candidate.kind !== "income",
   );
   const inWindow = pool.filter(
-    (candidate) =>
-      dayDistance(candidate.dueDate ?? candidate.purchaseDate, target.date) <=
-      bankSyncToleranceDays,
+    (candidate) => candidateDistance(candidate, target.date) <= bankSyncToleranceDays,
   );
   const exact = inWindow.filter(
     (candidate) => Math.abs(Math.abs(candidate.amount) - target.amount) < 0.005,
@@ -91,8 +100,7 @@ export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
       (a, b) =>
         getDescriptionSimilarity(target.description, b.name) -
           getDescriptionSimilarity(target.description, a.name) ||
-        dayDistance(a.dueDate ?? a.purchaseDate, target.date) -
-          dayDistance(b.dueDate ?? b.purchaseDate, target.date),
+        candidateDistance(a, target.date) - candidateDistance(b, target.date),
     );
 
   // Learned link: this description was confirmed for that lançamento before.
@@ -126,7 +134,8 @@ export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
   const placeholders = inWindow.filter(
     (candidate) =>
       Math.abs(candidate.amount) <= 1 &&
-      getDescriptionSimilarity(target.description, candidate.name) > 0,
+      (getDescriptionSimilarity(target.description, candidate.name) > 0 ||
+        (candidate.kind === "invoice" && invoicePattern.test(description))),
   );
   if (placeholders.length === 1)
     return decision("single", true, placeholders[0], placeholders, "approximate");
@@ -160,7 +169,9 @@ export function decideBankSyncMatch<T extends BankSyncMatchCandidate>(
     const [only] = exact;
     const clear =
       getDescriptionSimilarity(target.description, only.name) > 0 ||
-      dayDistance(only.dueDate ?? only.purchaseDate, target.date) <= 3;
+      candidateDistance(only, target.date) <= 3 ||
+      // Already baixado on the exact day the bank debit happened (e.g. Vivo 38).
+      (only.alreadySettled === true && only.settledDate === target.date);
     return decision("single", clear, clear ? only : null, exact, clear ? "exact" : "ambiguous");
   }
   if (exact.length > 1) {

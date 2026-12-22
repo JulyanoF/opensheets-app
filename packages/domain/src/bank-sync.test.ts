@@ -224,3 +224,55 @@ describe("decideBankSyncMatch income and placeholder amounts", () => {
     assert.equal(d.suggested?.id, "cartao");
   });
 });
+
+describe("decideBankSyncMatch already baixado in December", () => {
+  it("updates real amount when baixado on the bank debit day (Vivo 38)", () => {
+    const d = decideBankSyncMatch(
+      { amount: 38, date: "2026-12-16", description: "PAGTO ELETRON COBRANCA VIA NEXT" },
+      [
+        {
+          ...candidate("vivo", "Vivo Julyano", 38, "expense", "2026-12-20"),
+          alreadySettled: true,
+          settledDate: "2026-12-16",
+        },
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "vivo");
+  });
+
+  it("placeholder card invoices ask which card (his vs Bárbara)", () => {
+    const d = decideBankSyncMatch(
+      { amount: 400, date: "2026-12-15", description: "Pagamento de fatura" },
+      [
+        {
+          ...candidate("barbara", "Cartão Bárbara", 1, "invoice", "2026-12-20"),
+          alreadySettled: true,
+          settledDate: "2026-12-21",
+        },
+        {
+          ...candidate("julyano", "Cartão Julyano", 1, "invoice", "2026-12-24"),
+          alreadySettled: true,
+          settledDate: "2026-12-21",
+        },
+      ],
+    );
+    assert.equal(d.automatic, false);
+    assert.equal(d.candidates.length, 2);
+  });
+
+  it("December apartamento paid in late November is in window via settledDate", () => {
+    const d = decideBankSyncMatch(
+      { amount: 1300, date: "2026-11-28", description: "PIX ENVIADO JULYANO FELIPE KRAMER" },
+      [
+        {
+          ...candidate("apto-dez", "Apartamento", 1300, "expense", "2026-12-20"),
+          alreadySettled: true,
+          settledDate: "2026-11-28",
+        },
+      ],
+    );
+    assert.equal(d.automatic, true);
+    assert.equal(d.suggested?.id, "apto-dez");
+  });
+});
