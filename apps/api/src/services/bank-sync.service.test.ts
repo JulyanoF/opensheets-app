@@ -11,6 +11,7 @@ function setup(options: { failSettleFor?: string } = {}) {
   let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
   const settled: string[] = [];
   const rules: Array<{ descriptionKey: string; targetName: string }> = [];
+  const cardExpenses: Array<Record<string, unknown> & { externalId: string }> = [];
   const repository: BankSyncRepository = {
     async getConnection() {
       return connection ? { ...connection, lastSyncAt: null, lastError: null } : null;
@@ -58,6 +59,16 @@ function setup(options: { failSettleFor?: string } = {}) {
     },
     async upsertRule(_userId, descriptionKey, targetName) {
       rules.push({ descriptionKey, targetName });
+    },
+    async upsertCardExpenses(userId, expenses) {
+      for (const expense of expenses) {
+        const existing = cardExpenses.find((entry) => entry.externalId === expense.externalId);
+        if (existing) Object.assign(existing, expense);
+        else cardExpenses.push({ ...expense, id: `card-${cardExpenses.length + 1}`, userId });
+      }
+    },
+    async listCardExpenses() {
+      return cardExpenses as never;
     },
     async updateMatch(_userId, id, data) {
       const match = matches.find((entry) => entry.id === id);
@@ -123,16 +134,44 @@ function setup(options: { failSettleFor?: string } = {}) {
       now: () => new Date("2026-12-22T12:00:00.000Z"),
       gateway: {
         async listDebits() {
-          return [
-            {
-              externalId: "tx-1",
-              description: "PAGAMENTO ENERGIA ELETRICA",
-              amount: 150,
-              date: "2026-12-20",
-            },
-            { externalId: "tx-2", description: "PAGAMENTO", amount: 200, date: "2026-12-20" },
-            { externalId: "tx-3", description: "MERCADO", amount: 87.5, date: "2026-12-21" },
-          ];
+          return {
+            cardExpenses: [
+              {
+                externalId: "card-tx-1",
+                cardName: "Nubank",
+                description: "MERCADO LIVRE",
+                amount: 120.5,
+                date: "2026-12-10",
+                status: "posted" as const,
+                installmentNumber: 2,
+                totalInstallments: 6,
+                billKey: "bill-2026-12",
+                billDueDate: "2026-12-20",
+              },
+              {
+                externalId: "card-tx-2",
+                cardName: "Nubank",
+                description: "FARMACIA",
+                amount: 79.5,
+                date: "2026-12-21",
+                status: "pending" as const,
+                installmentNumber: null,
+                totalInstallments: null,
+                billKey: "acc-1:aberta",
+                billDueDate: "2027-01-20",
+              },
+            ],
+            debits: [
+              {
+                externalId: "tx-1",
+                description: "PAGAMENTO ENERGIA ELETRICA",
+                amount: 150,
+                date: "2026-12-20",
+              },
+              { externalId: "tx-2", description: "PAGAMENTO", amount: 200, date: "2026-12-20" },
+              { externalId: "tx-3", description: "MERCADO", amount: 87.5, date: "2026-12-21" },
+            ],
+          };
         },
       },
     },
@@ -156,7 +195,7 @@ describe("bank sync service", () => {
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
     );
-    assert.deepEqual(result, { read: 3, settled: 1, pending: 1, month: null });
+    assert.deepEqual(result, { read: 3, settled: 1, pending: 1, month: null, cardExpenses: 2 });
     assert.deepEqual(settled, ["rule-1:2026-12-20"]);
     const stored = getConnection();
     assert.ok(stored);
@@ -174,6 +213,13 @@ describe("bank sync service", () => {
     const status = await service.status("user-1");
     assert.equal(status.pending.length, 1);
     assert.equal(status.pending[0]?.candidates.length, 2);
+    // Card purchases group by bill, newest first, with totals and installments.
+    assert.equal(status.cardBills.length, 2);
+    assert.equal(status.cardBills[0]?.dueDate, "2027-01-20");
+    assert.equal(status.cardBills[0]?.expenses[0]?.status, "pending");
+    assert.equal(status.cardBills[1]?.total, 120.5);
+    assert.equal(status.cardBills[1]?.expenses[0]?.installmentNumber, 2);
+    assert.equal(status.cardBills[1]?.expenses[0]?.totalInstallments, 6);
 
     const confirmed = await service.confirm(status.pending[0]!.id, "b", "user-1");
     assert.equal(confirmed.pending.length, 0);
@@ -250,7 +296,7 @@ describe("bank sync service", () => {
       "user-1",
     );
     const again = await service.sync("user-1");
-    assert.deepEqual(again, { read: 3, settled: 0, pending: 0, month: null });
+    assert.deepEqual(again, { read: 3, settled: 0, pending: 0, month: null, cardExpenses: 2 });
     assert.equal(settled.length, 1);
   });
 });

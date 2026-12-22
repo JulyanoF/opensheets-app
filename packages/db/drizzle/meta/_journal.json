@@ -372,6 +372,13 @@
       "when": 1797947119839,
       "tag": "0052_shared_account_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797948175528,
+      "tag": "0053_bank_card_expenses",
+      "breakpoints": true
     }
   ]
 }

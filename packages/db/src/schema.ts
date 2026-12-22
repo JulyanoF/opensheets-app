@@ -3281,3 +3281,38 @@ export const bankSyncRules = pgTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.descriptionKey] })],
 );
+
+/**
+ * Individual credit-card purchases read from the connected bank (Pluggy CREDIT
+ * accounts), grouped by bill so the user sees what composes each fatura, not
+ * only its closed total. Bill payments and refunds never enter as expenses.
+ */
+export const bankCardExpenses = pgTable(
+  "bank_card_expenses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    externalId: varchar("external_id", { length: 255 }).notNull(),
+    cardName: varchar("card_name", { length: 160 }).notNull(),
+    description: varchar("description", { length: 500 }).notNull(),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    date: date("date", { mode: "date" }).notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("posted"),
+    installmentNumber: integer("installment_number"),
+    totalInstallments: integer("total_installments"),
+    billKey: varchar("bill_key", { length: 255 }).notNull(),
+    billDueDate: date("bill_due_date", { mode: "date" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("bank_card_expenses_user_external_unique").on(table.userId, table.externalId),
+    index("bank_card_expenses_user_bill_idx").on(table.userId, table.billKey, table.date.desc()),
+    check("bank_card_expenses_status_check", sql`${table.status} in ('posted', 'pending')`),
+  ],
+);

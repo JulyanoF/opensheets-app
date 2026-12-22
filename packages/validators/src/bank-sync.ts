@@ -29,6 +29,27 @@ export const BankSyncMatchSchema = z.object({
 });
 export type BankSyncMatch = z.infer<typeof BankSyncMatchSchema>;
 
+export const BankCardExpenseSchema = z.object({
+  id: z.string().uuid(),
+  description: z.string(),
+  amount: z.number(),
+  date: z.string(),
+  status: z.enum(["posted", "pending"]),
+  installmentNumber: z.number().int().nullable(),
+  totalInstallments: z.number().int().nullable(),
+});
+export type BankCardExpense = z.infer<typeof BankCardExpenseSchema>;
+
+/** One credit-card bill (fatura) with every purchase that composes it. */
+export const BankCardBillSchema = z.object({
+  cardName: z.string(),
+  billKey: z.string(),
+  dueDate: z.string().nullable(),
+  total: z.number(),
+  expenses: z.array(BankCardExpenseSchema),
+});
+export type BankCardBill = z.infer<typeof BankCardBillSchema>;
+
 export const BankSyncStatusSchema = z.object({
   connected: z.boolean(),
   itemCount: z.number().int(),
@@ -36,6 +57,7 @@ export const BankSyncStatusSchema = z.object({
   lastError: z.string().nullable(),
   pending: z.array(BankSyncMatchSchema),
   recent: z.array(BankSyncMatchSchema),
+  cardBills: z.array(BankCardBillSchema),
 });
 export type BankSyncStatus = z.infer<typeof BankSyncStatusSchema>;
 
@@ -55,6 +77,7 @@ export const BankSyncResultSchema = z.object({
   settled: z.number().int(),
   pending: z.number().int(),
   month: z.string().nullable(),
+  cardExpenses: z.number().int(),
 });
 export type BankSyncResult = z.infer<typeof BankSyncResultSchema>;
 

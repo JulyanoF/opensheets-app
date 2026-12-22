@@ -2,11 +2,13 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import {
   type BankSyncCandidateKind,
   bankSyncDescriptionKey,
+  bankSyncEarlyToleranceDays,
   bankSyncLookbackDays,
   bankSyncToleranceDays,
   decideBankSyncMatch,
 } from "@openmonetis/domain/bank-sync";
 import type {
+  BankCardBill,
   BankSyncCandidate,
   BankSyncMatch,
   ConnectBankSyncInput,
@@ -79,7 +81,24 @@ export type BankSyncRepository = {
     id: string,
     data: { status: string; matchedName?: string | null },
   ): Promise<BankSyncMatchRecord | null>;
+  upsertCardExpenses(userId: string, expenses: BankCardExpenseInput[]): Promise<void>;
+  listCardExpenses(userId: string, limit: number): Promise<BankCardExpenseRecord[]>;
 };
+
+export type BankCardExpenseInput = {
+  externalId: string;
+  cardName: string;
+  description: string;
+  amount: string;
+  date: Date;
+  status: string;
+  installmentNumber: number | null;
+  totalInstallments: number | null;
+  billKey: string;
+  billDueDate: Date | null;
+};
+
+export type BankCardExpenseRecord = BankCardExpenseInput & { id: string; userId: string };
 
 export type BankDebit = {
   externalId: string;
@@ -90,6 +109,19 @@ export type BankDebit = {
   direction?: "debit" | "credit";
 };
 
+export type BankCardExpense = {
+  externalId: string;
+  cardName: string;
+  description: string;
+  amount: number;
+  date: string;
+  status: "posted" | "pending";
+  installmentNumber: number | null;
+  totalInstallments: number | null;
+  billKey: string;
+  billDueDate: string | null;
+};
+
 export type BankSyncGateway = {
   listDebits(input: {
     clientId: string;
@@ -97,7 +129,7 @@ export type BankSyncGateway = {
     itemIds: string[];
     dateFrom: string;
     dateTo?: string;
-  }): Promise<BankDebit[]>;
+  }): Promise<{ debits: BankDebit[]; cardExpenses: BankCardExpense[] }>;
 };
 
 type Candidate = BankSyncCandidate & {
@@ -123,11 +155,37 @@ export const pluggyGateway: BankSyncGateway = {
     });
     const headers = { "X-API-KEY": auth.apiKey };
     const debits: BankDebit[] = [];
+    const cardExpenses: BankCardExpense[] = [];
     for (const itemId of itemIds) {
       const accounts = await pluggyJson<{
-        results: Array<{ id: string; type: string }>;
+        results: Array<{
+          id: string;
+          type: string;
+          name?: string | null;
+          marketingName?: string | null;
+          creditData?: { balanceDueDate?: string | null } | null;
+        }>;
       }>(`/accounts?itemId=${encodeURIComponent(itemId)}`, { headers });
-      for (const account of accounts.results.filter((entry) => entry.type === "BANK")) {
+      for (const account of accounts.results) {
+        if (account.type !== "BANK" && account.type !== "CREDIT") continue;
+        // Bill due dates by billId, when the institution exposes bills.
+        const billDueDates = new Map<string, string>();
+        if (account.type === "CREDIT") {
+          try {
+            const bills = await pluggyJson<{
+              results: Array<{ id: string; dueDate?: string | null }>;
+            }>(`/bills?accountId=${encodeURIComponent(account.id)}&pageSize=24`, { headers });
+            for (const bill of bills.results) {
+              if (bill.dueDate) billDueDates.set(bill.id, bill.dueDate.slice(0, 10));
+            }
+          } catch {
+            // Bills are a nicety for grouping; purchases still come through.
+          }
+        }
+        const cardName = (account.marketingName ?? account.name ?? "Cartão de crédito").slice(
+          0,
+          160,
+        );
         let path: string | null =
           `/v2/transactions?accountId=${encodeURIComponent(account.id)}&dateFrom=${dateFrom}` +
           (dateTo ? `&dateTo=${dateTo}` : "");
@@ -140,16 +198,51 @@ export const pluggyGateway: BankSyncGateway = {
               amount: number;
               date: string;
               status?: string;
+              creditCardMetadata?: {
+                installmentNumber?: number | null;
+                totalInstallments?: number | null;
+                billId?: string | null;
+              } | null;
             }>;
             next: string | null;
           } = await pluggyJson(path, { headers });
           for (const row of page.results) {
-            if (row.amount === 0 || row.status === "PENDING") continue;
+            if (row.amount === 0) continue;
+            const description = (row.description ?? row.descriptionRaw ?? "Pagamento").slice(
+              0,
+              500,
+            );
+            if (account.type === "CREDIT") {
+              // On a card, a positive amount is a purchase; negative is the
+              // bill payment or a refund, which never enters as an expense.
+              if (row.amount < 0) continue;
+              const billId = row.creditCardMetadata?.billId ?? null;
+              const pending = row.status === "PENDING";
+              cardExpenses.push({
+                externalId: row.id,
+                cardName,
+                description,
+                amount: row.amount,
+                date: row.date.slice(0, 10),
+                status: pending ? "pending" : "posted",
+                installmentNumber: row.creditCardMetadata?.installmentNumber ?? null,
+                totalInstallments: row.creditCardMetadata?.totalInstallments ?? null,
+                // Open bill purchases have no billId yet: group them as the
+                // current bill of that card until the bill closes.
+                billKey: billId ?? `${account.id}:aberta`,
+                billDueDate:
+                  (billId ? billDueDates.get(billId) : null) ??
+                  account.creditData?.balanceDueDate?.slice(0, 10) ??
+                  null,
+              });
+              continue;
+            }
+            if (row.status === "PENDING") continue;
             // Internal investment movements are not bill payments.
             if (/resgate rdb|aplicacao rdb|rentab\.invest/i.test(row.description ?? "")) continue;
             debits.push({
               externalId: row.id,
-              description: (row.description ?? row.descriptionRaw ?? "Pagamento").slice(0, 500),
+              description,
               amount: Math.abs(row.amount),
               date: row.date.slice(0, 10),
               direction: row.amount < 0 ? "debit" : "credit",
@@ -159,7 +252,7 @@ export const pluggyGateway: BankSyncGateway = {
         }
       }
     }
-    return debits;
+    return { debits, cardExpenses };
   },
 };
 
@@ -246,10 +339,11 @@ export function createBankSyncService(
   }
 
   async function status(userId: string) {
-    const [storedConnection, pending, recent] = await Promise.all([
+    const [storedConnection, pending, recent, cardExpenses] = await Promise.all([
       repository.getConnection(userId),
       repository.listMatches(userId, ["pending"], 50),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
+      repository.listCardExpenses(userId, 600),
     ]);
     const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
     return {
@@ -259,6 +353,7 @@ export function createBankSyncService(
       lastError: connection?.lastError ?? null,
       pending: pending.map(present),
       recent: recent.map(present),
+      cardBills: groupCardBills(cardExpenses),
     };
   }
 
@@ -281,11 +376,13 @@ export function createBankSyncService(
       if (month && month > today.slice(0, 7)) {
         throw badRequest("Escolha um mês até o mês atual.", "BANK_SYNC_INVALID_MONTH");
       }
-      // Manual month: read that month's statement (with the matching tolerance
-      // on both sides, for bills paid a few days early/late) and reprocess
-      // ignored/pending rows. Normal reading keeps the recent lookback window.
+      // Manual month: read that month's statement, reaching back the early
+      // tolerance (bills paid weeks before the due date, e.g. Copel due
+      // 20/12 paid 28/11) and forward the normal tolerance for late payments,
+      // and reprocess ignored/pending rows. Normal reading keeps the recent
+      // lookback window.
       const dateFrom = month
-        ? shiftDate(`${month}-01`, -bankSyncToleranceDays)
+        ? shiftDate(`${month}-01`, -bankSyncEarlyToleranceDays)
         : shiftDate(today, -bankSyncLookbackDays);
       const dateTo = month ? shiftDate(endOfMonth(month), bankSyncToleranceDays) : undefined;
       const read = await gateway.listDebits({
@@ -295,9 +392,31 @@ export function createBankSyncService(
         dateFrom,
         dateTo,
       });
-      const debits = read.filter(
+      const debits = read.debits.filter(
         (debit) => debit.date >= dateFrom && (!dateTo || debit.date <= dateTo),
       );
+      const cardExpenses = read.cardExpenses.filter(
+        (expense) => expense.date >= dateFrom && (!dateTo || expense.date <= dateTo),
+      );
+      if (cardExpenses.length) {
+        await repository.upsertCardExpenses(
+          userId,
+          cardExpenses.map((expense) => ({
+            externalId: expense.externalId,
+            cardName: expense.cardName,
+            description: expense.description,
+            amount: expense.amount.toFixed(2),
+            date: new Date(`${expense.date}T12:00:00.000Z`),
+            status: expense.status,
+            installmentNumber: expense.installmentNumber,
+            totalInstallments: expense.totalInstallments,
+            billKey: expense.billKey,
+            billDueDate: expense.billDueDate
+              ? new Date(`${expense.billDueDate}T12:00:00.000Z`)
+              : null,
+          })),
+        );
+      }
       const known = await repository.knownExternalIds(
         userId,
         debits.map((debit) => debit.externalId),
@@ -365,7 +484,13 @@ export function createBankSyncService(
         }
       }
       await repository.updateSyncState(userId, { lastSyncAt: now(), lastError: null });
-      return { read: debits.length, settled, pending, month: month ?? null };
+      return {
+        read: debits.length,
+        settled,
+        pending,
+        month: month ?? null,
+        cardExpenses: cardExpenses.length,
+      };
     } catch (error) {
       await repository.updateSyncState(userId, {
         lastError: error instanceof Error ? error.message.slice(0, 300) : "Erro na sincronização",
@@ -443,6 +568,44 @@ export function createBankSyncService(
   }
 
   return { status, connect, sync, options: listOptions, confirm, ignore, disconnect };
+}
+
+/** Group card purchases by bill, newest bill first, capped for the mobile list. */
+function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
+  const bills = new Map<string, BankCardBill>();
+  for (const record of records) {
+    const key = `${record.cardName}|${record.billKey}`;
+    let bill = bills.get(key);
+    if (!bill) {
+      bill = {
+        cardName: record.cardName,
+        billKey: record.billKey,
+        dueDate: record.billDueDate ? toDateString(record.billDueDate) : null,
+        total: 0,
+        expenses: [],
+      };
+      bills.set(key, bill);
+    }
+    if (!bill.dueDate && record.billDueDate) bill.dueDate = toDateString(record.billDueDate);
+    const amount = Number(record.amount);
+    bill.total = Math.round((bill.total + amount) * 100) / 100;
+    bill.expenses.push({
+      id: record.id,
+      description: record.description,
+      amount,
+      date: toDateString(record.date),
+      status: record.status === "pending" ? "pending" : "posted",
+      installmentNumber: record.installmentNumber,
+      totalInstallments: record.totalInstallments,
+    });
+  }
+  return [...bills.values()]
+    .map((bill) => ({
+      ...bill,
+      expenses: bill.expenses.sort((a, b) => b.date.localeCompare(a.date)),
+    }))
+    .sort((a, b) => (b.dueDate ?? "").localeCompare(a.dueDate ?? ""))
+    .slice(0, 6);
 }
 
 function matchData(

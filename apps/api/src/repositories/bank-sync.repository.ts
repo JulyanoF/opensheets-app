@@ -1,4 +1,10 @@
-import { bankSyncConnections, bankSyncMatches, bankSyncRules, db } from "@openmonetis/db";
+import {
+  bankCardExpenses,
+  bankSyncConnections,
+  bankSyncMatches,
+  bankSyncRules,
+  db,
+} from "@openmonetis/db";
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { BankSyncRepository } from "../services/bank-sync.service";
 
@@ -109,6 +115,36 @@ export const bankSyncRepository: BankSyncRepository = {
         target: [bankSyncRules.userId, bankSyncRules.descriptionKey],
         set: { targetName, updatedAt: new Date() },
       });
+  },
+  async upsertCardExpenses(userId, expenses) {
+    for (const expense of expenses) {
+      await db
+        .insert(bankCardExpenses)
+        .values({ userId, ...expense })
+        .onConflictDoUpdate({
+          target: [bankCardExpenses.userId, bankCardExpenses.externalId],
+          set: {
+            cardName: expense.cardName,
+            description: expense.description,
+            amount: expense.amount,
+            date: expense.date,
+            status: expense.status,
+            installmentNumber: expense.installmentNumber,
+            totalInstallments: expense.totalInstallments,
+            billKey: expense.billKey,
+            billDueDate: expense.billDueDate,
+            updatedAt: new Date(),
+          },
+        });
+    }
+  },
+  async listCardExpenses(userId, limit) {
+    return db
+      .select()
+      .from(bankCardExpenses)
+      .where(eq(bankCardExpenses.userId, userId))
+      .orderBy(desc(bankCardExpenses.date), desc(bankCardExpenses.createdAt))
+      .limit(limit);
   },
   async updateMatch(userId, id, data) {
     const [row] = await db
