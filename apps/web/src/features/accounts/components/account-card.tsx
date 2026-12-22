@@ -1,0 +1,193 @@
+import type { AccountOutput } from "@openmonetis/validators/accounts";
+import { Link } from "@tanstack/react-router";
+import { Image } from "@unpic/react";
+import { Archive, FileText, Pencil, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { CardActionsMenu } from "@/components/card-actions-menu";
+import { cardFooterActionClassName } from "@/components/card-footer-action";
+import { InfoTip } from "@/components/info-tip";
+import { MoneyValue } from "@/components/money-value";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { accountTypeLabels } from "../accounts.presentation";
+
+type AccountCardProps = {
+  account: AccountOutput;
+  onArchive?: (account: AccountOutput) => Promise<void>;
+  onDelete?: (account: AccountOutput) => Promise<void>;
+  onEdit: (account: AccountOutput) => void;
+  pending?: boolean;
+};
+
+export function AccountCard({
+  account,
+  onArchive,
+  onDelete,
+  onEdit,
+  pending = false,
+}: AccountCardProps) {
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const isInactive = account.isArchived;
+  const hasAccountingNote = account.excludeFromBalance;
+
+  return (
+    <Card data-mobile-entity-card className={cn("gap-5", isInactive && "opacity-70")}>
+      <CardHeader className="gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {account.logo ? (
+              <Image
+                alt={`Logo de ${account.name}`}
+                className="size-11 shrink-0 rounded-full object-contain"
+                height={44}
+                layout="fixed"
+                src={account.logo}
+                width={44}
+              />
+            ) : (
+              <span className="grid size-11 shrink-0 place-items-center rounded-full bg-muted font-medium text-muted-foreground text-xs">
+                {account.name.slice(0, 2).toUpperCase()}
+              </span>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <CardTitle className="truncate">
+                  <Link
+                    className="hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    to="/accounts/$accountId"
+                    params={{ accountId: account.id }}
+                  >
+                    {account.name}
+                  </Link>
+                </CardTitle>
+                {hasAccountingNote ? (
+                  <InfoTip label={`Informações de saldo de ${account.name}`}>
+                    {account.excludeFromBalance ? (
+                      <p>Esta conta não participa do saldo consolidado.</p>
+                    ) : null}
+                  </InfoTip>
+                ) : null}
+              </div>
+              <p className="mt-0.5 truncate text-muted-foreground text-xs">
+                {accountTypeLabels[account.type]}
+                {account.excludeFromBalance ? " · Fora do saldo total" : null}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-2 rounded-full",
+                isInactive ? "bg-muted-foreground" : "bg-emerald-500",
+              )}
+            />
+            {isInactive ? "Inativa" : "Ativa"}
+          </span>
+        </div>
+      </CardHeader>
+
+      <CardContent>
+        <div data-mobile-primary-value>
+          <p className="font-mono text-muted-foreground text-xs">Saldo</p>
+          <MoneyValue amount={account.summary.balance} className="kpi-value mt-1 text-2xl" />
+        </div>
+      </CardContent>
+
+      <CardFooter className="flex flex-wrap gap-3 border-t pt-3">
+        <Link
+          className={cardFooterActionClassName}
+          params={{ accountId: account.id }}
+          to="/accounts/$accountId"
+        >
+          <FileText aria-hidden="true" className="size-3.5" />
+          Extrato
+        </Link>
+        <button className={cardFooterActionClassName} onClick={() => onEdit(account)} type="button">
+          <Pencil aria-hidden="true" className="size-3.5" />
+          Editar
+        </button>
+        {onArchive || onDelete ? (
+          <CardActionsMenu disabled={pending} label={`Mais ações para ${account.name}`}>
+            {onArchive ? (
+              <DropdownMenuItem onClick={() => setArchiveOpen(true)}>
+                <Archive aria-hidden="true" /> Inativar conta
+              </DropdownMenuItem>
+            ) : null}
+            {onArchive && onDelete ? <DropdownMenuSeparator /> : null}
+            {onDelete ? (
+              <DropdownMenuItem onClick={() => setDeleteOpen(true)} variant="destructive">
+                <Trash2 aria-hidden="true" /> Excluir conta
+              </DropdownMenuItem>
+            ) : null}
+          </CardActionsMenu>
+        ) : null}
+      </CardFooter>
+
+      <AlertDialog onOpenChange={setArchiveOpen} open={archiveOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Inativar conta?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A conta &quot;{account.name}&quot; será movida para contas inativas. Você poderá
+              reativá-la depois pela edição.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={pending}
+              onClick={() => {
+                if (onArchive) void onArchive(account).then(() => setArchiveOpen(false));
+              }}
+              variant="destructive"
+            >
+              {pending ? "Inativando…" : "Inativar"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog onOpenChange={setDeleteOpen} open={deleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir conta permanentemente?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Todos os lançamentos, recorrências, pagamentos e cartões vinculados à conta &quot;
+              {account.name}&quot; serão removidos, inclusive transferências avulsas e recorrentes
+              com outras contas, que também saem dessas contas. Isso alterará saldos, receitas,
+              despesas e outros cálculos financeiros. Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={pending}
+              onClick={() => {
+                if (onDelete)
+                  void onDelete(account)
+                    .then(() => setDeleteOpen(false))
+                    .catch(() => {});
+              }}
+              variant="destructive"
+            >
+              {pending ? "Excluindo…" : "Excluir permanentemente"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
+  );
+}
