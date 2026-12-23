@@ -57,6 +57,7 @@ function setup(
     []) as never;
   const settledAmounts: Array<{ id: string; amount: number; date: string }> = [];
   const settledSources: Array<{ id: string; sourceBank: string | null | undefined }> = [];
+  const settledCandidates: Array<Record<string, unknown>> = [];
   const repository: BankSyncRepository = {
     async getConnection() {
       return connection
@@ -221,6 +222,7 @@ function setup(
         settled.push(candidate.id);
         settledAmounts.push({ id: candidate.id, amount, date });
         settledSources.push({ id: candidate.id, sourceBank });
+        settledCandidates.push({ ...candidate });
       },
     },
     {
@@ -276,6 +278,7 @@ function setup(
     settled,
     settledAmounts,
     settledSources,
+    settledCandidates,
     schedules,
     rules,
     getConnection: () => connection,
@@ -1181,20 +1184,300 @@ describe("bank sync service", () => {
     assert.equal(status.recent[0]?.matchedName, "Mercado");
   });
 
-  it("a movement the user ignored does not resurrect as pending", async () => {
-    const { service } = setup({
-      debits: [{ externalId: "tx-x", description: "MERCADO", amount: 87.5, date: "2026-12-21" }],
+  it("none of these launches an expense named after the statement, idempotently", async () => {
+    const { service, settled, settledCandidates, settledSources, matches, rules } = setup({
+      candidates: [],
+      owners: [{ id: "person-maria", name: "Maria" }],
+      debits: [
+        {
+          externalId: "tx-none-expense",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 123456",
+          amount: 87.5,
+          date: "2026-12-21",
+          sourceBank: "Banco Alfa",
+          accountOwner: "Maria",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const pending = (await service.status("user-1")).pending[0]!;
+    const resolved = await service.ignore(pending.id, "user-1");
+    assert.equal(resolved.pending.length, 0);
+    assert.equal(resolved.recent[0]?.matchedName, "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 123456");
+    assert.equal(settledCandidates.length, 1);
+    assert.equal(settledCandidates[0]?.name, "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 123456");
+    assert.equal(settledCandidates[0]?.kind, "expense");
+    assert.equal(settledCandidates[0]?.customName, true);
+    assert.equal(
+      settledCandidates[0]?.statementDescription,
+      "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 123456",
+    );
+    assert.equal(settledCandidates[0]?.personId, "person-maria");
+    assert.equal(settledCandidates[0]?.personName, "Maria");
+    assert.equal(settledSources[0]?.sourceBank, "Banco Alfa");
+    assert.equal(matches[0]?.status, "confirmed");
+    assert.deepEqual(matches[0]?.candidates, [{ statementEntry: true }]);
+    // Nothing is learned: the next occurrence waits for confirmation again.
+    assert.deepEqual(rules, []);
+    // Retry and re-read never create the entry twice.
+    await service.ignore(pending.id, "user-1");
+    const again = await service.sync("user-1");
+    assert.equal(again.pending, 0);
+    assert.equal(settled.length, 1);
+    assert.equal((await service.status("user-1")).pending.length, 0);
+  });
+
+  it("none of these launches equal pending incomes, without crossing person", async () => {
+    const { service, settledCandidates, settledAmounts } = setup({
+      candidates: [],
+      owners: [
+        { id: "person-maria", name: "Maria" },
+        { id: "person-joao", name: "João" },
+      ],
+      debits: [
+        {
+          externalId: "tx-none-income-1",
+          description: "PIX RECEBIDO LOJA EXEMPLO - DOCTO: 111111",
+          amount: 100,
+          date: "2026-12-10",
+          direction: "credit",
+          sourceBank: "Banco Alfa",
+          accountOwner: "Maria",
+        },
+        {
+          externalId: "tx-none-income-2",
+          description: "PIX RECEBIDO LOJA EXEMPLO - DOCTO: 222222",
+          amount: 120,
+          date: "2026-12-17",
+          direction: "credit",
+          sourceBank: "Banco Alfa",
+          accountOwner: "Maria",
+        },
+        {
+          externalId: "tx-none-income-3",
+          description: "PIX RECEBIDO LOJA EXEMPLO - DOCTO: 333333",
+          amount: 130,
+          date: "2026-12-18",
+          direction: "credit",
+          sourceBank: "Banco Beta",
+          accountOwner: "João",
+        },
+      ],
     });
     await service.connect(
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
     );
     const status = await service.status("user-1");
-    assert.equal(status.pending.length, 1);
-    await service.ignore(status.pending[0]!.id, "user-1");
-    const again = await service.sync("user-1");
-    assert.equal(again.pending, 0);
-    assert.equal((await service.status("user-1")).pending.length, 0);
+    assert.equal(status.pending.length, 3);
+    const first = status.pending.find((match) => match.description.includes("111111"))!;
+    const resolved = await service.ignore(first.id, "user-1");
+    // Maria's equal pending launched too; João's same wording stays pending.
+    assert.equal(resolved.pending.length, 1);
+    assert.ok(resolved.pending[0]?.description.includes("333333"));
+    assert.equal(settledCandidates.length, 2);
+    assert.ok(settledCandidates.every((candidate) => candidate.kind === "income"));
+    assert.deepEqual(
+      settledCandidates.map((candidate) => candidate.name),
+      ["PIX RECEBIDO LOJA EXEMPLO - DOCTO: 111111", "PIX RECEBIDO LOJA EXEMPLO - DOCTO: 222222"],
+    );
+    assert.deepEqual(
+      settledAmounts.map((entry) => [entry.amount, entry.date]),
+      [
+        [100, "2026-12-10"],
+        [120, "2026-12-17"],
+      ],
+    );
+  });
+
+  it("none of these stays neutral for own transfers and card bill payments", async () => {
+    const own = setup({
+      candidates: [],
+      ownTransfersVisibility: "show",
+      ownerNames: ["João"],
+      debits: [
+        {
+          externalId: "tx-none-own",
+          description: "Transferência enviada pelo Pix João Silva",
+          amount: 200,
+          date: "2026-12-20",
+        },
+      ],
+    });
+    await own.service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const ownPending = (await own.service.status("user-1")).pending[0]!;
+    assert.equal(ownPending.ownTransfer, true);
+    await own.service.ignore(ownPending.id, "user-1");
+    assert.deepEqual(own.settled, []);
+    assert.equal(own.matches[0]?.status, "ignored");
+    assert.equal(own.matches[0]?.matchedName, "Transferência entre contas próprias");
+
+    const bill = setup({
+      candidates: [],
+      debits: [
+        {
+          externalId: "tx-none-bill",
+          description: "Pagamento de fatura",
+          amount: 400,
+          date: "2026-12-15",
+        },
+      ],
+    });
+    await bill.service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const billPending = (await bill.service.status("user-1")).pending[0]!;
+    assert.equal(billPending.cardBillPayment, true);
+    await bill.service.ignore(billPending.id, "user-1");
+    assert.deepEqual(bill.settled, []);
+    assert.equal(bill.matches[0]?.status, "ignored");
+    assert.equal(bill.matches[0]?.matchedName, "Pagamento de fatura do cartão");
+  });
+
+  it("none of these on a payroll credit launches isolated, without propagation", async () => {
+    const payroll = (id: string, amount: string, date: string) => ({
+      id,
+      userId: "user-1",
+      externalId: `${id}-tx`,
+      description: "TED C SAL P/ C CORRENTE",
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "credit",
+      sourceBank: "Banco Alfa",
+      personId: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settledCandidates, rules } = setup({
+      candidates: [],
+      debits: [],
+      seedMatches: [
+        payroll("payroll-1", "1000.00", "2026-12-15"),
+        payroll("payroll-2", "2000.00", "2026-12-20"),
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 2);
+    const first = status.pending.find((match) => match.amount === 1000)!;
+    const resolved = await service.ignore(first.id, "user-1");
+    assert.equal(resolved.pending.length, 1);
+    assert.equal(resolved.pending[0]?.amount, 2000);
+    assert.equal(settledCandidates.length, 1);
+    assert.equal(settledCandidates[0]?.kind, "income");
+    assert.equal(settledCandidates[0]?.name, "TED C SAL P/ C CORRENTE");
+    assert.deepEqual(rules, []);
+  });
+
+  it("old none-of-these rows become statement entries, automatic ignores do not", async () => {
+    const legacy = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+      direction: string,
+      matchedName: string,
+    ) => ({
+      id,
+      userId: "user-1",
+      externalId: `${id}-tx`,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "ignored",
+      direction,
+      sourceBank: "Banco Alfa",
+      personId: "person-maria",
+      candidates: [],
+      matchedName,
+    });
+    const { service, settledCandidates, matches } = setup({
+      candidates: [],
+      debits: [],
+      ownerNames: ["João"],
+      owners: [{ id: "person-maria", name: "Maria" }],
+      seedMatches: [
+        legacy(
+          "legacy-expense",
+          "COMPRA LOJA EXEMPLO",
+          "45.00",
+          "2026-11-10",
+          "debit",
+          "Ignorado pelo usuário",
+        ),
+        legacy(
+          "legacy-income",
+          "PIX RECEBIDO LOJA EXEMPLO",
+          "90.00",
+          "2026-11-12",
+          "credit",
+          "Ignorado pelo usuário",
+        ),
+        legacy(
+          "legacy-own",
+          "Transferência enviada pelo Pix João Silva",
+          "200.00",
+          "2026-11-13",
+          "debit",
+          "Ignorado pelo usuário",
+        ),
+        legacy(
+          "legacy-bill",
+          "Pagamento de fatura",
+          "400.00",
+          "2026-11-14",
+          "debit",
+          "Ignorado pelo usuário",
+        ),
+        legacy(
+          "auto-own",
+          "Transferência enviada pelo Pix João Silva",
+          "210.00",
+          "2026-11-15",
+          "debit",
+          "Transferência entre contas próprias",
+        ),
+        legacy(
+          "auto-bill",
+          "Pagamento de fatura",
+          "410.00",
+          "2026-11-16",
+          "credit",
+          "Pagamento de fatura do cartão",
+        ),
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.equal(settledCandidates.length, 2);
+    assert.deepEqual(
+      settledCandidates.map((candidate) => [candidate.name, candidate.kind, candidate.personId]),
+      [
+        ["COMPRA LOJA EXEMPLO", "expense", "person-maria"],
+        ["PIX RECEBIDO LOJA EXEMPLO", "income", "person-maria"],
+      ],
+    );
+    assert.ok(status.recent.some((match) => match.matchedName === "COMPRA LOJA EXEMPLO"));
+    for (const id of ["legacy-own", "legacy-bill", "auto-own", "auto-bill"]) {
+      assert.equal(matches.find((match) => match.id === id)?.status, "ignored", id);
+    }
+    // Opening again never duplicates the converted entries.
+    await service.status("user-1");
+    assert.equal(settledCandidates.length, 2);
   });
 });
 

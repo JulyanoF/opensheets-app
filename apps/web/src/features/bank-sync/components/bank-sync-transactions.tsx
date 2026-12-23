@@ -53,6 +53,13 @@ export function BankSyncTransactionsButton() {
     status?.ownTransfersVisibility === null ? (status?.ownTransfersPendingCount ?? 0) : 0;
   const badgeCount = pendingCount + ownTransfersAwaitingChoice;
 
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    // Opening the sync screen can resolve old "Nenhum desses" movements
+    // into lançamentos on the server; refresh the list behind the dialog.
+    if (nextOpen) void queryClient.invalidateQueries({ queryKey: ["transactions"] });
+  }
+
   async function run(action: () => Promise<unknown>, success: string) {
     try {
       await action();
@@ -97,7 +104,7 @@ export function BankSyncTransactionsButton() {
           </span>
         ) : null}
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="max-h-[calc(100svh-1rem)] overflow-y-auto p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -203,7 +210,12 @@ export function BankSyncTransactionsButton() {
                             )
                           }
                           onIgnore={() =>
-                            run(() => ignore.mutateAsync(match.id), "Pagamento ignorado.")
+                            run(
+                              () => ignore.mutateAsync(match.id),
+                              match.ownTransfer || match.cardBillPayment
+                                ? "Movimento ignorado."
+                                : "Lançamento criado com o nome do extrato.",
+                            )
                           }
                         />
                       ))
@@ -287,7 +299,18 @@ function PendingMatch({
           Transferência entre contas próprias — só mudou de bolso. Vincule a um lançamento se ela
           pagou alguma conta, ou ignore.
         </p>
-      ) : null}
+      ) : match.cardBillPayment ? (
+        <p className="text-muted-foreground text-sm">
+          Pagamento de fatura do cartão — vincule ao lançamento do cartão. “Nenhum desses” ignora
+          sem criar despesa nova, para não contar a fatura duas vezes.
+        </p>
+      ) : (
+        <p className="text-muted-foreground text-sm">
+          “Nenhum desses” não apaga: cria um lançamento já{" "}
+          {match.direction === "credit" ? "recebido" : "baixado"} com o nome/descrição que veio do
+          extrato, na categoria Outros.
+        </p>
+      )}
       <p className="text-muted-foreground text-sm">
         {match.direction === "credit"
           ? "Qual receita foi essa entrada? Se adiantou dois pagamentos, divida entre os dois dias."
@@ -336,8 +359,16 @@ function PendingMatch({
         >
           Escolher outro lançamento
         </Button>
-        <Button size="sm" variant="outline" disabled={ignoring} onClick={onIgnore}>
-          Nenhum desses
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={ignoring}
+          onClick={onIgnore}
+          className="h-auto whitespace-normal py-1.5 text-left"
+        >
+          {match.ownTransfer || match.cardBillPayment
+            ? "Nenhum desses — ignorar"
+            : "Nenhum desses — lançar com nome do extrato"}
         </Button>
       </div>
       {namingNew ? (

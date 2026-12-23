@@ -65,12 +65,42 @@ export const bankSyncRepository: BankSyncRepository = {
       .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
       .limit(limit);
   },
+  async listUserIgnoredMatches(userId, limit) {
+    // Only the old manual "Nenhum desses" marker; automatic ignores
+    // (own transfer, card bill leg) carry different matched names.
+    return db
+      .select()
+      .from(bankSyncMatches)
+      .where(
+        and(
+          eq(bankSyncMatches.userId, userId),
+          eq(bankSyncMatches.status, "ignored"),
+          eq(bankSyncMatches.matchedName, "Ignorado pelo usuário"),
+        ),
+      )
+      .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
+      .limit(limit);
+  },
   async findMatch(userId, id) {
     const [row] = await db
       .select()
       .from(bankSyncMatches)
       .where(and(eq(bankSyncMatches.userId, userId), eq(bankSyncMatches.id, id)));
     return row ?? null;
+  },
+  async claimMatch(userId, id, expectedStatus, data) {
+    const rows = await db
+      .update(bankSyncMatches)
+      .set({ ...data, updatedAt: new Date() })
+      .where(
+        and(
+          eq(bankSyncMatches.userId, userId),
+          eq(bankSyncMatches.id, id),
+          eq(bankSyncMatches.status, expectedStatus),
+        ),
+      )
+      .returning({ id: bankSyncMatches.id });
+    return rows.length > 0;
   },
   async knownExternalIds(userId, externalIds, reprocessPending = false) {
     if (!externalIds.length) return new Set();
@@ -87,8 +117,9 @@ export const bankSyncRepository: BankSyncRepository = {
     // Auto-ignored rows are re-evaluated on the next sync: matching rules and
     // candidates change (e.g. December already baixado without real amount).
     // A manual month re-read also reprocesses pending rows; auto/confirmed
-    // are never settled twice. A movement the user explicitly ignored
-    // ("Nenhum desses") stays ignored and never resurrects as pending.
+    // are never settled twice. A movement resolved with the old
+    // "Nenhum desses" is known here and converted to a statement-named
+    // lançamento when the sync screen opens, never re-read as pending.
     return new Set(
       rows
         .filter(

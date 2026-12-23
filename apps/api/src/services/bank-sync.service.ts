@@ -95,7 +95,19 @@ export type BankSyncRepository = {
     statuses: readonly string[],
     limit: number,
   ): Promise<BankSyncMatchRecord[]>;
+  /** Only rows the user resolved with the old "Nenhum desses" (manual ignore). */
+  listUserIgnoredMatches?(userId: string, limit: number): Promise<BankSyncMatchRecord[]>;
   findMatch(userId: string, id: string): Promise<BankSyncMatchRecord | null>;
+  /**
+   * Atomically move a match out of `expectedStatus`; false when another
+   * request already claimed it, so a double tap never creates two entries.
+   */
+  claimMatch?(
+    userId: string,
+    id: string,
+    expectedStatus: string,
+    data: { status: string; matchedName: string | null; candidates: unknown[] },
+  ): Promise<boolean>;
   knownExternalIds(
     userId: string,
     externalIds: string[],
@@ -264,7 +276,12 @@ function providerParticipant(value: unknown) {
     documentNumber: providerText(participant.documentNumber),
   };
 }
-/** matchedName marker: the user explicitly ignored this movement; never resurrect it. */
+/**
+ * matchedName marker written by the old "Nenhum desses": the movement was
+ * manually resolved and made to disappear. It is distinct from every
+ * automatic ignore (own transfer, card bill leg), so those rows can safely
+ * be turned into statement-named lançamentos retroactively.
+ */
 export const bankSyncUserIgnoredName = "Ignorado pelo usuário";
 /** candidates marker on a match created from a user-registered name, so later
  * occurrences of the same description auto-create with that name (recurring
@@ -277,6 +294,12 @@ export const ownTransferMatchedName = "Transferência entre contas próprias";
  * needed payer/receiver data at reading time survives in the stored row.
  * Same jsonb column as the named-new marker; stripped before presenting. */
 const ownTransferMarker = { ownTransfer: true } as const;
+/**
+ * candidates marker on a match resolved with "Nenhum desses": it became its
+ * own lançamento named after the statement description. Unlike a registered
+ * name it teaches nothing — the next occurrence waits for confirmation again.
+ */
+const statementEntryMarker = { statementEntry: true } as const;
 
 function isNamedNewMatch(match: BankSyncMatchRecord) {
   return match.candidates.some(
@@ -301,7 +324,8 @@ function isMarkerCandidate(candidate: unknown) {
     typeof candidate === "object" &&
     candidate !== null &&
     ((candidate as { namedNew?: unknown }).namedNew === true ||
-      (candidate as { ownTransfer?: unknown }).ownTransfer === true)
+      (candidate as { ownTransfer?: unknown }).ownTransfer === true ||
+      (candidate as { statementEntry?: unknown }).statementEntry === true)
   );
 }
 
@@ -561,6 +585,10 @@ export function createBankSyncService(
   // them from the provider once; the cooldown keeps a provider that reports
   // no institution from being called on every status read.
   const sourceBackfillAttempts = new Map<string, { signature: string; at: number }>();
+  // Old "Nenhum desses" rows are converted once when the sync screen opens;
+  // the cooldown keeps the remaining neutral exceptions (own transfers, card
+  // bill legs) from costing a query on every status read.
+  const legacyStatementEntryChecks = new Map<string, number>();
   // Month candidates (waiting lançamentos) cost ~15 queries through the
   // single-connection pool, and opening the pending list re-read them on
   // every status while a learned pending remained. Cache per instance for
@@ -596,6 +624,95 @@ export function createBankSyncService(
     for (const cacheKey of candidatesCache.keys()) {
       if (cacheKey.startsWith(`${userId}|`)) candidatesCache.delete(cacheKey);
     }
+  }
+
+  /** Name of a "Nenhum desses" lançamento: the statement description itself. */
+  function statementEntryName(description: string) {
+    return description.trim().slice(0, 160) || "Movimentação do extrato";
+  }
+
+  /**
+   * Movements that must never become a lançamento of their own, even when
+   * the user picks "Nenhum desses": an own-account transfer only changed
+   * pockets and a card bill payment already lives in the card lançamento
+   * (creating either would count the same money twice). Payroll credits are
+   * not neutral — they become an isolated statement-named income, without
+   * learning or propagation.
+   */
+  function neutralStatementException(
+    match: BankSyncMatchRecord,
+    ownerNames: readonly string[],
+  ): string | null {
+    if (
+      isOwnTransferMatch(match) ||
+      isOwnBankTransfer(
+        {
+          description: match.description,
+          direction: match.direction === "credit" ? "credit" : "debit",
+        },
+        ownerNames,
+      )
+    ) {
+      return ownTransferMatchedName;
+    }
+    if (isCardBillPayment(match.description)) return "Pagamento de fatura do cartão";
+    return null;
+  }
+
+  async function claimMatch(
+    userId: string,
+    match: BankSyncMatchRecord,
+    expectedStatus: string,
+    data: { status: string; matchedName: string | null; candidates: unknown[] },
+  ) {
+    if (repository.claimMatch) {
+      return repository.claimMatch(userId, match.id, expectedStatus, data);
+    }
+    const current = await repository.findMatch(userId, match.id);
+    if (!current || current.status !== expectedStatus) return false;
+    await repository.updateMatch(userId, match.id, data);
+    return true;
+  }
+
+  /**
+   * Create the já baixado/recebido lançamento for a movement resolved with
+   * "Nenhum desses" (or an old manual ignore): real amount/date, origin
+   * account and person, default category of its type and the exact
+   * statement description in the note — the same creation path a
+   * user-registered name uses, minus the learning.
+   */
+  async function settleStatementEntry(
+    userId: string,
+    match: BankSyncMatchRecord,
+    owners?: Array<{ id: string; name: string }>,
+  ) {
+    const date = toDateString(match.date);
+    const amount = Math.abs(Number(match.amount));
+    const personName = match.personId
+      ? ((owners ?? (await transactions.listOwners?.(userId)) ?? []).find(
+          (owner) => owner.id === match.personId,
+        )?.name ?? null)
+      : null;
+    await settleCandidate(
+      userId,
+      {
+        id: `statement:${match.id}`,
+        name: statementEntryName(match.description),
+        amount,
+        dueDate: date,
+        purchaseDate: date,
+        kind: match.direction === "credit" ? "income" : "expense",
+        recordId: null,
+        recurringRuleId: null,
+        customName: true,
+        statementDescription: match.description,
+        personId: match.personId,
+        personName,
+      },
+      date,
+      amount,
+      cleanInstitutionName(match.sourceBank),
+    );
   }
 
   // AES-256-GCM with a random IV per value. The "v1." prefix marks ciphertext so
@@ -906,12 +1023,44 @@ export function createBankSyncService(
     let recent = initialRecent;
     const resolvedRecent: BankSyncMatchRecord[] = [];
     const displayPending = () => allPending.slice(0, 50);
+    // Retroactive "Nenhum desses": rows resolved with the old semantics
+    // carry the manual-ignore marker, distinct from every automatic ignore,
+    // so they can safely become statement-named lançamentos now instead of
+    // staying invisible. Neutral exceptions (own transfers, card bill legs)
+    // keep the marker and never become entries. Conversion is capped per
+    // opening; a longer backlog continues on the next ones.
+    let legacyStatementEntries: BankSyncMatchRecord[] = [];
+    const legacyCheckAt = legacyStatementEntryChecks.get(userId);
+    if (!legacyCheckAt || now().getTime() - legacyCheckAt > 10 * 60_000) {
+      try {
+        const legacy = repository.listUserIgnoredMatches
+          ? await repository.listUserIgnoredMatches(userId, 500)
+          : (await repository.listMatches(userId, ["ignored"], 500)).filter(
+              (match) => match.matchedName === bankSyncUserIgnoredName,
+            );
+        if (legacy.length) {
+          const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+          const convertible = legacy.filter(
+            (match) => !neutralStatementException(match, ownerNames),
+          );
+          legacyStatementEntries = convertible.slice(0, 50);
+          if (convertible.length <= 50) {
+            legacyStatementEntryChecks.set(userId, now().getTime());
+          }
+        } else {
+          legacyStatementEntryChecks.set(userId, now().getTime());
+        }
+      } catch {
+        // Retroactive conversion must never break the sync screen.
+        legacyStatementEntryChecks.set(userId, now().getTime());
+      }
+    }
     // Rows synced before the institution was resolved stored the aggregator
     // name itself as origin; that is missing data, not a bank. Backfill
     // only what is on screen (displayed pending + recent): a provider call
     // triggered by an invisible older row made opening this screen take
     // seconds, and that row backfills when it reaches the display window.
-    const missingSource = [...displayPending(), ...recent].filter(
+    const missingSource = [...displayPending(), ...recent, ...legacyStatementEntries].filter(
       (match) => !cleanInstitutionName(match.sourceBank) || !match.personId,
     );
     if (connection && missingSource.length && repository.updateMatchSources) {
@@ -947,7 +1096,7 @@ export function createBankSyncService(
           if (sources.length) {
             await repository.updateMatchSources(userId, sources);
             const byExternalId = new Map(sources.map((source) => [source.externalId, source]));
-            for (const match of [...allPending, ...recent]) {
+            for (const match of [...allPending, ...recent, ...legacyStatementEntries]) {
               const source = byExternalId.get(match.externalId);
               if (source) {
                 if (source.sourceBank) match.sourceBank = source.sourceBank;
@@ -959,6 +1108,44 @@ export function createBankSyncService(
           // Presentation backfill must never break the Integrations screen;
           // the next statement reading still stamps the origin bank.
         }
+      }
+    }
+    if (legacyStatementEntries.length) {
+      const owners = (await transactions.listOwners?.(userId)) ?? [];
+      const converted: BankSyncMatchRecord[] = [];
+      for (const match of legacyStatementEntries) {
+        const name = statementEntryName(match.description);
+        const originalCandidates = match.candidates;
+        const claimed = await claimMatch(userId, match, "ignored", {
+          status: "confirmed",
+          matchedName: name,
+          candidates: [statementEntryMarker],
+        });
+        if (!claimed) continue;
+        try {
+          await settleStatementEntry(userId, match, owners);
+          converted.push(match);
+          resolvedRecent.push({
+            ...match,
+            status: "confirmed",
+            matchedName: name,
+            candidates: [statementEntryMarker],
+          });
+        } catch {
+          // Creation refused: restore the manual-ignore marker so a later
+          // opening can retry instead of losing the movement.
+          await repository.updateMatch(userId, match.id, {
+            status: "ignored",
+            matchedName: bankSyncUserIgnoredName,
+            candidates: originalCandidates,
+          });
+        }
+      }
+      if (converted.length) {
+        await deleteLearnedRulesFor(
+          userId,
+          converted.map((match) => match.description),
+        );
       }
     }
     // Transfers between accounts of the same holder follow the saved
@@ -1836,7 +2023,7 @@ export function createBankSyncService(
   async function resolveEqualPending(
     source: BankSyncMatchRecord,
     targetName: string,
-    mode: "existing" | "named",
+    mode: "existing" | "named" | "statement",
     userId: string,
     reservedIds: ReadonlySet<string> = new Set(),
     candidatesByMonth: Map<string, Candidate[]> = new Map(),
@@ -1863,6 +2050,7 @@ export function createBankSyncService(
     // confirmation latency by the number of equal pendings.
     let schedules: IncomeScheduleRecord[] | null = null;
     let fulfilled: Set<string> | null = null;
+    let owners: Array<{ id: string; name: string }> | null = null;
     const updates: Array<{
       id: string;
       data: { status: string; matchedName: string | null; candidates: unknown[] };
@@ -1871,6 +2059,31 @@ export function createBankSyncService(
       const date = toDateString(match.date);
       const amount = Math.abs(Number(match.amount));
       try {
+        if (mode === "statement") {
+          // "Nenhum desses" on one movement also launches every equal
+          // pending movement, each under its own statement description.
+          const name = statementEntryName(match.description);
+          const originalCandidates = match.candidates;
+          const originalMatchedName = match.matchedName;
+          const claimed = await claimMatch(userId, match, "pending", {
+            status: "confirmed",
+            matchedName: name,
+            candidates: [statementEntryMarker],
+          });
+          if (!claimed) continue;
+          try {
+            owners ??= (await transactions.listOwners?.(userId)) ?? [];
+            await settleStatementEntry(userId, match, owners);
+          } catch (error) {
+            await repository.updateMatch(userId, match.id, {
+              status: "pending",
+              matchedName: originalMatchedName,
+              candidates: originalCandidates,
+            });
+            throw error;
+          }
+          continue;
+        }
         if (mode === "named") {
           await settleCandidate(
             userId,
@@ -2171,14 +2384,59 @@ export function createBankSyncService(
     return status(userId);
   }
 
+  /**
+   * "Nenhum desses": the movement is not any suggested lançamento, but it
+   * must not disappear either — it becomes its own já baixado/recebido
+   * lançamento named after the statement description, with the real
+   * amount/date, origin account/person and the default category. Equal
+   * pendings launch the same way, each under its own description, without
+   * crossing person. Nothing is learned: the next occurrence waits for
+   * confirmation again, and a learned link to a rejected suggestion is
+   * removed. Neutral exceptions stay neutral: an own-account transfer and
+   * a card bill payment never become entries (that would double-count),
+   * and a payroll credit launches isolated, without propagation, so the
+   * salary/13º around it are never hijacked.
+   */
   async function ignore(matchId: string, userId: string) {
-    const existing = await repository.findMatch(userId, matchId);
-    if (existing && existing.status !== "pending") return status(userId);
-    const updated = await repository.updateMatch(userId, matchId, {
-      status: "ignored",
-      matchedName: bankSyncUserIgnoredName,
+    const match = await repository.findMatch(userId, matchId);
+    if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    // Double tap / retry after success: already resolved is success, and
+    // the atomic claim below keeps a concurrent tap from creating twice.
+    if (match.status !== "pending") return status(userId);
+    const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+    const neutral = neutralStatementException(match, ownerNames);
+    if (neutral) {
+      await repository.updateMatch(userId, matchId, {
+        status: "ignored",
+        matchedName: neutral,
+        candidates: [],
+      });
+      await deleteLearnedRules(userId, match.description);
+      return status(userId);
+    }
+    const name = statementEntryName(match.description);
+    const originalCandidates = match.candidates;
+    const originalMatchedName = match.matchedName;
+    const claimed = await claimMatch(userId, match, "pending", {
+      status: "confirmed",
+      matchedName: name,
+      candidates: [statementEntryMarker],
     });
-    if (!updated) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    if (!claimed) return status(userId);
+    try {
+      await settleStatementEntry(userId, match);
+    } catch (error) {
+      await repository.updateMatch(userId, matchId, {
+        status: "pending",
+        matchedName: originalMatchedName,
+        candidates: originalCandidates,
+      });
+      throw error;
+    }
+    await deleteLearnedRules(userId, match.description);
+    if (!isPayrollCredit(match.description)) {
+      await resolveEqualPending(match, name, "statement", userId);
+    }
     return status(userId);
   }
 
@@ -2532,6 +2790,7 @@ function present(record: BankSyncMatchRecord, ownPendingIds?: ReadonlySet<string
     direction: record.direction === "credit" ? "credit" : "debit",
     sourceBank: cleanInstitutionName(record.sourceBank),
     ownTransfer: isOwnTransferMatch(record) || (ownPendingIds?.has(record.id) ?? false),
+    cardBillPayment: isCardBillPayment(record.description),
     candidates: forMovementPerson(
       record.candidates.filter((candidate) => !isMarkerCandidate(candidate)) as BankSyncCandidate[],
       record.personId,

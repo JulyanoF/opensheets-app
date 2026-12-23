@@ -35,6 +35,8 @@ export const BankSyncMatchSchema = z.object({
   sourceBank: z.string().nullable().default(null),
   /** Transfer between accounts of the same holder, shown only when the user asked to see them. */
   ownTransfer: z.boolean().default(false),
+  /** Card bill payment: "Nenhum desses" stays neutral instead of launching an entry. */
+  cardBillPayment: z.boolean().default(false),
   candidates: z.array(BankSyncCandidateSchema),
   matchedName: z.string().nullable(),
 });

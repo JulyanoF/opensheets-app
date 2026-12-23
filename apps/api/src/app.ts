@@ -556,7 +556,15 @@ const bankSyncRoute = createBankSyncRoute(
         return people.map((person) => ({ id: person.id, name: person.name }));
       },
       async settle(userId, candidate, date, amount, sourceBank) {
-        const accountId = await resolveBankAccountId(userId, sourceBank, candidate.personName);
+        // Created entries carry the origin person id; resolve its name so
+        // the account is the origin person's, not the other person's
+        // account at the same institution.
+        const personName =
+          candidate.personName ??
+          (candidate.personId
+            ? (await peopleRepository.findByIdForUser(candidate.personId, userId))?.name
+            : null);
+        const accountId = await resolveBankAccountId(userId, sourceBank, personName);
         // A further partial/advance payment toward a card bill accumulates
         // on the same entry instead of replacing the sum already paid.
         const effectiveAmount =
@@ -566,10 +574,10 @@ const bankSyncRoute = createBankSyncRoute(
             ? Math.round((candidate.settledAmount + amount) * 100) / 100
             : amount;
         if (candidate.customName) {
-          // Name the user registered for this bank description:
-          // create the lançamento já baixado, category Outros, with the
-          // statement description in the note. Next occurrences of the same
-          // description enter alone with this name.
+          // Entry created from this bank movement (registered name or
+          // "Nenhum desses" statement name): já baixado/recebido, category
+          // Outros of its type, origin account/person, exact statement
+          // description in the note.
           const personId =
             candidate.personId ?? (await peopleRepository.findAdminByUserId(userId))?.id;
           if (!personId) throw new Error("Person not found for named bank entry");

@@ -9,6 +9,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- “Nenhum desses” nos pagamentos aguardando confirmação não faz mais a
+  movimentação sumir: ela vira um lançamento próprio já baixado/recebido com
+  o nome/descrição que veio do extrato, valor e data reais, conta e
+  responsável da origem e categoria Outros do tipo certo. Pendentes iguais
+  do mesmo estabelecimento lançam junto, sem atravessar pessoa, e nada é
+  aprendido para as próximas ocorrências. Transferência entre contas
+  próprias e pagamento de fatura continuam neutros, para não contar duas
+  vezes, e crédito de folha/13º lança isolado, sem propagar. Movimentações
+  antigas resolvidas com o “Nenhum desses” anterior aparecem como
+  lançamentos ao abrir o Sincronizar extrato, sem ressuscitar ignorados
+  automáticos.
 - A listagem de lançamentos mostra o avatar do responsável em todos os
   lançamentos, no celular e no computador (antes o celular não mostrava e
   o computador escondia quando era a pessoa administradora). Sem foto,
