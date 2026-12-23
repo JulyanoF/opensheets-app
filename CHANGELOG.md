@@ -19,7 +19,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   vezes, e crédito de folha/13º lança isolado, sem propagar. Movimentações
   antigas resolvidas com o “Nenhum desses” anterior aparecem como
   lançamentos ao abrir o Sincronizar extrato, sem ressuscitar ignorados
-  automáticos.
+  automáticos. A conversão retroativa é completa numa única abertura, sem
+  limite de quantidade: o processamento em lotes é interno e invisível.
 - A listagem de lançamentos mostra o avatar do responsável em todos os
   lançamentos, no celular e no computador (antes o celular não mostrava e
   o computador escondia quando era a pessoa administradora). Sem foto,

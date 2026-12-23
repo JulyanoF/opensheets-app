@@ -65,7 +65,7 @@ export const bankSyncRepository: BankSyncRepository = {
       .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
       .limit(limit);
   },
-  async listUserIgnoredMatches(userId, limit) {
+  async listUserIgnoredMatches(userId, limit, offset = 0) {
     // Only the old manual "Nenhum desses" marker; automatic ignores
     // (own transfer, card bill leg) carry different matched names.
     return db
@@ -78,8 +78,13 @@ export const bankSyncRepository: BankSyncRepository = {
           eq(bankSyncMatches.matchedName, "Ignorado pelo usuário"),
         ),
       )
-      .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
-      .limit(limit);
+      .orderBy(
+        desc(bankSyncMatches.date),
+        desc(bankSyncMatches.createdAt),
+        desc(bankSyncMatches.id),
+      )
+      .limit(limit)
+      .offset(offset);
   },
   async findMatch(userId, id) {
     const [row] = await db
@@ -153,23 +158,27 @@ export const bankSyncRepository: BankSyncRepository = {
   },
   async updateMatchSources(userId, sources) {
     if (!sources.length) return;
-    // One query for the whole backfill: a round-trip per row made opening
-    // the pending list take seconds through the single-connection pool.
-    const values = sql.join(
-      sources.map(
-        (source) =>
-          sql`(${source.externalId}, ${source.sourceBank}, ${source.personId ?? null}::uuid)`,
-      ),
-      sql`, `,
-    );
-    await db.execute(sql`
-      update bank_sync_matches as match
-      set source_bank = coalesce(source.source_bank, match.source_bank),
-          person_id = coalesce(source.person_id, match.person_id),
-          updated_at = now()
-      from (values ${values}) as source(external_id, source_bank, person_id)
-      where match.user_id = ${userId} and match.external_id = source.external_id
-    `);
+    // Batched queries for the whole backfill: a round-trip per row made
+    // opening the pending list take seconds through the single-connection
+    // pool, and one unbounded VALUES list would grow with the backlog.
+    for (let start = 0; start < sources.length; start += 100) {
+      const batch = sources.slice(start, start + 100);
+      const values = sql.join(
+        batch.map(
+          (source) =>
+            sql`(${source.externalId}, ${source.sourceBank}, ${source.personId ?? null}::uuid)`,
+        ),
+        sql`, `,
+      );
+      await db.execute(sql`
+        update bank_sync_matches as match
+        set source_bank = coalesce(source.source_bank, match.source_bank),
+            person_id = coalesce(source.person_id, match.person_id),
+            updated_at = now()
+        from (values ${values}) as source(external_id, source_bank, person_id)
+        where match.user_id = ${userId} and match.external_id = source.external_id
+      `);
+    }
   },
   async listRules(userId) {
     return db.select().from(bankSyncRules).where(eq(bankSyncRules.userId, userId));
@@ -191,15 +200,16 @@ export const bankSyncRepository: BankSyncRepository = {
       );
   },
   async deleteRules(userId, descriptionKeys) {
-    if (!descriptionKeys.length) return;
-    await db
-      .delete(bankSyncRules)
-      .where(
-        and(
-          eq(bankSyncRules.userId, userId),
-          inArray(bankSyncRules.descriptionKey, descriptionKeys),
-        ),
-      );
+    for (let start = 0; start < descriptionKeys.length; start += 500) {
+      await db
+        .delete(bankSyncRules)
+        .where(
+          and(
+            eq(bankSyncRules.userId, userId),
+            inArray(bankSyncRules.descriptionKey, descriptionKeys.slice(start, start + 500)),
+          ),
+        );
+    }
   },
   async listNamedMatchDescriptions(userId) {
     return db

@@ -81,6 +81,13 @@ function setup(
     async listMatches(_userId, statuses) {
       return matches.filter((match) => statuses.includes(match.status));
     },
+    async listUserIgnoredMatches(_userId, limit, offset = 0) {
+      return matches
+        .filter(
+          (match) => match.status === "ignored" && match.matchedName === "Ignorado pelo usuário",
+        )
+        .slice(offset, offset + limit);
+    },
     async findMatch(_userId, id) {
       return matches.find((match) => match.id === id) ?? null;
     },
@@ -1478,6 +1485,81 @@ describe("bank sync service", () => {
     // Opening again never duplicates the converted entries.
     await service.status("user-1");
     assert.equal(settledCandidates.length, 2);
+  });
+
+  it("converts every old none-of-these row in one opening, past fifty", async () => {
+    const legacy = (
+      id: string,
+      description: string,
+      amount: string,
+      direction: string,
+      personId: string,
+    ) => ({
+      id,
+      userId: "user-1",
+      externalId: `${id}-tx`,
+      description,
+      amount,
+      date: new Date("2026-11-10T12:00:00.000Z"),
+      status: "ignored",
+      direction,
+      sourceBank: "Banco Alfa",
+      personId,
+      candidates: [],
+      matchedName: "Ignorado pelo usuário",
+    });
+    const eligible = Array.from({ length: 75 }, (_, index) =>
+      legacy(
+        `legacy-${index + 1}`,
+        `COMPRA LOJA EXEMPLO ${index + 1}`,
+        `${10 + index}.00`,
+        index % 3 === 0 ? "credit" : "debit",
+        index % 2 === 0 ? "person-joao" : "person-maria",
+      ),
+    );
+    const { service, settledCandidates, matches } = setup({
+      candidates: [],
+      debits: [],
+      ownerNames: ["João", "Maria"],
+      owners: [
+        { id: "person-joao", name: "João" },
+        { id: "person-maria", name: "Maria" },
+      ],
+      seedMatches: [
+        ...eligible,
+        legacy(
+          "legacy-own",
+          "Transferência enviada pelo Pix João Silva",
+          "200.00",
+          "debit",
+          "person-joao",
+        ),
+        legacy("legacy-bill", "Pagamento de fatura", "400.00", "debit", "person-maria"),
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    await service.status("user-1");
+    // All 75 eligible rows converted in the single opening; the two neutral
+    // exceptions stayed ignored and created nothing.
+    assert.equal(settledCandidates.length, 75);
+    assert.equal(
+      settledCandidates.filter((candidate) => candidate.personId === "person-joao").length,
+      38,
+    );
+    assert.equal(
+      settledCandidates.filter((candidate) => candidate.personId === "person-maria").length,
+      37,
+    );
+    for (const id of ["legacy-own", "legacy-bill"]) {
+      assert.equal(matches.find((match) => match.id === id)?.status, "ignored", id);
+    }
+    assert.equal(matches.filter((match) => match.status === "confirmed").length, 75);
+    // A second opening converts nothing again.
+    await service.status("user-1");
+    assert.equal(settledCandidates.length, 75);
   });
 });
 

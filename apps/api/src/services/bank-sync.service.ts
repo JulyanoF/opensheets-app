@@ -96,7 +96,11 @@ export type BankSyncRepository = {
     limit: number,
   ): Promise<BankSyncMatchRecord[]>;
   /** Only rows the user resolved with the old "Nenhum desses" (manual ignore). */
-  listUserIgnoredMatches?(userId: string, limit: number): Promise<BankSyncMatchRecord[]>;
+  listUserIgnoredMatches?(
+    userId: string,
+    limit: number,
+    offset?: number,
+  ): Promise<BankSyncMatchRecord[]>;
   findMatch(userId: string, id: string): Promise<BankSyncMatchRecord | null>;
   /**
    * Atomically move a match out of `expectedStatus`; false when another
@@ -1027,29 +1031,35 @@ export function createBankSyncService(
     // carry the manual-ignore marker, distinct from every automatic ignore,
     // so they can safely become statement-named lançamentos now instead of
     // staying invisible. Neutral exceptions (own transfers, card bill legs)
-    // keep the marker and never become entries. Conversion is capped per
-    // opening; a longer backlog continues on the next ones.
+    // keep the marker and never become entries. Every eligible row converts
+    // on this one opening — reads page internally in batches, so a backlog
+    // larger than one page is never left for a later opening.
     let legacyStatementEntries: BankSyncMatchRecord[] = [];
     const legacyCheckAt = legacyStatementEntryChecks.get(userId);
     if (!legacyCheckAt || now().getTime() - legacyCheckAt > 10 * 60_000) {
       try {
-        const legacy = repository.listUserIgnoredMatches
-          ? await repository.listUserIgnoredMatches(userId, 500)
-          : (await repository.listMatches(userId, ["ignored"], 500)).filter(
-              (match) => match.matchedName === bankSyncUserIgnoredName,
-            );
-        if (legacy.length) {
-          const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
-          const convertible = legacy.filter(
-            (match) => !neutralStatementException(match, ownerNames),
-          );
-          legacyStatementEntries = convertible.slice(0, 50);
-          if (convertible.length <= 50) {
-            legacyStatementEntryChecks.set(userId, now().getTime());
+        const legacy: BankSyncMatchRecord[] = [];
+        if (repository.listUserIgnoredMatches) {
+          const pageSize = 500;
+          for (let offset = 0; ; offset += pageSize) {
+            const page = await repository.listUserIgnoredMatches(userId, pageSize, offset);
+            legacy.push(...page);
+            if (page.length < pageSize) break;
           }
         } else {
-          legacyStatementEntryChecks.set(userId, now().getTime());
+          legacy.push(
+            ...(await repository.listMatches(userId, ["ignored"], 500)).filter(
+              (match) => match.matchedName === bankSyncUserIgnoredName,
+            ),
+          );
         }
+        if (legacy.length) {
+          const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+          legacyStatementEntries = legacy.filter(
+            (match) => !neutralStatementException(match, ownerNames),
+          );
+        }
+        legacyStatementEntryChecks.set(userId, now().getTime());
       } catch {
         // Retroactive conversion must never break the sync screen.
         legacyStatementEntryChecks.set(userId, now().getTime());
@@ -1113,32 +1123,37 @@ export function createBankSyncService(
     if (legacyStatementEntries.length) {
       const owners = (await transactions.listOwners?.(userId)) ?? [];
       const converted: BankSyncMatchRecord[] = [];
-      for (const match of legacyStatementEntries) {
-        const name = statementEntryName(match.description);
-        const originalCandidates = match.candidates;
-        const claimed = await claimMatch(userId, match, "ignored", {
-          status: "confirmed",
-          matchedName: name,
-          candidates: [statementEntryMarker],
-        });
-        if (!claimed) continue;
-        try {
-          await settleStatementEntry(userId, match, owners);
-          converted.push(match);
-          resolvedRecent.push({
-            ...match,
+      // Internal batches only: every eligible row converts in this opening,
+      // sequentially, so a large backlog neither races itself into
+      // duplicates nor fires unbounded parallel writes through the pool.
+      for (let start = 0; start < legacyStatementEntries.length; start += 50) {
+        for (const match of legacyStatementEntries.slice(start, start + 50)) {
+          const name = statementEntryName(match.description);
+          const originalCandidates = match.candidates;
+          const claimed = await claimMatch(userId, match, "ignored", {
             status: "confirmed",
             matchedName: name,
             candidates: [statementEntryMarker],
           });
-        } catch {
-          // Creation refused: restore the manual-ignore marker so a later
-          // opening can retry instead of losing the movement.
-          await repository.updateMatch(userId, match.id, {
-            status: "ignored",
-            matchedName: bankSyncUserIgnoredName,
-            candidates: originalCandidates,
-          });
+          if (!claimed) continue;
+          try {
+            await settleStatementEntry(userId, match, owners);
+            converted.push(match);
+            resolvedRecent.push({
+              ...match,
+              status: "confirmed",
+              matchedName: name,
+              candidates: [statementEntryMarker],
+            });
+          } catch {
+            // Creation refused: restore the manual-ignore marker so a later
+            // opening can retry instead of losing the movement.
+            await repository.updateMatch(userId, match.id, {
+              status: "ignored",
+              matchedName: bankSyncUserIgnoredName,
+              candidates: originalCandidates,
+            });
+          }
         }
       }
       if (converted.length) {
