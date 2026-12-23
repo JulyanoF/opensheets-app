@@ -6,7 +6,7 @@ import {
   bankSyncRules,
   db,
 } from "@openmonetis/db";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { BankSyncRepository } from "../services/bank-sync.service";
 
 export const bankSyncRepository: BankSyncRepository = {
@@ -120,17 +120,19 @@ export const bankSyncRepository: BankSyncRepository = {
     return row ?? null;
   },
   async updateMatchSources(userId, sources) {
-    for (const source of sources) {
-      await db
-        .update(bankSyncMatches)
-        .set({ sourceBank: source.sourceBank, updatedAt: new Date() })
-        .where(
-          and(
-            eq(bankSyncMatches.userId, userId),
-            eq(bankSyncMatches.externalId, source.externalId),
-          ),
-        );
-    }
+    if (!sources.length) return;
+    // One query for the whole backfill: a round-trip per row made opening
+    // the pending list take seconds through the single-connection pool.
+    const values = sql.join(
+      sources.map((source) => sql`(${source.externalId}, ${source.sourceBank})`),
+      sql`, `,
+    );
+    await db.execute(sql`
+      update bank_sync_matches as match
+      set source_bank = source.source_bank, updated_at = now()
+      from (values ${values}) as source(external_id, source_bank)
+      where match.user_id = ${userId} and match.external_id = source.external_id
+    `);
   },
   async listRules(userId) {
     return db.select().from(bankSyncRules).where(eq(bankSyncRules.userId, userId));
@@ -150,6 +152,34 @@ export const bankSyncRepository: BankSyncRepository = {
       .where(
         and(eq(bankSyncRules.userId, userId), eq(bankSyncRules.descriptionKey, descriptionKey)),
       );
+  },
+  async deleteRules(userId, descriptionKeys) {
+    if (!descriptionKeys.length) return;
+    await db
+      .delete(bankSyncRules)
+      .where(
+        and(
+          eq(bankSyncRules.userId, userId),
+          inArray(bankSyncRules.descriptionKey, descriptionKeys),
+        ),
+      );
+  },
+  async listNamedMatchDescriptions(userId) {
+    return db
+      .select({
+        description: bankSyncMatches.description,
+        matchedName: bankSyncMatches.matchedName,
+      })
+      .from(bankSyncMatches)
+      .where(
+        and(
+          eq(bankSyncMatches.userId, userId),
+          inArray(bankSyncMatches.status, ["auto", "confirmed"]),
+          sql`${bankSyncMatches.candidates} @> '[{"namedNew": true}]'::jsonb`,
+        ),
+      )
+      .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
+      .limit(500);
   },
   async upsertCardExpenses(userId, expenses) {
     for (const expense of expenses) {
@@ -216,5 +246,25 @@ export const bankSyncRepository: BankSyncRepository = {
       .where(and(eq(bankSyncMatches.userId, userId), eq(bankSyncMatches.id, id)))
       .returning();
     return row ?? null;
+  },
+  async updateMatches(userId, updates) {
+    if (!updates.length) return;
+    // One query for the whole batch (resolving many pendings at once).
+    const values = sql.join(
+      updates.map(
+        (update) =>
+          sql`(${update.id}::uuid, ${update.data.status}, ${update.data.matchedName}, ${JSON.stringify(update.data.candidates)}::jsonb)`,
+      ),
+      sql`, `,
+    );
+    await db.execute(sql`
+      update bank_sync_matches as match
+      set status = batch.status,
+          matched_name = batch.matched_name,
+          candidates = batch.candidates,
+          updated_at = now()
+      from (values ${values}) as batch(id, status, matched_name, candidates)
+      where match.user_id = ${userId} and match.id = batch.id
+    `);
   },
 };

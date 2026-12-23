@@ -16,7 +16,24 @@ function useBankSyncMutation<TInput>(mutationFn: (input: TInput) => Promise<unkn
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: bankSyncKeys.all }),
+    onSuccess: (result) => {
+      // Confirm/name/ignore already return the full status: writing it into
+      // the cache avoids recomputing the whole pending list on the server
+      // a second time through an invalidation refetch. Only the per-match
+      // option lists can be stale after a settlement.
+      if (
+        result !== null &&
+        typeof result === "object" &&
+        "pending" in result &&
+        Array.isArray((result as { pending: unknown }).pending)
+      ) {
+        queryClient.setQueryData(bankSyncKeys.all, result);
+        return queryClient.invalidateQueries({
+          queryKey: [...bankSyncKeys.all, "match-options"],
+        });
+      }
+      return queryClient.invalidateQueries({ queryKey: bankSyncKeys.all });
+    },
   });
 }
 

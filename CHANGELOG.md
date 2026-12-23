@@ -9,6 +9,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Lista de pagamentos aguardando confirmação e confirmação de pagamento
+  mais rápidas: abrir o Sincronizar extrato não relê as mesmas pendências
+  em cada fase, não chama o provedor por movimentação fora da tela nem
+  repete a chamada quando o provedor não preenche a origem, agrupa as
+  atualizações em uma consulta só e reaproveita os candidatos do mês por
+  um minuto. Confirmar um pagamento não recalcula a lista inteira uma
+  segunda vez no cliente: a resposta da confirmação já atualiza a tela.
 - Movimentações do mesmo estabelecimento cuja descrição só muda no sufixo de
   documento (por exemplo, "DOCTO: 123456" em uma compra e "DOCTO: 789" na
   seguinte) agora são reconhecidas como iguais: o número do documento e

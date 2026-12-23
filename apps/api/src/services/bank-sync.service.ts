@@ -113,6 +113,15 @@ export type BankSyncRepository = {
   listRules(userId: string): Promise<Array<{ descriptionKey: string; targetName: string }>>;
   upsertRule(userId: string, descriptionKey: string, targetName: string): Promise<void>;
   deleteRule(userId: string, descriptionKey: string): Promise<void>;
+  /** Batch delete in one query; each round-trip is ~125ms in production. */
+  deleteRules?(userId: string, descriptionKeys: string[]): Promise<void>;
+  /**
+   * Only the movements the user named themselves (description + name),
+   * instead of hauling hundreds of settled rows to find them.
+   */
+  listNamedMatchDescriptions?(
+    userId: string,
+  ): Promise<Array<{ description: string; matchedName: string | null }>>;
   /** Backfill origin bank on already-known movements (pending list). */
   updateMatchSources?(
     userId: string,
@@ -123,6 +132,14 @@ export type BankSyncRepository = {
     id: string,
     data: { status: string; matchedName?: string | null; candidates?: unknown[] },
   ): Promise<BankSyncMatchRecord | null>;
+  /** Batch update in one query, for resolving many pendings at once. */
+  updateMatches?(
+    userId: string,
+    updates: Array<{
+      id: string;
+      data: { status: string; matchedName: string | null; candidates: unknown[] };
+    }>,
+  ): Promise<void>;
   upsertCardExpenses(userId: string, expenses: BankCardExpenseInput[]): Promise<void>;
   listCardExpenses(userId: string, limit: number): Promise<BankCardExpenseRecord[]>;
   listIncomeSchedules(userId: string): Promise<IncomeScheduleRecord[]>;
@@ -540,6 +557,42 @@ export function createBankSyncService(
   // them from the provider once; the cooldown keeps a provider that reports
   // no institution from being called on every status read.
   const sourceBackfillAttempts = new Map<string, { signature: string; at: number }>();
+  // Month candidates (waiting lançamentos) cost ~15 queries through the
+  // single-connection pool, and opening the pending list re-read them on
+  // every status while a learned pending remained. Cache per instance for
+  // a minute; any settlement through this service clears the user's
+  // entries, and the per-call local map still prevents refetch mid-loop.
+  const candidatesCache = new Map<string, { at: number; candidates: Candidate[] }>();
+  const candidatesCacheTtlMs = 60_000;
+  async function cachedCandidates(
+    userId: string,
+    month: string,
+    local?: Map<string, Candidate[]>,
+  ): Promise<Candidate[]> {
+    if (local?.has(month)) return local.get(month) ?? [];
+    const cacheKey = `${userId}|${month}`;
+    const cached = candidatesCache.get(cacheKey);
+    if (cached && now().getTime() - cached.at < candidatesCacheTtlMs) {
+      local?.set(month, cached.candidates);
+      return cached.candidates;
+    }
+    const candidates = await transactions.listUnpaid(userId, month);
+    candidatesCache.set(cacheKey, { at: now().getTime(), candidates });
+    local?.set(month, candidates);
+    return candidates;
+  }
+  async function settleCandidate(
+    userId: string,
+    candidate: Candidate,
+    date: string,
+    amount: number,
+    sourceBank?: string | null,
+  ) {
+    await transactions.settle(userId, candidate, date, amount, sourceBank);
+    for (const cacheKey of candidatesCache.keys()) {
+      if (cacheKey.startsWith(`${userId}|`)) candidatesCache.delete(cacheKey);
+    }
+  }
 
   // AES-256-GCM with a random IV per value. The "v1." prefix marks ciphertext so
   // legacy plaintext rows (client ID / item IDs saved before encryption) can be
@@ -753,16 +806,33 @@ export function createBankSyncService(
    * hijack the following salary payment.
    */
   async function namedDescriptionKeys(userId: string) {
-    const done = await repository.listMatches(userId, ["auto", "confirmed"], 500);
+    const named = repository.listNamedMatchDescriptions
+      ? await repository.listNamedMatchDescriptions(userId)
+      : (await repository.listMatches(userId, ["auto", "confirmed"], 500)).filter(isNamedNewMatch);
     return new Set(
-      done
-        .filter(isNamedNewMatch)
+      named
         .filter(
           (match) =>
             !isPayrollCredit(match.description) && !isThirteenthCredit(match.matchedName ?? ""),
         )
         .map((match) => bankSyncDescriptionKey(match.description)),
     );
+  }
+
+  /** Batch match updates: one query instead of a round-trip per pending. */
+  async function updateMatchesBatch(
+    userId: string,
+    updates: Array<{
+      id: string;
+      data: { status: string; matchedName: string | null; candidates: unknown[] };
+    }>,
+  ) {
+    if (!updates.length) return;
+    if (repository.updateMatches) {
+      await repository.updateMatches(userId, updates);
+      return;
+    }
+    for (const update of updates) await repository.updateMatch(userId, update.id, update.data);
   }
 
   /**
@@ -781,34 +851,63 @@ export function createBankSyncService(
   }
 
   /** Remove every learned rule for this establishment, legacy keys included. */
-  async function deleteLearnedRules(userId: string, description: string) {
-    const key = bankSyncDescriptionKey(description);
-    await repository.deleteRule(userId, key);
-    for (const rule of await repository.listRules(userId)) {
-      if (rule.descriptionKey !== key && bankDescriptionKeysMatch(rule.descriptionKey, key)) {
-        await repository.deleteRule(userId, rule.descriptionKey);
-      }
+  async function deleteLearnedRules(
+    userId: string,
+    description: string,
+    knownRules?: Map<string, string>,
+  ) {
+    await deleteLearnedRulesFor(userId, [description], knownRules);
+  }
+
+  /**
+   * Same, for many descriptions at once: one rules read and one batch
+   * delete, instead of re-listing and deleting per movement.
+   */
+  async function deleteLearnedRulesFor(
+    userId: string,
+    descriptions: string[],
+    knownRules?: Map<string, string>,
+  ) {
+    if (!descriptions.length) return;
+    const keys = descriptions.map((description) => bankSyncDescriptionKey(description));
+    const stored = knownRules
+      ? [...knownRules.keys()]
+      : (await repository.listRules(userId)).map((rule) => rule.descriptionKey);
+    const doomed = new Set(keys);
+    for (const storedKey of stored) {
+      if (keys.some((key) => bankDescriptionKeysMatch(storedKey, key))) doomed.add(storedKey);
     }
+    if (repository.deleteRules) {
+      await repository.deleteRules(userId, [...doomed]);
+    } else {
+      for (const key of doomed) await repository.deleteRule(userId, key);
+    }
+    if (knownRules) for (const key of doomed) knownRules.delete(key);
   }
 
   async function status(userId: string) {
+    // One pending read serves both the displayed window (newest 50) and the
+    // resolution phases below (up to 500). Each query is a ~125ms
+    // round-trip serialized through the single-connection pool, so this
+    // screen must not re-list the same rows phase after phase, and must
+    // never call the provider for rows nobody is looking at.
     const [storedConnection, initialPending, initialRecent, schedules] = await Promise.all([
       repository.getConnection(userId),
-      repository.listMatches(userId, ["pending"], 50),
+      repository.listMatches(userId, ["pending"], 500),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
       repository.listIncomeSchedules(userId),
     ]);
     const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
-    let pending = initialPending;
+    let allPending = initialPending;
     let recent = initialRecent;
+    const resolvedRecent: BankSyncMatchRecord[] = [];
+    const displayPending = () => allPending.slice(0, 50);
     // Rows synced before the institution was resolved stored the aggregator
-    // name itself as origin; that is missing data, not a bank. The display
-    // window is only the newest 50 pending, so backfill scans every pending
-    // row — otherwise older rows would keep the wrong origin forever.
-    const allPending = connection
-      ? await repository.listMatches(userId, ["pending"], 500)
-      : pending;
-    const missingSource = [...allPending, ...recent].filter(
+    // name itself as origin; that is missing data, not a bank. Backfill
+    // only what is on screen (displayed pending + recent): a provider call
+    // triggered by an invisible older row made opening this screen take
+    // seconds, and that row backfills when it reaches the display window.
+    const missingSource = [...displayPending(), ...recent].filter(
       (match) => !cleanInstitutionName(match.sourceBank),
     );
     if (connection && missingSource.length && repository.updateMatchSources) {
@@ -818,11 +917,10 @@ export function createBankSyncService(
         .join(",");
       const attempt = sourceBackfillAttempts.get(userId);
       const cooldownMs = 10 * 60_000;
-      if (
-        !attempt ||
-        attempt.signature !== signature ||
-        now().getTime() - attempt.at > cooldownMs
-      ) {
+      // Time-only cooldown: rows the provider cannot fill keep the display
+      // window shifting, and a signature-based retry called the provider
+      // again on nearly every open.
+      if (!attempt || now().getTime() - attempt.at > cooldownMs) {
         sourceBackfillAttempts.set(userId, { signature, at: now().getTime() });
         try {
           const oldest = missingSource.map((match) => toDateString(match.date)).sort()[0];
@@ -834,19 +932,20 @@ export function createBankSyncService(
             dateTo: toDateString(now()),
           });
           const missingIds = new Set(missingSource.map((match) => match.externalId));
-          await repository.updateMatchSources(
-            userId,
-            read.debits.flatMap((debit) => {
-              const sourceBank = cleanInstitutionName(debit.sourceBank);
-              return sourceBank && missingIds.has(debit.externalId)
-                ? [{ externalId: debit.externalId, sourceBank }]
-                : [];
-            }),
-          );
-          [pending, recent] = await Promise.all([
-            repository.listMatches(userId, ["pending"], 50),
-            repository.listMatches(userId, ["auto", "confirmed"], 10),
-          ]);
+          const sources = read.debits.flatMap((debit) => {
+            const sourceBank = cleanInstitutionName(debit.sourceBank);
+            return sourceBank && missingIds.has(debit.externalId)
+              ? [{ externalId: debit.externalId, sourceBank }]
+              : [];
+          });
+          if (sources.length) {
+            await repository.updateMatchSources(userId, sources);
+            const byExternalId = new Map(sources.map((source) => [source.externalId, source]));
+            for (const match of [...allPending, ...recent]) {
+              const source = byExternalId.get(match.externalId);
+              if (source) match.sourceBank = source.sourceBank;
+            }
+          }
         } catch {
           // Presentation backfill must never break the Integrations screen;
           // the next statement reading still stamps the origin bank.
@@ -867,19 +966,23 @@ export function createBankSyncService(
         const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
         ownPendingIds = detectOwnPendingIds(allPending, ownerNames);
         if (ownTransfersVisibility === "hide" && ownPendingIds.size) {
-          for (const match of allPending) {
-            if (!ownPendingIds.has(match.id)) continue;
-            await repository.updateMatch(userId, match.id, {
-              status: "ignored",
-              matchedName: ownTransferMatchedName,
-              candidates: [],
-            });
-            await deleteLearnedRules(userId, match.description);
-          }
-          [pending, recent] = await Promise.all([
-            repository.listMatches(userId, ["pending"], 50),
-            repository.listMatches(userId, ["auto", "confirmed"], 10),
-          ]);
+          const hidden = allPending.filter((match) => ownPendingIds.has(match.id));
+          await updateMatchesBatch(
+            userId,
+            hidden.map((match) => ({
+              id: match.id,
+              data: {
+                status: "ignored",
+                matchedName: ownTransferMatchedName,
+                candidates: [],
+              },
+            })),
+          );
+          await deleteLearnedRulesFor(
+            userId,
+            hidden.map((match) => match.description),
+          );
+          allPending = allPending.filter((match) => !ownPendingIds.has(match.id));
           ownPendingIds = new Set();
         } else if (ownTransfersVisibility === null) {
           // Rows an earlier version already neutralized before asking still
@@ -899,37 +1002,52 @@ export function createBankSyncService(
         ownTransfersPendingCount = 0;
       }
     }
+    // Learned rules and month candidates are shared by the two resolution
+    // phases below; fetching either twice was pure round-trip waste.
+    const candidatesByMonth = new Map<string, Candidate[]>();
+    const candidatesForMonth = (month: string) =>
+      cachedCandidates(userId, month, candidatesByMonth);
+    let rules: Map<string, string> | null = null;
+    const loadRules = async () => {
+      if (!rules) {
+        rules = new Map(
+          (await repository.listRules(userId)).map((rule) => [
+            rule.descriptionKey,
+            rule.targetName,
+          ]),
+        );
+      }
+      return rules;
+    };
     // A pending card bill payment must not sit in "aguardando confirmação"
     // until the movement happens to reappear in a statement reading (it may
     // already be outside the lookback window). Opening Integrations
     // re-decides it from the stored row: identifiable bills settle by
     // themselves, the credit leg is neutral, and a still-ambiguous one at
     // least gets fresh card options instead of stale suggestions.
-    if (connection && pending.some((match) => isCardBillPayment(match.description))) {
-      let changed = false;
+    if (connection && displayPending().some((match) => isCardBillPayment(match.description))) {
       try {
-        const rules = new Map(
-          (await repository.listRules(userId)).map((rule) => [
-            rule.descriptionKey,
-            rule.targetName,
-          ]),
-        );
-        const candidatesByMonth = new Map<string, Candidate[]>();
-        for (const match of pending) {
+        const loadedRules = await loadRules();
+        const updates: Array<{
+          id: string;
+          data: { status: string; matchedName: string | null; candidates: unknown[] };
+        }> = [];
+        const resolvedIds = new Set<string>();
+        for (const match of displayPending()) {
           if (!isCardBillPayment(match.description)) continue;
           if (match.direction === "credit") {
-            await repository.updateMatch(userId, match.id, {
-              status: "ignored",
-              matchedName: "Pagamento de fatura do cartão",
+            updates.push({
+              id: match.id,
+              data: {
+                status: "ignored",
+                matchedName: "Pagamento de fatura do cartão",
+                candidates: match.candidates,
+              },
             });
-            changed = true;
+            resolvedIds.add(match.id);
             continue;
           }
           const date = toDateString(match.date);
-          const month = date.slice(0, 7);
-          if (!candidatesByMonth.has(month)) {
-            candidatesByMonth.set(month, await transactions.listUnpaid(userId, month));
-          }
           const decision = decideBankSyncMatch(
             {
               amount: Math.abs(Number(match.amount)),
@@ -938,12 +1056,12 @@ export function createBankSyncService(
               direction: "debit",
               sourceBank: cleanInstitutionName(match.sourceBank),
             },
-            candidatesByMonth.get(month) ?? [],
-            rules.get(bankSyncDescriptionKey(match.description)),
+            await candidatesForMonth(date.slice(0, 7)),
+            loadedRules.get(bankSyncDescriptionKey(match.description)),
           );
           if (decision.automatic && decision.suggested) {
             try {
-              await transactions.settle(
+              await settleCandidate(
                 userId,
                 decision.suggested,
                 date,
@@ -959,32 +1077,39 @@ export function createBankSyncService(
                 bankSyncDescriptionKey(match.description),
                 decision.suggested.name,
               );
+              loadedRules.set(bankSyncDescriptionKey(match.description), decision.suggested.name);
             } else {
-              await deleteLearnedRules(userId, match.description);
+              await deleteLearnedRules(userId, match.description, loadedRules);
             }
-            await repository.updateMatch(userId, match.id, {
+            updates.push({
+              id: match.id,
+              data: {
+                status: "auto",
+                matchedName: matchedLabel(decision.suggested),
+                candidates: [],
+              },
+            });
+            resolvedIds.add(match.id);
+            resolvedRecent.push({
+              ...match,
               status: "auto",
               matchedName: matchedLabel(decision.suggested),
               candidates: [],
             });
-            changed = true;
           } else if (decision.candidates.length) {
-            await repository.updateMatch(userId, match.id, {
-              status: "pending",
-              candidates: decision.candidates.slice(0, 5).map(publicCandidate),
+            const candidates = decision.candidates.slice(0, 5).map(publicCandidate);
+            updates.push({
+              id: match.id,
+              data: { status: "pending", matchedName: match.matchedName, candidates },
             });
-            changed = true;
+            match.candidates = candidates;
           }
         }
+        await updateMatchesBatch(userId, updates);
+        if (resolvedIds.size) allPending = allPending.filter((match) => !resolvedIds.has(match.id));
       } catch {
         // Re-deciding must never break the Integrations screen; the next
         // statement reading still reprocesses the pending bill payment.
-      }
-      if (changed) {
-        [pending, recent] = await Promise.all([
-          repository.listMatches(userId, ["pending"], 50),
-          repository.listMatches(userId, ["auto", "confirmed"], 10),
-        ]);
       }
     }
     // A pending movement whose establishment the user already named or
@@ -995,34 +1120,24 @@ export function createBankSyncService(
     // opening the sync screen resolves it like a fresh occurrence would on
     // the next reading — into the same-named lançamento still waiting when
     // one exists, or auto-created under the registered name.
-    if (connection) {
+    if (connection && allPending.length) {
       try {
-        const namedKeys = await namedDescriptionKeys(userId);
-        const rules = new Map(
-          (await repository.listRules(userId)).map((rule) => [
-            rule.descriptionKey,
-            rule.targetName,
-          ]),
-        );
-        if (rules.size) {
-          const candidatesByMonth = new Map<string, Candidate[]>();
-          let changed = false;
-          for (const match of await repository.listMatches(userId, ["pending"], 500)) {
+        const loadedRules = await loadRules();
+        if (loadedRules.size) {
+          let namedKeys: Set<string> | null = null;
+          const updates: Array<{
+            id: string;
+            data: { status: string; matchedName: string | null; candidates: unknown[] };
+          }> = [];
+          const resolvedIds = new Set<string>();
+          for (const match of allPending) {
             if (ownPendingIds.has(match.id)) continue;
             if (isCardBillPayment(match.description) || isPayrollCredit(match.description))
               continue;
-            const learned = learnedRuleFor(rules, match.description);
+            const learned = learnedRuleFor(loadedRules, match.description);
             if (!learned || isThirteenthCredit(learned)) continue;
-            const key = bankSyncDescriptionKey(match.description);
-            const named = [...namedKeys].some((namedKey) =>
-              bankDescriptionKeysMatch(namedKey, key),
-            );
             const date = toDateString(match.date);
-            const month = date.slice(0, 7);
-            if (!candidatesByMonth.has(month)) {
-              candidatesByMonth.set(month, await transactions.listUnpaid(userId, month));
-            }
-            const candidates = candidatesByMonth.get(month) ?? [];
+            const candidates = await candidatesForMonth(date.slice(0, 7));
             // A same-named lançamento still waiting wins over auto-creating
             // a new one, exactly as in a statement reading. The learned
             // decision still guards the amount: an implausible value stays
@@ -1054,7 +1169,7 @@ export function createBankSyncService(
               )
                 continue;
               try {
-                await transactions.settle(
+                await settleCandidate(
                   userId,
                   decision.suggested,
                   date,
@@ -1064,20 +1179,34 @@ export function createBankSyncService(
               } catch {
                 continue;
               }
-              await repository.updateMatch(userId, match.id, {
+              updates.push({
+                id: match.id,
+                data: {
+                  status: "auto",
+                  matchedName: matchedLabel(decision.suggested),
+                  candidates: [],
+                },
+              });
+              resolvedIds.add(match.id);
+              resolvedRecent.push({
+                ...match,
                 status: "auto",
                 matchedName: matchedLabel(decision.suggested),
                 candidates: [],
               });
-              changed = true;
               continue;
             }
             // No waiting lançamento: only a name the user registered
             // themselves auto-creates the next occurrence. A link taught
             // by confirming an existing entry never invents a new one.
-            if (!named) continue;
+            // The named-keys read only happens when a pending actually
+            // reaches this point.
+            namedKeys ??= await namedDescriptionKeys(userId);
+            const key = bankSyncDescriptionKey(match.description);
+            if (![...namedKeys].some((namedKey) => bankDescriptionKeysMatch(namedKey, key)))
+              continue;
             try {
-              await transactions.settle(
+              await settleCandidate(
                 userId,
                 {
                   id: `named:${match.id}`,
@@ -1098,25 +1227,33 @@ export function createBankSyncService(
             } catch {
               continue;
             }
-            await repository.updateMatch(userId, match.id, {
+            updates.push({
+              id: match.id,
+              data: { status: "auto", matchedName: learned, candidates: [namedNewMarker] },
+            });
+            resolvedIds.add(match.id);
+            resolvedRecent.push({
+              ...match,
               status: "auto",
               matchedName: learned,
               candidates: [namedNewMarker],
             });
-            changed = true;
           }
-          if (changed) {
-            [pending, recent] = await Promise.all([
-              repository.listMatches(userId, ["pending"], 50),
-              repository.listMatches(userId, ["auto", "confirmed"], 10),
-            ]);
-          }
+          await updateMatchesBatch(userId, updates);
+          if (resolvedIds.size)
+            allPending = allPending.filter((match) => !resolvedIds.has(match.id));
         }
       } catch {
         // Re-deciding must never break the sync screen; the next statement
         // reading still auto-creates the named occurrence.
       }
     }
+    if (resolvedRecent.length) {
+      recent = [...resolvedRecent, ...recent]
+        .sort((a, b) => b.date.getTime() - a.date.getTime())
+        .slice(0, 10);
+    }
+    const pending = displayPending();
     return {
       connected: connection !== null,
       itemCount: connection?.itemIdsEncrypted.length ?? 0,
@@ -1536,7 +1673,7 @@ export function createBankSyncService(
             statementDescription: debit.description,
           };
           try {
-            await transactions.settle(
+            await settleCandidate(
               userId,
               named,
               debit.date,
@@ -1555,7 +1692,7 @@ export function createBankSyncService(
         if (decision.automatic && decision.suggested) {
           const matched = decision.suggested;
           try {
-            await transactions.settle(
+            await settleCandidate(
               userId,
               matched,
               debit.date,
@@ -1668,6 +1805,7 @@ export function createBankSyncService(
     mode: "existing" | "named",
     userId: string,
     reservedIds: ReadonlySet<string> = new Set(),
+    candidatesByMonth: Map<string, Candidate[]> = new Map(),
   ) {
     // Payroll credits never propagate: equal statement wording covers the
     // salary, the 13º parcels and vacation pay, so confirming one of them
@@ -1683,12 +1821,21 @@ export function createBankSyncService(
       )
       .sort((a, b) => a.date.getTime() - b.date.getTime());
     const reserved = new Set(reservedIds);
+    // Month candidates, schedules and fulfilled slots are read once for the
+    // whole propagation: re-listing them per equal movement multiplied the
+    // confirmation latency by the number of equal pendings.
+    let schedules: IncomeScheduleRecord[] | null = null;
+    let fulfilled: Set<string> | null = null;
+    const updates: Array<{
+      id: string;
+      data: { status: string; matchedName: string | null; candidates: unknown[] };
+    }> = [];
     for (const match of equal) {
       const date = toDateString(match.date);
       const amount = Math.abs(Number(match.amount));
       try {
         if (mode === "named") {
-          await transactions.settle(
+          await settleCandidate(
             userId,
             {
               id: `named:${match.id}`,
@@ -1706,23 +1853,30 @@ export function createBankSyncService(
             amount,
             cleanInstitutionName(match.sourceBank),
           );
-          await repository.updateMatch(userId, match.id, {
-            status: "confirmed",
-            matchedName: targetName,
-            candidates: [namedNewMarker],
+          updates.push({
+            id: match.id,
+            data: {
+              status: "confirmed",
+              matchedName: targetName,
+              candidates: [namedNewMarker],
+            },
           });
           continue;
         }
-        const existing = await transactions.listUnpaid(userId, date.slice(0, 7));
+        const existing = await cachedCandidates(userId, date.slice(0, 7), candidatesByMonth);
+        if (match.direction === "credit") {
+          schedules ??= await repository.listIncomeSchedules(userId);
+          fulfilled ??= await fulfilledSlotKeys(userId);
+        }
         const slots =
           match.direction === "credit"
             ? slotCandidates(
-                await repository.listIncomeSchedules(userId),
+                schedules ?? [],
                 date,
                 match.description,
                 Math.abs(Number(match.amount)),
                 existing,
-                await fulfilledSlotKeys(userId),
+                fulfilled ?? new Set(),
               )
             : [];
         const sameName = [...existing, ...slots].filter(
@@ -1753,7 +1907,7 @@ export function createBankSyncService(
                 Math.abs(a.amount - amount) - Math.abs(b.amount - amount),
             )[0];
         if (!candidate) continue;
-        await transactions.settle(
+        await settleCandidate(
           userId,
           candidate,
           date,
@@ -1761,14 +1915,19 @@ export function createBankSyncService(
           cleanInstitutionName(match.sourceBank),
         );
         reserved.add(candidate.id);
-        await repository.updateMatch(userId, match.id, {
-          status: "confirmed",
-          matchedName: matchedLabel(candidate),
+        updates.push({
+          id: match.id,
+          data: {
+            status: "confirmed",
+            matchedName: matchedLabel(candidate),
+            candidates: match.candidates,
+          },
         });
       } catch {
         // Leave this equal case pending; the manual confirmation stands.
       }
     }
+    await updateMatchesBatch(userId, updates);
   }
 
   async function confirm(
@@ -1819,7 +1978,7 @@ export function createBankSyncService(
       );
     }
     for (const [index, candidate] of chosen.entries()) {
-      await transactions.settle(
+      await settleCandidate(
         userId,
         candidate,
         toDateString(match.date),
@@ -1866,6 +2025,7 @@ export function createBankSyncService(
         "existing",
         userId,
         new Set(chosen.map((candidate) => candidate.id)),
+        new Map([[toDateString(match.date).slice(0, 7), existing]]),
       );
     }
     return status(userId);
@@ -1935,7 +2095,7 @@ export function createBankSyncService(
     }
     const date = toDateString(match.date);
     const amount = Math.abs(Number(match.amount));
-    await transactions.settle(
+    await settleCandidate(
       userId,
       {
         id: `named:${match.id}`,
