@@ -544,6 +544,8 @@ const bankSyncRoute = createBankSyncRoute(
               ),
               personId: item.personId,
               personName: item.personName,
+              categoryId: item.categoryId,
+              categoryName: item.categoryName,
               kind:
                 item.type === "income"
                   ? ("income" as const)
@@ -597,10 +599,12 @@ const bankSyncRoute = createBankSyncRoute(
             candidate.personId ?? (await peopleRepository.findAdminByUserId(userId))?.id;
           if (!personId) throw new Error("Person not found for named bank entry");
           const type = candidate.kind === "income" ? "income" : "expense";
-          const categoryId = await resolveBankEntryCategoryId(userId, type, {
-            categoryNames: candidate.categoryNames,
-            parentCategoryNames: candidate.parentCategoryNames,
-          });
+          const categoryId =
+            candidate.categoryId ??
+            (await resolveBankEntryCategoryId(userId, type, {
+              categoryNames: candidate.categoryNames,
+              parentCategoryNames: candidate.parentCategoryNames,
+            }));
           const description = candidate.statementDescription ?? "";
           // Created já baixado with the real amount: createTransaction records
           // settledAmount itself, so settling again would throw
@@ -651,7 +655,12 @@ const bankSyncRoute = createBankSyncRoute(
             isSettled: true,
             personId,
             accountId,
-            categoryId: await resolveBankEntryCategoryId(userId, "income"),
+            categoryId:
+              candidate.categoryId ??
+              (await resolveBankEntryCategoryId(userId, "income", {
+                categoryNames: candidate.categoryNames,
+                parentCategoryNames: candidate.parentCategoryNames,
+              })),
             note:
               candidate.scheduleSlot.kind === "thirteenth"
                 ? "13º vinculado pelo extrato do banco"

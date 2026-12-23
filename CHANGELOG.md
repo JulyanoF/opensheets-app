@@ -23,6 +23,20 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Recebimento nomeado ou vinculado manualmente ensina a próxima ocorrência:
+  mesmo remetente e mesmo texto do extrato, desconsiderando números,
+  documento e códigos, com valor parecido e data parecida no ciclo
+  seguinte, entra automaticamente com o mesmo título, categoria, conta e
+  responsável da origem, sem pedir confirmação e sem duplicar — inclusive
+  o pendente que já estava aguardando, ao abrir o Sincronizar extrato, sem
+  nova leitura. Valor ou data bem diferentes continuam aguardando
+  confirmação, e a propagação não atravessa pessoa. Salário e adiantamento
+  salarial são pagamentos separados: com desconto no valor, cada um baixa
+  no seu dia esperado pelo tipo da descrição e pela proximidade do dia;
+  texto genérico entre os dois dias, sem evidência suficiente, continua
+  aguardando confirmação em vez de chutar. O 13º continua isolado, sem
+  aprender nem propagar, e transferência entre contas próprias e pagamento
+  de fatura continuam neutros.
 - Cartões de pagamentos aguardando confirmação sem texto explicativo sobre
   “Nenhum desses”; o botão mostra somente “Nenhum desses”, mantendo a
   mesma ação.

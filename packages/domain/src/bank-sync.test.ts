@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   bankDescriptionKeysMatch,
+  bankPayrollCreditType,
+  bankReceiptDescriptionKey,
   bankSyncDescriptionKey,
   decideBankSyncMatch,
   incomeScheduleExpectedDates,
   isOwnBankTransfer,
+  isVacationCredit,
+  namedReceiptEvidenceMatches,
   neutralOwnTransferIds,
   recurringCardSubscriptionIds,
   sameBankDescription,
+  sameBankReceiptDescription,
   selectBankSyncAccountId,
   suggestBankEntryName,
 } from "./bank-sync";
@@ -168,6 +173,49 @@ describe("decideBankSyncMatch", () => {
       sameBankDescription(first, "COMPRA CARTAO VISA - ATACADO EXEMPLO3 DOCUMENTO: 4444"),
       true,
     );
+  });
+
+  it("receipt key keeps sender and text, ignoring every number and code", () => {
+    assert.equal(
+      bankReceiptDescriptionKey("12 PIX RECEBIDO MARINA EXEMPLO COD 98765"),
+      bankReceiptDescriptionKey("PIX RECEBIDO MARINA EXEMPLO 3456"),
+    );
+    assert.equal(
+      sameBankReceiptDescription(
+        "PIX RECEBIDO MARINA EXEMPLO123",
+        "Transferência recebida Marina Exemplo 456",
+      ),
+      true,
+    );
+    assert.equal(
+      sameBankReceiptDescription("PIX RECEBIDO MARINA EXEMPLO", "PIX RECEBIDO MARINA OUTRA"),
+      false,
+    );
+    // Salary and salary advance are different texts even from one employer.
+    assert.equal(
+      sameBankReceiptDescription(
+        "CREDITO SALARIO EMPRESA EXEMPLO 111",
+        "CREDITO ADIANTAMENTO SALARIAL EMPRESA EXEMPLO 222",
+      ),
+      false,
+    );
+  });
+
+  it("named receipt evidence allows similar amount and cycle date, not a different Pix", () => {
+    const prior = { amount: 25, date: "2026-11-10" };
+    assert.equal(namedReceiptEvidenceMatches(prior, { amount: 25, date: "2027-03-18" }), true);
+    assert.equal(namedReceiptEvidenceMatches(prior, { amount: 27.5, date: "2026-12-12" }), true);
+    assert.equal(namedReceiptEvidenceMatches(prior, { amount: 60, date: "2026-12-12" }), false);
+    assert.equal(namedReceiptEvidenceMatches(prior, { amount: 27.5, date: "2026-12-25" }), false);
+  });
+
+  it("salary advance is payroll, not vacation", () => {
+    assert.equal(bankPayrollCreditType("CREDITO ADIANTAMENTO SALARIAL 123"), "advance");
+    assert.equal(bankPayrollCreditType("CREDITO SALARIO EMPRESA EXEMPLO"), "salary");
+    assert.equal(bankPayrollCreditType("TED C SAL P/ C CORRENTE"), "payroll");
+    assert.equal(bankPayrollCreditType("ADIANTAMENTO FERIAS"), "vacation");
+    assert.equal(isVacationCredit("ADIANTAMENTO SALARIAL"), false);
+    assert.equal(isVacationCredit("ADIANTAMENTO DE FERIAS"), true);
   });
 
   it("legacy learned key stored with a document number still matches", () => {

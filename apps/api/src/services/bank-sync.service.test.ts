@@ -42,6 +42,8 @@ function setup(
       identityNames?: string[];
       personId?: string | null;
       personName?: string | null;
+      categoryId?: string | null;
+      categoryName?: string | null;
     }>;
   } = {},
 ) {
@@ -1269,6 +1271,181 @@ describe("bank sync service", () => {
     assert.equal(status.recent[0]?.matchedName, "Mercado");
   });
 
+  it("named receipt linked to an entry auto-creates the next similar receipt on opening", async () => {
+    const base = {
+      userId: "user-1",
+      direction: "credit" as const,
+      sourceBank: "Banco Alfa",
+      personId: "person-1",
+    };
+    const { service, settled, settledCandidates, settledSources } = setup({
+      candidates: [],
+      debits: [],
+      cardExpenses: [],
+      seedRules: [{ descriptionKey: "marina exemplo", targetName: "Assinatura compartilhada" }],
+      seedMatches: [
+        {
+          ...base,
+          id: "receipt-before",
+          externalId: "receipt-before",
+          description: "PIX RECEBIDO MARINA EXEMPLO 123456",
+          amount: "25.00",
+          date: new Date("2026-11-10T12:00:00.000Z"),
+          status: "confirmed",
+          candidates: [],
+          matchedName: "Assinatura compartilhada",
+        },
+        {
+          ...base,
+          id: "receipt-next",
+          externalId: "receipt-next",
+          description: "12 PIX RECEBIDO MARINA EXEMPLO COD 98765",
+          amount: "27.50",
+          date: new Date("2026-12-12T12:00:00.000Z"),
+          status: "pending",
+          candidates: [],
+          matchedName: null,
+        },
+        {
+          ...base,
+          id: "receipt-different-amount",
+          externalId: "receipt-different-amount",
+          description: "PIX RECEBIDO MARINA EXEMPLO 3456",
+          amount: "60.00",
+          date: new Date("2026-12-12T12:00:00.000Z"),
+          status: "pending",
+          candidates: [],
+          matchedName: null,
+        },
+        {
+          ...base,
+          id: "receipt-other-person",
+          externalId: "receipt-other-person",
+          description: "PIX RECEBIDO MARINA EXEMPLO 4567",
+          amount: "25.00",
+          date: new Date("2026-12-11T12:00:00.000Z"),
+          status: "pending",
+          personId: "person-2",
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.deepEqual(status.pending.map((match) => match.id).sort(), [
+      "receipt-different-amount",
+      "receipt-other-person",
+    ]);
+    assert.ok(settled.includes("named:receipt-next"));
+    const created = settledCandidates.find((candidate) => candidate.id === "named:receipt-next");
+    assert.equal(created?.name, "Assinatura compartilhada");
+    assert.equal(created?.kind, "income");
+    assert.equal(created?.personId, "person-1");
+    assert.equal(
+      settledSources.find((entry) => entry.id === "named:receipt-next")?.sourceBank,
+      "Banco Alfa",
+    );
+    // Opening again never duplicates the auto-created receipt.
+    await service.status("user-1");
+    assert.equal(settled.filter((id) => id === "named:receipt-next").length, 1);
+  });
+
+  it("confirming a named receipt teaches the next reading, sender included", async () => {
+    const debits: Array<Record<string, unknown>> = [
+      {
+        externalId: "receipt-first",
+        description: "PIX RECEBIDO 123456",
+        amount: 25,
+        date: "2026-11-10",
+        direction: "credit",
+        sourceBank: "Banco Alfa",
+        payer: { name: "Marina Exemplo", documentNumber: "00000000000" },
+        accountOwner: "João",
+      },
+    ];
+    const { service, settled, settledCandidates, matches } = setup({
+      candidates: [
+        {
+          id: "assinatura-nov",
+          name: "Assinatura compartilhada",
+          amount: 25,
+          dueDate: "2026-11-10",
+          purchaseDate: "2026-11-10",
+          recordId: "assinatura-nov",
+          recurringRuleId: null,
+          kind: "income",
+          personId: "person-1",
+          categoryId: "category-assinaturas",
+          categoryName: "Assinaturas",
+        },
+        {
+          id: "outra-receita-nov",
+          name: "Outra receita",
+          amount: 25,
+          dueDate: "2026-11-10",
+          purchaseDate: "2026-11-10",
+          recordId: "outra-receita-nov",
+          recurringRuleId: null,
+          kind: "income",
+          personId: "person-1",
+        },
+      ],
+      owners: [{ id: "person-1", name: "João" }],
+      debits: debits as never,
+      cardExpenses: [],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const pending = (await service.status("user-1")).pending[0]!;
+    await service.confirm(pending.id, ["assinatura-nov"], "user-1");
+    // The sender document is never stored; only a hashed sender marker is.
+    assert.ok(!JSON.stringify(matches).includes("00000000000"));
+
+    debits.push(
+      {
+        externalId: "receipt-second",
+        description: "PIX RECEBIDO 98765",
+        amount: 26.5,
+        date: "2026-12-11",
+        direction: "credit",
+        sourceBank: "Banco Alfa",
+        payer: { name: "Marina Exemplo", documentNumber: "00000000000" },
+        accountOwner: "João",
+      },
+      {
+        externalId: "receipt-other-sender",
+        description: "PIX RECEBIDO 4567",
+        amount: 25,
+        date: "2026-12-11",
+        direction: "credit",
+        sourceBank: "Banco Alfa",
+        payer: { name: "Outra Pessoa", documentNumber: "11111111111" },
+        accountOwner: "João",
+      },
+    );
+    const result = await service.sync("user-1");
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 1);
+    assert.ok(settled.some((id) => id.startsWith("named:")));
+    const created = settledCandidates.find((candidate) =>
+      String(candidate.id).startsWith("named:"),
+    );
+    assert.equal(created?.name, "Assinatura compartilhada");
+    assert.equal(created?.categoryId, "category-assinaturas");
+    assert.equal(created?.personId, "person-1");
+    const status = await service.status("user-1");
+    assert.deepEqual(
+      status.pending.map((match) => match.description),
+      ["PIX RECEBIDO 4567"],
+    );
+  });
+
   it("none of these launches an expense named after the statement, idempotently", async () => {
     const { service, settled, settledCandidates, settledSources, matches, rules } = setup({
       candidates: [],
@@ -1701,6 +1878,124 @@ describe("bank sync income schedules (dias de pagamento)", () => {
     assert.equal(status.incomeSchedules[0]?.nextExpectedDate, "2027-01-05");
     assert.equal(status.recent[0]?.matchedName, "Salário mensal · 2026-12-05");
     assert.equal(status.recent[0]?.direction, "credit");
+  });
+
+  it("salary and salary advance with discounts settle their own expected payday", async () => {
+    const schedules = [
+      { ...salarySchedule, name: "Salário", days: [5], expectedAmount: "3000.00" },
+      {
+        ...salarySchedule,
+        id: "sched-advance",
+        name: "Adiantamento",
+        days: [20],
+        expectedAmount: "1200.00",
+      },
+    ];
+    const advance = setup({
+      schedules,
+      candidates: [],
+      debits: [
+        {
+          externalId: "advance-1",
+          description: "CREDITO ADIANTAMENTO SALARIAL 98765",
+          amount: 1080,
+          date: "2026-12-19",
+          direction: "credit",
+        },
+      ],
+      cardExpenses: [],
+    });
+    const advanceResult = await advance.service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(advanceResult.settled, 1);
+    assert.deepEqual(advance.settledAmounts, [
+      { id: "income-schedule:sched-advance:2026-12-20", amount: 1080, date: "2026-12-19" },
+    ]);
+
+    const salary = setup({
+      schedules,
+      candidates: [
+        {
+          id: "salario-dez",
+          name: "Salário",
+          amount: 3000,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+          recordId: "salario-dez",
+          recurringRuleId: null,
+          kind: "income",
+        },
+        {
+          id: "adiantamento-dez",
+          name: "Adiantamento",
+          amount: 1200,
+          dueDate: "2026-12-20",
+          purchaseDate: "2026-12-20",
+          recordId: "adiantamento-dez",
+          recurringRuleId: null,
+          kind: "income",
+        },
+      ],
+      debits: [
+        {
+          externalId: "salary-discount",
+          description: "CREDITO SALARIO EMPRESA EXEMPLO 12345",
+          amount: 2550,
+          date: "2026-12-04",
+          direction: "credit",
+        },
+      ],
+      cardExpenses: [],
+    });
+    const salaryResult = await salary.service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(salaryResult.settled, 1);
+    assert.deepEqual(salary.settled, ["salario-dez"]);
+  });
+
+  it("generic payroll between salary and advance paydays asks instead of guessing", async () => {
+    const { service, settled } = setup({
+      schedules: [
+        { ...salarySchedule, name: "Salário", days: [5], expectedAmount: "3000.00" },
+        {
+          ...salarySchedule,
+          id: "sched-advance",
+          name: "Adiantamento",
+          days: [19],
+          expectedAmount: "2400.00",
+        },
+      ],
+      candidates: [],
+      seedMatches: [
+        {
+          id: "payroll-ambiguous",
+          userId: "user-1",
+          externalId: "payroll-ambiguous",
+          description: "TED C SAL P/ C CORRENTE",
+          amount: "2100.00",
+          date: new Date("2026-06-12T12:00:00.000Z"),
+          status: "pending",
+          direction: "credit",
+          sourceBank: "Banco Fictício",
+          personId: null,
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+      debits: [],
+      cardExpenses: [],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const result = await service.status("user-1");
+    assert.equal(result.pending.length, 1);
+    assert.deepEqual(settled, []);
   });
 
   it("vacation credit bigger than usual asks to split across the next two paydays", async () => {

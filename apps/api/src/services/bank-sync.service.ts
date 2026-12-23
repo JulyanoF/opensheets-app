@@ -1,7 +1,12 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import {
+  type BankPayrollCreditType,
   type BankSyncCandidateKind,
   bankDescriptionKeysMatch,
+  bankPayrollCreditType,
+  bankPayrollEvidenceMatches,
+  bankReceiptDescriptionKey,
+  bankSenderNameKey,
   bankSyncDescriptionKey,
   bankSyncEarlyToleranceDays,
   bankSyncLookbackDays,
@@ -17,10 +22,12 @@ import {
   isPayrollCredit,
   isThirteenthCredit,
   isVacationCredit,
+  namedReceiptEvidenceMatches,
   neutralOwnTransferIds,
   type OwnTransfersVisibility,
   recurringCardSubscriptionIds,
   sameBankDescription,
+  sameBankReceiptDescription,
   suggestBankEntryName,
 } from "@openmonetis/domain/bank-sync";
 import type {
@@ -143,10 +150,17 @@ export type BankSyncRepository = {
   listNamedMatchDescriptions?(
     userId: string,
   ): Promise<Array<{ description: string; matchedName: string | null }>>;
+  /** Resolved movements that can teach a named receipt's next occurrence. */
+  listResolvedMatches?(userId: string, limit: number): Promise<BankSyncMatchRecord[]>;
   /** Backfill origin bank on already-known movements (pending list). */
   updateMatchSources?(
     userId: string,
-    sources: Array<{ externalId: string; sourceBank: string | null; personId?: string | null }>,
+    sources: Array<{
+      externalId: string;
+      sourceBank: string | null;
+      personId?: string | null;
+      senderKey?: string | null;
+    }>,
   ): Promise<void>;
   updateMatch(
     userId: string,
@@ -251,6 +265,8 @@ type Candidate = BankSyncCandidate & {
   identityNames?: string[];
   personId?: string | null;
   personName?: string | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
 };
 
 export type BankSyncTransactions = {
@@ -298,6 +314,54 @@ export const bankSyncUserIgnoredName = "Ignorado pelo usuário";
  * purchase without fixed dates). Stored in the existing jsonb
  * candidates column, so no schema change is needed. */
 const namedNewMarker = { namedNew: true } as const;
+type NamedNewMarker = {
+  namedNew: true;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  categoryNames?: string[];
+  parentCategoryNames?: string[];
+};
+function namedMarkerFor(candidate?: {
+  categoryId?: string | null;
+  categoryName?: string | null;
+  categoryNames?: string[];
+  parentCategoryNames?: string[];
+}): NamedNewMarker {
+  return {
+    namedNew: true,
+    ...(candidate?.categoryId ? { categoryId: candidate.categoryId } : {}),
+    ...(candidate?.categoryName ? { categoryName: candidate.categoryName } : {}),
+    ...(candidate?.categoryNames?.length ? { categoryNames: candidate.categoryNames } : {}),
+    ...(candidate?.parentCategoryNames?.length
+      ? { parentCategoryNames: candidate.parentCategoryNames }
+      : {}),
+  };
+}
+function namedMarkerOf(match: BankSyncMatchRecord): NamedNewMarker | null {
+  const found = match.candidates.find(
+    (candidate) =>
+      typeof candidate === "object" &&
+      candidate !== null &&
+      (candidate as { namedNew?: unknown }).namedNew === true,
+  );
+  return (found as NamedNewMarker | undefined) ?? null;
+}
+/**
+ * Hashed sender identity for a receipt, stored in the candidates jsonb.
+ * The provider's sender document is never stored, and the raw sender name
+ * is not copied either — only an HMAC of its normalized name, so the next
+ * receipt can prove it came from the same sender when the statement text
+ * itself is generic ("PIX RECEBIDO 123456").
+ */
+function senderMarkerOf(match: BankSyncMatchRecord): string | null {
+  const found = match.candidates.find(
+    (candidate) =>
+      typeof candidate === "object" &&
+      candidate !== null &&
+      typeof (candidate as { senderKey?: unknown }).senderKey === "string",
+  ) as { senderKey: string } | undefined;
+  return found?.senderKey ?? null;
+}
 /** matchedName marker: neutralized own-account transfer (not a user ignore). */
 export const ownTransferMatchedName = "Transferência entre contas próprias";
 /** candidates marker on a pending own-account transfer, so detection that
@@ -335,7 +399,8 @@ function isMarkerCandidate(candidate: unknown) {
     candidate !== null &&
     ((candidate as { namedNew?: unknown }).namedNew === true ||
       (candidate as { ownTransfer?: unknown }).ownTransfer === true ||
-      (candidate as { statementEntry?: unknown }).statementEntry === true)
+      (candidate as { statementEntry?: unknown }).statementEntry === true ||
+      typeof (candidate as { senderKey?: unknown }).senderKey === "string")
   );
 }
 
@@ -636,6 +701,15 @@ export function createBankSyncService(
     }
   }
 
+  function senderKeyForName(name: string | null | undefined): string | null {
+    const normalized = bankSenderNameKey(name);
+    if (!normalized) return null;
+    return createHmac("sha256", key).update(normalized).digest("hex");
+  }
+  function senderKeyForDebit(debit: BankDebit): string | null {
+    return debit.direction === "credit" ? senderKeyForName(debit.payer?.name) : null;
+  }
+
   /** Name of a "Nenhum desses" lançamento: the statement description itself. */
   function statementEntryName(description: string) {
     return description.trim().slice(0, 160) || "Movimentação do extrato";
@@ -828,6 +902,11 @@ export function createBankSyncService(
    * payroll credit still creates the 13º income by itself instead of
    * waiting for manual linking.
    */
+  function payrollTypeForName(name: string): BankPayrollCreditType | null {
+    const type = bankPayrollCreditType(name);
+    return type === "salary" || type === "advance" ? type : null;
+  }
+
   function slotCandidates(
     schedules: IncomeScheduleRecord[],
     creditDate: string,
@@ -838,13 +917,19 @@ export function createBankSyncService(
   ): Candidate[] {
     const explicitThirteenth = isThirteenthCredit(description);
     const payroll = isPayrollCredit(description);
+    const payrollType = bankPayrollCreditType(description);
     const month = Number(creditDate.slice(5, 7));
     const day = Number(creditDate.slice(8, 10));
     const parcelWindow = month === 11 || (month === 12 && day <= 20);
     const all = schedules.map(toSchedule);
     const hasThirteenthSchedule = all.some((schedule) => schedule.kind === "thirteenth");
+    // Only a generic payroll wording can be an unlabelled 13º parcel. A
+    // credit that names itself salary or salary advance is that payment,
+    // even in November/December.
     const kinds =
-      explicitThirteenth || (payroll && parcelWindow && hasThirteenthSchedule) ? null : ["salary"];
+      explicitThirteenth || (payrollType === "payroll" && parcelWindow && hasThirteenthSchedule)
+        ? null
+        : ["salary"];
     const slots = incomeScheduleSlots(
       kinds ? all.filter((schedule) => kinds.includes(schedule.kind)) : all,
       creditDate,
@@ -868,11 +953,15 @@ export function createBankSyncService(
       recordId: null,
       recurringRuleId: null,
       scheduleSlot: slot,
+      personId: slot.personId,
+      ...categoryHintsForNamed(description, slot.name),
     });
     if (explicitThirteenth) {
       return slots.filter((slot) => slot.kind === "thirteenth").map(toCandidate);
     }
-    if (!payroll || isVacationCredit(description)) return slots.map(toCandidate);
+    if (!payroll || isVacationCredit(description)) {
+      return slots.filter((slot) => slot.kind === "salary").map(toCandidate);
+    }
 
     const distance = (slot: IncomeScheduleSlot) =>
       Math.abs(Math.round((Date.parse(slot.expectedDate) - Date.parse(creditDate)) / 86_400_000));
@@ -882,9 +971,20 @@ export function createBankSyncService(
         expected && expected > 0 ? Math.min(20, Math.abs(amount - expected) / expected) * 10 : 0;
       return distance(slot) + amountPenalty;
     };
-    const salarySlots = slots.filter((slot) => slot.kind === "salary");
+    const allSalarySlots = slots.filter((slot) => slot.kind === "salary");
+    // Salary and salary advance are separate payments with separate
+    // expected days/amounts. When the description names one of them and a
+    // schedule carries that name, only its slots compete — the other
+    // payment's expected amount must not make this one look
+    // bigger-than-usual or ambiguous. A single schedule covering both days
+    // under one name keeps competing as before.
+    const typedSlots =
+      payrollType === "salary" || payrollType === "advance"
+        ? allSalarySlots.filter((slot) => payrollTypeForName(slot.name) === payrollType)
+        : [];
+    const salarySlots = typedSlots.length ? typedSlots : allSalarySlots;
     const onSalaryDay = salarySlots.some((slot) => slot.expectedDate === creditDate);
-    if (parcelWindow && !onSalaryDay) {
+    if (payrollType === "payroll" && parcelWindow && !onSalaryDay) {
       const thirteenthSlots = slots.filter((slot) => slot.kind === "thirteenth");
       if (thirteenthSlots.length) {
         const best = [...thirteenthSlots].sort((a, b) => score(a) - score(b))[0]!;
@@ -894,7 +994,7 @@ export function createBankSyncService(
         if (!bestSalary || score(best) <= score(bestSalary) + 5) return [toCandidate(best)];
         return [toCandidate(bestSalary)];
       }
-      if (!hasThirteenthSchedule) {
+      if (!hasThirteenthSchedule && salarySlots.length) {
         const expectedSalary = salarySlots.find(
           (slot) => slot.expectedAmount && slot.expectedAmount > 0,
         )?.expectedAmount;
@@ -915,18 +1015,259 @@ export function createBankSyncService(
       }
     }
     if (!salarySlots.length) return slots.map(toCandidate);
-    // Nearest salary payday only: the neighbouring installment in the
-    // window must not turn a clear payroll credit into a manual choice.
-    // A bigger-than-usual credit keeps both slots for the split offer.
-    const biggerThanUsual = salarySlots.some(
-      (slot) =>
-        slot.expectedAmount != null &&
-        slot.expectedAmount > 0 &&
-        amount > slot.expectedAmount * incomeScheduleSplitRatio,
-    );
-    if (biggerThanUsual) return salarySlots.map(toCandidate);
-    const best = [...salarySlots].sort((a, b) => score(a) - score(b))[0]!;
+    // Nearest expected payday of the identified payment only: the
+    // neighbouring salary/advance installment must not turn a clear
+    // payroll credit into a manual choice, and discounts (net below the
+    // expected gross) do not block it. A credit much bigger than its own
+    // expected payday keeps the slots for the split offer; one whose
+    // amount fits neither payday, or that sits between two paydays with
+    // no type wording to separate them, keeps both as options instead of
+    // guessing.
+    const ranked = [...salarySlots].sort((a, b) => score(a) - score(b));
+    const best = ranked[0]!;
+    const expected = best.expectedAmount;
+    if (expected && expected > 0 && amount > expected * incomeScheduleSplitRatio) {
+      return salarySlots.map(toCandidate);
+    }
+    const ratio = expected && expected > 0 ? amount / expected : null;
+    if (ratio !== null && (ratio < 0.5 || ratio > 1.25) && salarySlots.length > 1) {
+      return salarySlots.map(toCandidate);
+    }
+    const runnerUp = ranked[1];
+    if (
+      runnerUp &&
+      payrollType === "payroll" &&
+      score(runnerUp) - score(best) <= 2 &&
+      distance(runnerUp) - distance(best) <= 2
+    ) {
+      return salarySlots.map(toCandidate);
+    }
     return [toCandidate(best)];
+  }
+
+  type ReceiptMovement = {
+    description: string;
+    amount: number;
+    date: string;
+    personId?: string | null;
+    sourceBank?: string | null;
+    senderKey?: string | null;
+  };
+
+  async function resolvedMatches(userId: string) {
+    return repository.listResolvedMatches
+      ? repository.listResolvedMatches(userId, 500)
+      : repository.listMatches(userId, ["auto", "confirmed"], 500);
+  }
+
+  function evidenceTitle(match: BankSyncMatchRecord): string | null {
+    const title = (match.matchedName ?? "").replace(/ · \d{4}-\d{2}-\d{2}$/, "").trim();
+    if (
+      !title ||
+      title === bankSyncUserIgnoredName ||
+      title === ownTransferMatchedName ||
+      isThirteenthCredit(title) ||
+      isThirteenthCredit(match.description) ||
+      isVacationCredit(match.description) ||
+      isCardBillPayment(match.description)
+    )
+      return null;
+    return title;
+  }
+
+  /**
+   * A resolved receipt teaches its next occurrence only when the user
+   * actually named/linked it (confirmed, or auto-created from such a name).
+   * "Nenhum desses" statement entries and automatic amount-only links teach
+   * nothing.
+   */
+  function isReceiptEvidence(match: BankSyncMatchRecord) {
+    return (
+      match.direction === "credit" &&
+      (match.status === "confirmed" || isNamedNewMatch(match)) &&
+      !match.candidates.some(
+        (candidate) =>
+          typeof candidate === "object" &&
+          candidate !== null &&
+          (candidate as { statementEntry?: unknown }).statementEntry === true,
+      ) &&
+      !isOwnTransferMatch(match) &&
+      evidenceTitle(match) !== null
+    );
+  }
+
+  function receiptEvidenceMatches(prior: BankSyncMatchRecord, next: ReceiptMovement) {
+    if (!isReceiptEvidence(prior)) return false;
+    if (prior.personId && next.personId && prior.personId !== next.personId) return false;
+    const priorBank = cleanInstitutionName(prior.sourceBank);
+    const nextBank = cleanInstitutionName(next.sourceBank);
+    if (priorBank && nextBank && normalizeSearch(priorBank) !== normalizeSearch(nextBank))
+      return false;
+    const priorSender = senderMarkerOf(prior);
+    if (priorSender && next.senderKey && priorSender !== next.senderKey) return false;
+    const sameSender = Boolean(priorSender && next.senderKey && priorSender === next.senderKey);
+    const sameText = sameBankReceiptDescription(prior.description, next.description);
+    // Sender plus text is the key. When the text itself is generic, only a
+    // proven same sender counts; when the sender is unknown on one side,
+    // the sender/text in the description must match.
+    if (!sameText && !(sameSender && !bankReceiptDescriptionKey(next.description))) return false;
+    if (priorSender && !next.senderKey && !bankReceiptDescriptionKey(next.description))
+      return false;
+    const priorType =
+      bankPayrollCreditType(prior.description) ?? payrollTypeForName(evidenceTitle(prior) ?? "");
+    const nextType = bankPayrollCreditType(next.description);
+    if (nextType === "vacation" || isThirteenthCredit(next.description)) return false;
+    const priorAmount = Math.abs(Number(prior.amount));
+    const priorDate = toDateString(prior.date);
+    if (priorType || nextType) {
+      // Salary and advance never teach each other. A generic payroll
+      // wording can only follow the title it was taught under when amount
+      // and cycle date also fit; the caller checks competing titles.
+      if (
+        (priorType === "salary" || priorType === "advance") &&
+        (nextType === "salary" || nextType === "advance") &&
+        priorType !== nextType
+      )
+        return false;
+      return bankPayrollEvidenceMatches(
+        { amount: priorAmount, date: priorDate },
+        { amount: next.amount, date: next.date },
+      );
+    }
+    return namedReceiptEvidenceMatches(
+      { amount: priorAmount, date: priorDate },
+      { amount: next.amount, date: next.date },
+    );
+  }
+
+  /**
+   * The taught title for a receipt, when exactly one title fits the sender,
+   * text, similar amount and cycle date. Two different titles fitting the
+   * same movement is ambiguous and teaches nothing automatically.
+   */
+  function findReceiptEvidence(
+    resolved: readonly BankSyncMatchRecord[],
+    next: ReceiptMovement,
+  ): { title: string; prior: BankSyncMatchRecord } | null {
+    const matches = resolved.filter((prior) => receiptEvidenceMatches(prior, next));
+    if (!matches.length) return null;
+    const scored = matches
+      .map((prior) => ({
+        prior,
+        title: evidenceTitle(prior)!,
+        score:
+          Math.abs(Math.abs(Number(prior.amount)) - next.amount) /
+            Math.max(1, Math.abs(Number(prior.amount))) +
+          Math.abs(Number(next.date.slice(8, 10)) - Number(toDateString(prior.date).slice(8, 10))) /
+            100,
+      }))
+      .sort((a, b) => a.score - b.score);
+    const best = scored[0]!;
+    const competing = scored.find(
+      (entry) => normalizeSearch(entry.title) !== normalizeSearch(best.title),
+    );
+    if (competing && competing.score - best.score <= 0.05) return null;
+    return { title: best.title, prior: best.prior };
+  }
+
+  function evidenceCandidate(
+    id: string,
+    evidence: { title: string; prior: BankSyncMatchRecord },
+    next: ReceiptMovement,
+  ): Candidate {
+    const marker = namedMarkerOf(evidence.prior);
+    return {
+      id,
+      name: evidence.title,
+      amount: next.amount,
+      dueDate: next.date,
+      purchaseDate: next.date,
+      kind: "income",
+      recordId: null,
+      recurringRuleId: null,
+      customName: true,
+      statementDescription: next.description,
+      ...(marker?.categoryId
+        ? { categoryId: marker.categoryId, categoryName: marker.categoryName ?? null }
+        : marker?.categoryNames?.length
+          ? {
+              categoryNames: marker.categoryNames,
+              parentCategoryNames: marker.parentCategoryNames,
+            }
+          : categoryHintsForNamed(next.description, evidence.title)),
+      personId: next.personId ?? evidence.prior.personId ?? null,
+    };
+  }
+
+  /**
+   * Clear payroll target among expected paydays and waiting income entries.
+   * Description type (salary vs advance), expected date proximity and a
+   * discount-tolerant amount range identify it; anything between two
+   * paydays, or fitting neither amount, stays for confirmation.
+   */
+  function payrollTarget(
+    schedules: IncomeScheduleRecord[],
+    creditDate: string,
+    description: string,
+    amount: number,
+    existing: Candidate[],
+    fulfilled: Set<string>,
+    personId?: string | null,
+  ): { candidate: Candidate | null; options: Candidate[] } | null {
+    const type = bankPayrollCreditType(description);
+    if (!type || type === "vacation" || isThirteenthCredit(description)) return null;
+    const slots = slotCandidates(schedules, creditDate, description, amount, existing, fulfilled);
+    const waiting = forMovementPerson(existing, personId).filter(
+      (candidate) =>
+        candidate.kind === "income" &&
+        !(candidate.alreadySettled && candidate.settledAmount != null),
+    );
+    const pool = [
+      ...waiting,
+      ...slots.filter(
+        (slot) =>
+          !waiting.some(
+            (candidate) =>
+              normalizeSearch(candidate.name) === normalizeSearch(slot.name) &&
+              Math.abs(
+                Math.round(
+                  (Date.parse(candidate.dueDate ?? candidate.purchaseDate) -
+                    Date.parse(slot.dueDate ?? slot.purchaseDate)) /
+                    86_400_000,
+                ),
+              ) <= 5,
+          ),
+      ),
+    ];
+    const scored = pool
+      .map((candidate) => {
+        const candidateType = payrollTypeForName(candidate.name);
+        const due = candidate.dueDate ?? candidate.purchaseDate;
+        const distance = Math.abs(
+          Math.round((Date.parse(due) - Date.parse(creditDate)) / 86_400_000),
+        );
+        const expected = Math.abs(candidate.amount);
+        const ratio = expected > 1 ? amount / expected : null;
+        const typeConflict =
+          (type === "salary" || type === "advance") &&
+          candidateType !== null &&
+          candidateType !== type;
+        const plausible =
+          !typeConflict && distance <= 7 && (ratio === null || (ratio >= 0.5 && ratio <= 1.25));
+        const score =
+          distance +
+          (ratio === null ? 0 : Math.min(20, Math.abs(amount - expected) / expected) * 10) +
+          (candidateType === null && type !== "payroll" ? 3 : 0);
+        return { candidate, distance, ratio, plausible, score };
+      })
+      .sort((a, b) => a.score - b.score);
+    const options = scored.slice(0, 5).map((entry) => entry.candidate);
+    const plausible = scored.filter((entry) => entry.plausible);
+    if (!plausible.length) return { candidate: null, options };
+    const best = plausible[0]!;
+    const runnerUp = plausible[1];
+    if (runnerUp && runnerUp.score - best.score <= 2) return { candidate: null, options };
+    return { candidate: best.candidate, options };
   }
 
   /**
@@ -971,14 +1312,45 @@ export function createBankSyncService(
    * same establishment (operation prefix, corporate suffix, trailing city)
    * and keys stored before the establishment key existed.
    */
-  function learnedRuleFor(rules: Map<string, string>, description: string) {
+  function learnedRuleFor(
+    rules: Map<string, string>,
+    description: string,
+    direction?: string,
+    senderKey?: string | null,
+  ) {
+    if (direction === "credit") {
+      if (senderKey) {
+        const bySender = rules.get(`sender:${senderKey}`);
+        if (bySender) return bySender;
+      }
+      const receiptKey = bankReceiptDescriptionKey(description);
+      if (receiptKey) {
+        const exact = rules.get(receiptKey);
+        if (exact) return exact;
+        for (const [storedKey, targetName] of rules) {
+          if (storedKey.startsWith("sender:")) continue;
+          if (sameBankReceiptDescription(storedKey, description)) return targetName;
+        }
+      }
+    }
     const key = bankSyncDescriptionKey(description);
     const exact = rules.get(key);
     if (exact) return exact;
     for (const [storedKey, targetName] of rules) {
+      if (storedKey.startsWith("sender:")) continue;
       if (bankDescriptionKeysMatch(storedKey, key)) return targetName;
     }
     return undefined;
+  }
+
+  function learnedRuleKeyFor(match: BankSyncMatchRecord) {
+    if (match.direction === "credit") {
+      const receiptKey = bankReceiptDescriptionKey(match.description);
+      if (receiptKey) return receiptKey;
+      const senderKey = senderMarkerOf(match);
+      if (senderKey) return `sender:${senderKey}`;
+    }
+    return bankSyncDescriptionKey(match.description);
   }
 
   /** Remove every learned rule for this establishment, legacy keys included. */
@@ -986,8 +1358,9 @@ export function createBankSyncService(
     userId: string,
     description: string,
     knownRules?: Map<string, string>,
+    senderKey?: string | null,
   ) {
-    await deleteLearnedRulesFor(userId, [description], knownRules);
+    await deleteLearnedRulesFor(userId, [description], knownRules, senderKey);
   }
 
   /**
@@ -998,15 +1371,25 @@ export function createBankSyncService(
     userId: string,
     descriptions: string[],
     knownRules?: Map<string, string>,
+    senderKey?: string | null,
   ) {
-    if (!descriptions.length) return;
-    const keys = descriptions.map((description) => bankSyncDescriptionKey(description));
+    if (!descriptions.length && !senderKey) return;
+    const keys = descriptions.flatMap((description) => [
+      bankSyncDescriptionKey(description),
+      bankReceiptDescriptionKey(description),
+    ]);
     const stored = knownRules
       ? [...knownRules.keys()]
       : (await repository.listRules(userId)).map((rule) => rule.descriptionKey);
-    const doomed = new Set(keys);
+    const doomed = new Set(keys.filter(Boolean));
+    if (senderKey) doomed.add(`sender:${senderKey}`);
     for (const storedKey of stored) {
-      if (keys.some((key) => bankDescriptionKeysMatch(storedKey, key))) doomed.add(storedKey);
+      if (storedKey.startsWith("sender:")) continue;
+      if (
+        keys.some((key) => key && bankDescriptionKeysMatch(storedKey, key)) ||
+        descriptions.some((description) => sameBankReceiptDescription(storedKey, description))
+      )
+        doomed.add(storedKey);
     }
     if (repository.deleteRules) {
       await repository.deleteRules(userId, [...doomed]);
@@ -1077,7 +1460,13 @@ export function createBankSyncService(
     // triggered by an invisible older row made opening this screen take
     // seconds, and that row backfills when it reaches the display window.
     const missingSource = [...displayPending(), ...recent, ...legacyStatementEntries].filter(
-      (match) => !cleanInstitutionName(match.sourceBank) || !match.personId,
+      (match) =>
+        !cleanInstitutionName(match.sourceBank) ||
+        !match.personId ||
+        (match.direction === "credit" &&
+          match.status === "pending" &&
+          !senderMarkerOf(match) &&
+          !bankReceiptDescriptionKey(match.description)),
     );
     if (connection && missingSource.length && repository.updateMatchSources) {
       const signature = missingSource
@@ -1105,20 +1494,39 @@ export function createBankSyncService(
           const sources = read.debits.flatMap((debit) => {
             const sourceBank = cleanInstitutionName(debit.sourceBank);
             const personId = matchOwnerPersonId(debit.accountOwner, owners);
-            return (sourceBank || personId) && missingIds.has(debit.externalId)
-              ? [{ externalId: debit.externalId, sourceBank, personId }]
+            const senderKey = senderKeyForDebit(debit);
+            return (sourceBank || personId || senderKey) && missingIds.has(debit.externalId)
+              ? [{ externalId: debit.externalId, sourceBank, personId, senderKey }]
               : [];
           });
           if (sources.length) {
             await repository.updateMatchSources(userId, sources);
             const byExternalId = new Map(sources.map((source) => [source.externalId, source]));
+            const senderUpdates: Array<{
+              id: string;
+              data: { status: string; matchedName: string | null; candidates: unknown[] };
+            }> = [];
             for (const match of [...allPending, ...recent, ...legacyStatementEntries]) {
               const source = byExternalId.get(match.externalId);
               if (source) {
                 if (source.sourceBank) match.sourceBank = source.sourceBank;
                 if (source.personId) match.personId = source.personId;
+                if (source.senderKey && !senderMarkerOf(match)) {
+                  match.candidates = [...match.candidates, { senderKey: source.senderKey }];
+                  if (match.status === "pending") {
+                    senderUpdates.push({
+                      id: match.id,
+                      data: {
+                        status: match.status,
+                        matchedName: match.matchedName,
+                        candidates: match.candidates,
+                      },
+                    });
+                  }
+                }
               }
             }
+            await updateMatchesBatch(userId, senderUpdates);
           }
         } catch {
           // Presentation backfill must never break the Integrations screen;
@@ -1329,121 +1737,181 @@ export function createBankSyncService(
         // statement reading still reprocesses the pending bill payment.
       }
     }
-    // A pending movement whose establishment the user already named or
-    // linked must not wait for another manual tap just because propagation
-    // missed it (wording variant of the same establishment, a document
-    // number suffix that changes per movement, a legacy learned key still
-    // carrying that number, or a settlement refused at confirmation time):
-    // opening the sync screen resolves it like a fresh occurrence would on
-    // the next reading — into the same-named lançamento still waiting when
-    // one exists, or auto-created under the registered name.
+    // A pending movement whose establishment/receipt the user already
+    // named or linked must not wait for another manual tap just because
+    // propagation missed it (wording variant, a document/code number that
+    // changes per movement, a legacy learned key, or a settlement refused
+    // at confirmation time): opening the sync screen resolves it like a
+    // fresh occurrence would on the next reading — into the same-named
+    // lançamento still waiting when one exists, or auto-created under the
+    // taught title. Receipts need sender+text evidence with a similar
+    // amount/cycle date; salary and salary advance resolve by their own
+    // expected payday, discounts included. Ambiguous payroll stays pending.
     if (connection && allPending.length) {
       try {
         const loadedRules = await loadRules();
-        if (loadedRules.size) {
-          let namedKeys: Set<string> | null = null;
-          const updates: Array<{
-            id: string;
-            data: { status: string; matchedName: string | null; candidates: unknown[] };
-          }> = [];
-          const resolvedIds = new Set<string>();
-          for (const match of allPending) {
-            if (ownPendingIds.has(match.id)) continue;
-            if (isCardBillPayment(match.description) || isPayrollCredit(match.description))
-              continue;
-            const learned = learnedRuleFor(loadedRules, match.description);
-            if (!learned || isThirteenthCredit(learned)) continue;
-            const date = toDateString(match.date);
-            const candidates = forMovementPerson(
-              await candidatesForMonth(date.slice(0, 7)),
+        let namedKeys: Set<string> | null = null;
+        let resolved: BankSyncMatchRecord[] | null = null;
+        let fulfilled: Set<string> | null = null;
+        const updates: Array<{
+          id: string;
+          data: { status: string; matchedName: string | null; candidates: unknown[] };
+        }> = [];
+        const resolvedIds = new Set<string>();
+        for (const match of allPending) {
+          if (ownPendingIds.has(match.id)) continue;
+          if (isCardBillPayment(match.description)) continue;
+          const date = toDateString(match.date);
+          const amount = Math.abs(Number(match.amount));
+          const senderKey = senderMarkerOf(match);
+          const senderCandidates = senderKey ? [{ senderKey }] : [];
+          if (match.direction === "credit") {
+            const next: ReceiptMovement = {
+              description: match.description,
+              amount,
+              date,
+              personId: match.personId,
+              sourceBank: match.sourceBank,
+              senderKey,
+            };
+            const candidates = await candidatesForMonth(date.slice(0, 7));
+            fulfilled ??= await fulfilledSlotKeys(userId);
+            const payroll = payrollTarget(
+              schedules,
+              date,
+              match.description,
+              amount,
+              candidates,
+              fulfilled,
               match.personId,
             );
-            // A same-named lançamento still waiting wins over auto-creating
-            // a new one, exactly as in a statement reading. The learned
-            // decision still guards the amount: an implausible value stays
-            // pending for confirmation instead of settling by itself.
-            const waiting = candidates.some(
-              (candidate) =>
-                candidate.settledAmount == null &&
-                normalizeSearch(candidate.name) === normalizeSearch(learned) &&
-                (match.direction === "credit"
-                  ? candidate.kind === "income"
-                  : candidate.kind !== "income"),
-            );
-            if (waiting) {
-              const decision = decideBankSyncMatch(
-                {
-                  amount: Math.abs(Number(match.amount)),
-                  date,
-                  description: match.description,
-                  direction: match.direction === "credit" ? "credit" : "debit",
-                  sourceBank: cleanInstitutionName(match.sourceBank),
-                },
-                candidates,
-                learned,
-              );
-              if (
-                !decision.automatic ||
-                !decision.suggested ||
-                normalizeSearch(decision.suggested.name) !== normalizeSearch(learned)
-              )
-                continue;
+            if (payroll?.candidate) {
               try {
                 await settleCandidate(
                   userId,
-                  decision.suggested,
+                  payroll.candidate,
                   date,
-                  Math.abs(Number(match.amount)),
+                  amount,
                   cleanInstitutionName(match.sourceBank),
                 );
               } catch {
                 continue;
               }
+              const marker = namedMarkerFor(payroll.candidate);
               updates.push({
                 id: match.id,
                 data: {
                   status: "auto",
-                  matchedName: matchedLabel(decision.suggested),
-                  candidates: [],
+                  matchedName: matchedLabel(payroll.candidate),
+                  candidates: [marker, ...senderCandidates],
                 },
               });
               resolvedIds.add(match.id);
               resolvedRecent.push({
                 ...match,
                 status: "auto",
-                matchedName: matchedLabel(decision.suggested),
-                candidates: [],
+                matchedName: matchedLabel(payroll.candidate),
+                candidates: [marker, ...senderCandidates],
               });
               continue;
             }
-            // No waiting lançamento: only a name the user registered
-            // themselves auto-creates the next occurrence. A link taught
-            // by confirming an existing entry never invents a new one.
-            // The named-keys read only happens when a pending actually
-            // reaches this point.
-            namedKeys ??= await namedDescriptionKeys(userId);
-            const key = bankSyncDescriptionKey(match.description);
-            if (![...namedKeys].some((namedKey) => bankDescriptionKeysMatch(namedKey, key)))
+            resolved ??= await resolvedMatches(userId);
+            const evidence = findReceiptEvidence(resolved, next);
+            if (evidence) {
+              const waiting = forMovementPerson(candidates, match.personId)
+                .filter(
+                  (candidate) =>
+                    candidate.kind === "income" &&
+                    candidate.settledAmount == null &&
+                    normalizeSearch(candidate.name) === normalizeSearch(evidence.title) &&
+                    Math.abs(
+                      Math.round(
+                        (Date.parse(candidate.dueDate ?? candidate.purchaseDate) -
+                          Date.parse(date)) /
+                          86_400_000,
+                      ),
+                    ) <= 10,
+                )
+                .sort(
+                  (a, b) =>
+                    Math.abs(Date.parse(a.dueDate ?? a.purchaseDate) - Date.parse(date)) -
+                    Math.abs(Date.parse(b.dueDate ?? b.purchaseDate) - Date.parse(date)),
+                )[0];
+              const target = waiting ?? evidenceCandidate(`named:${match.id}`, evidence, next);
+              try {
+                await settleCandidate(
+                  userId,
+                  target,
+                  date,
+                  amount,
+                  cleanInstitutionName(match.sourceBank),
+                );
+              } catch {
+                continue;
+              }
+              const marker = namedMarkerFor(target);
+              updates.push({
+                id: match.id,
+                data: {
+                  status: "auto",
+                  matchedName: evidence.title,
+                  candidates: [marker, ...senderCandidates],
+                },
+              });
+              resolvedIds.add(match.id);
+              resolvedRecent.push({
+                ...match,
+                status: "auto",
+                matchedName: evidence.title,
+                candidates: [marker, ...senderCandidates],
+              });
+              continue;
+            }
+            if (isPayrollCredit(match.description)) continue;
+          }
+          const learned = learnedRuleFor(
+            loadedRules,
+            match.description,
+            match.direction,
+            senderKey,
+          );
+          if (!learned || isThirteenthCredit(learned)) continue;
+          const candidates = forMovementPerson(
+            await candidatesForMonth(date.slice(0, 7)),
+            match.personId,
+          );
+          const waiting = candidates.some(
+            (candidate) =>
+              candidate.settledAmount == null &&
+              normalizeSearch(candidate.name) === normalizeSearch(learned) &&
+              (match.direction === "credit"
+                ? candidate.kind === "income"
+                : candidate.kind !== "income"),
+          );
+          if (waiting) {
+            const decision = decideBankSyncMatch(
+              {
+                amount,
+                date,
+                description: match.description,
+                direction: match.direction === "credit" ? "credit" : "debit",
+                sourceBank: cleanInstitutionName(match.sourceBank),
+              },
+              candidates,
+              learned,
+            );
+            if (
+              !decision.automatic ||
+              !decision.suggested ||
+              normalizeSearch(decision.suggested.name) !== normalizeSearch(learned)
+            )
               continue;
             try {
               await settleCandidate(
                 userId,
-                {
-                  id: `named:${match.id}`,
-                  name: learned,
-                  amount: Math.abs(Number(match.amount)),
-                  dueDate: date,
-                  purchaseDate: date,
-                  kind: match.direction === "credit" ? "income" : "expense",
-                  recordId: null,
-                  recurringRuleId: null,
-                  customName: true,
-                  statementDescription: match.description,
-                  ...categoryHintsForNamed(match.description, learned),
-                  personId: match.personId,
-                },
+                decision.suggested,
                 date,
-                Math.abs(Number(match.amount)),
+                amount,
                 cleanInstitutionName(match.sourceBank),
               );
             } catch {
@@ -1451,23 +1919,70 @@ export function createBankSyncService(
             }
             updates.push({
               id: match.id,
-              data: { status: "auto", matchedName: learned, candidates: [namedNewMarker] },
+              data: {
+                status: "auto",
+                matchedName: matchedLabel(decision.suggested),
+                candidates: senderCandidates,
+              },
             });
             resolvedIds.add(match.id);
             resolvedRecent.push({
               ...match,
               status: "auto",
-              matchedName: learned,
-              candidates: [namedNewMarker],
+              matchedName: matchedLabel(decision.suggested),
+              candidates: senderCandidates,
             });
+            continue;
           }
-          await updateMatchesBatch(userId, updates);
-          if (resolvedIds.size)
-            allPending = allPending.filter((match) => !resolvedIds.has(match.id));
+          // No waiting lançamento: only a name the user registered
+          // themselves auto-creates the next expense occurrence. Receipts
+          // already went through sender/text evidence above, so a learned
+          // link alone never invents a receipt with a different amount/date.
+          if (match.direction === "credit") continue;
+          namedKeys ??= await namedDescriptionKeys(userId);
+          const key = bankSyncDescriptionKey(match.description);
+          if (![...namedKeys].some((namedKey) => bankDescriptionKeysMatch(namedKey, key))) continue;
+          try {
+            await settleCandidate(
+              userId,
+              {
+                id: `named:${match.id}`,
+                name: learned,
+                amount,
+                dueDate: date,
+                purchaseDate: date,
+                kind: "expense",
+                recordId: null,
+                recurringRuleId: null,
+                customName: true,
+                statementDescription: match.description,
+                ...categoryHintsForNamed(match.description, learned),
+                personId: match.personId,
+              },
+              date,
+              amount,
+              cleanInstitutionName(match.sourceBank),
+            );
+          } catch {
+            continue;
+          }
+          updates.push({
+            id: match.id,
+            data: { status: "auto", matchedName: learned, candidates: [namedNewMarker] },
+          });
+          resolvedIds.add(match.id);
+          resolvedRecent.push({
+            ...match,
+            status: "auto",
+            matchedName: learned,
+            candidates: [namedNewMarker],
+          });
         }
+        await updateMatchesBatch(userId, updates);
+        if (resolvedIds.size) allPending = allPending.filter((match) => !resolvedIds.has(match.id));
       } catch {
         // Re-deciding must never break the sync screen; the next statement
-        // reading still auto-creates the named occurrence.
+        // reading still resolves the named occurrence.
       }
     }
     if (resolvedRecent.length) {
@@ -1758,9 +2273,16 @@ export function createBankSyncService(
       // re-decided on every reading, so it links by itself on the next
       // opening instead of waiting for a manual month re-read.
       for (const match of pendingBefore) {
-        if (match.direction !== "credit" || !isPayrollCredit(match.description)) continue;
-        const monthNumber = Number(toDateString(match.date).slice(5, 7));
-        if (monthNumber === 11 || monthNumber === 12) known.delete(match.externalId);
+        if (match.direction !== "credit") continue;
+        // Payroll and named-receipt pendings are re-decided on every
+        // reading too: the expected payday or the taught sender/text
+        // evidence may only now identify them.
+        if (
+          isPayrollCredit(match.description) ||
+          bankReceiptDescriptionKey(match.description) ||
+          senderMarkerOf(match)
+        )
+          known.delete(match.externalId);
       }
       const fresh = debits.filter((debit) => !known.has(debit.externalId));
       const candidates = fresh.length ? await transactions.listUnpaid(userId, month) : [];
@@ -1770,15 +2292,19 @@ export function createBankSyncService(
         (await repository.listRules(userId)).map((rule) => [rule.descriptionKey, rule.targetName]),
       );
       const namedKeys = fresh.length ? await namedDescriptionKeys(userId) : new Set<string>();
+      const resolvedEvidence = fresh.some((debit) => debit.direction === "credit")
+        ? await resolvedMatches(userId)
+        : [];
       const reserved = new Set<string>();
       let settled = 0;
       let pending = 0;
       for (const debit of fresh.sort((a, b) => a.date.localeCompare(b.date))) {
         const personId = movementPersonId(debit);
+        const senderKey = senderKeyForDebit(debit);
         if (neutralIds.has(debit.externalId)) {
           if (ownTransfersVisibility === "hide") {
             await repository.insertMatch(
-              matchData(userId, debit, "ignored", [], ownTransferMatchedName, personId),
+              matchData(userId, debit, "ignored", [], ownTransferMatchedName, personId, senderKey),
             );
           } else {
             // No choice yet, or chosen "show": waits for the user like any
@@ -1803,6 +2329,7 @@ export function createBankSyncService(
                 [ownTransferMarker, ...suggestions],
                 null,
                 personId,
+                senderKey,
               ),
             );
           }
@@ -1810,7 +2337,15 @@ export function createBankSyncService(
         }
         if (debit.direction === "credit" && isCardBillPayment(debit.description)) {
           await repository.insertMatch(
-            matchData(userId, debit, "ignored", [], "Pagamento de fatura do cartão", personId),
+            matchData(
+              userId,
+              debit,
+              "ignored",
+              [],
+              "Pagamento de fatura do cartão",
+              personId,
+              senderKey,
+            ),
           );
           continue;
         }
@@ -1856,6 +2391,8 @@ export function createBankSyncService(
               "pending",
               sameSchedule.slice(0, 4).map(publicCandidate),
               null,
+              personId,
+              senderKey,
             ),
           );
           continue;
@@ -1865,14 +2402,145 @@ export function createBankSyncService(
         // next credit: the 13º is only itself, decided by its schedule and
         // date, without touching the salary payments around it. Such a
         // legacy rule is removed instead of applied.
-        const rawLearned = learnedRuleFor(rules, debit.description);
+        const rawLearned = learnedRuleFor(rules, debit.description, debit.direction, senderKey);
         const learned =
           rawLearned && canLearnBankDescription(debit.description, rawLearned) ? rawLearned : null;
         if (rawLearned && !learned) {
-          await deleteLearnedRules(userId, debit.description);
+          await deleteLearnedRules(userId, debit.description, undefined, senderKey);
           rules.delete(bankSyncDescriptionKey(debit.description));
         }
+        // Payroll first: description type + expected payday + discount-
+        // tolerant amount identify salary vs advance. A clear target
+        // settles even when generic amount matching would see two income
+        // entries; an ambiguous one must not be guessed by that matching.
+        const payroll =
+          debit.direction === "credit"
+            ? payrollTarget(
+                schedules,
+                debit.date,
+                debit.description,
+                debit.amount,
+                candidates.filter((candidate) => !reserved.has(candidate.id)),
+                fulfilled,
+                personId,
+              )
+            : null;
+        if (payroll?.candidate) {
+          const matched = payroll.candidate;
+          try {
+            await settleCandidate(
+              userId,
+              matched,
+              debit.date,
+              debit.amount,
+              cleanInstitutionName(debit.sourceBank),
+            );
+            reserved.add(matched.id);
+            if (matched.scheduleSlot)
+              fulfilled.add(`${matched.name}|${matched.scheduleSlot.expectedDate}`);
+            settled += 1;
+            await deleteLearnedRules(userId, debit.description, undefined, senderKey);
+            await repository.insertMatch(
+              matchData(
+                userId,
+                debit,
+                "auto",
+                [namedMarkerFor(matched)],
+                matchedLabel(matched),
+                personId,
+                senderKey,
+              ),
+            );
+            continue;
+          } catch {
+            pending += 1;
+            await repository.insertMatch(
+              matchData(
+                userId,
+                debit,
+                "pending",
+                payroll.options.map(publicCandidate),
+                null,
+                personId,
+                senderKey,
+              ),
+            );
+            continue;
+          }
+        }
+        // Named receipt evidence: same sender + text without numbers, a
+        // similar amount and a similar cycle date enter under the taught
+        // title without confirmation, into a waiting same-named entry when
+        // one exists or auto-created otherwise.
+        if (debit.direction === "credit" && !isCardBillPayment(debit.description)) {
+          const next: ReceiptMovement = {
+            description: debit.description,
+            amount: debit.amount,
+            date: debit.date,
+            personId,
+            sourceBank: debit.sourceBank,
+            senderKey,
+          };
+          const evidence = findReceiptEvidence(resolvedEvidence, next);
+          if (evidence) {
+            const waiting = available
+              .filter(
+                (candidate) =>
+                  candidate.kind === "income" &&
+                  candidate.settledAmount == null &&
+                  normalizeSearch(candidate.name) === normalizeSearch(evidence.title) &&
+                  Math.abs(
+                    Math.round(
+                      (Date.parse(candidate.dueDate ?? candidate.purchaseDate) -
+                        Date.parse(debit.date)) /
+                        86_400_000,
+                    ),
+                  ) <= 10,
+              )
+              .sort(
+                (a, b) =>
+                  Math.abs(Date.parse(a.dueDate ?? a.purchaseDate) - Date.parse(debit.date)) -
+                  Math.abs(Date.parse(b.dueDate ?? b.purchaseDate) - Date.parse(debit.date)),
+              )[0];
+            const target =
+              waiting ?? evidenceCandidate(`named:${debit.externalId}`, evidence, next);
+            try {
+              await settleCandidate(
+                userId,
+                target,
+                debit.date,
+                debit.amount,
+                cleanInstitutionName(debit.sourceBank),
+              );
+              if (waiting) reserved.add(waiting.id);
+              settled += 1;
+              await repository.insertMatch(
+                matchData(
+                  userId,
+                  debit,
+                  "auto",
+                  [namedMarkerFor(target)],
+                  evidence.title,
+                  personId,
+                  senderKey,
+                ),
+              );
+              continue;
+            } catch {
+              // Fall through to manual confirmation below.
+            }
+          }
+        }
         let decision = decideBankSyncMatch(debit, available, learned);
+        if (payroll && !payroll.candidate && decision.automatic) {
+          decision = {
+            ...decision,
+            automatic: false,
+            suggested: null,
+            status: "multiple",
+            candidates: payroll.options.length ? payroll.options : decision.candidates,
+          };
+        }
         // A random Pix recebido must not auto-settle an expected payday:
         // slot auto-settle needs a salary-like description or a learned link.
         if (
@@ -1890,6 +2558,7 @@ export function createBankSyncService(
         // occurrence creates its own já baixado with that name. Only when
         // nothing existing was suggested, so a real lançamento never loses.
         if (
+          debit.direction !== "credit" &&
           !decision.automatic &&
           !isCardBillPayment(debit.description) &&
           learned &&
@@ -1910,7 +2579,7 @@ export function createBankSyncService(
             amount: debit.amount,
             dueDate: debit.date,
             purchaseDate: debit.date,
-            kind: debit.direction === "credit" ? "income" : "expense",
+            kind: "expense",
             recordId: null,
             recurringRuleId: null,
             customName: true,
@@ -1928,7 +2597,7 @@ export function createBankSyncService(
             );
             settled += 1;
             await repository.insertMatch(
-              matchData(userId, debit, "auto", [namedNewMarker], learned, personId),
+              matchData(userId, debit, "auto", [namedNewMarker], learned, personId, senderKey),
             );
             continue;
           } catch {
@@ -1950,7 +2619,15 @@ export function createBankSyncService(
             // leave it for manual confirmation and keep processing the rest.
             pending += 1;
             await repository.insertMatch(
-              matchData(userId, debit, "pending", [publicCandidate(matched)], null, personId),
+              matchData(
+                userId,
+                debit,
+                "pending",
+                [publicCandidate(matched)],
+                null,
+                personId,
+                senderKey,
+              ),
             );
             continue;
           }
@@ -1969,14 +2646,25 @@ export function createBankSyncService(
           if (canLearnBankDescription(debit.description, matched.name)) {
             await repository.upsertRule(
               userId,
-              bankSyncDescriptionKey(debit.description),
+              debit.direction === "credit"
+                ? bankReceiptDescriptionKey(debit.description) ||
+                    (senderKey ? `sender:${senderKey}` : bankSyncDescriptionKey(debit.description))
+                : bankSyncDescriptionKey(debit.description),
               matched.name,
             );
           } else {
-            await deleteLearnedRules(userId, debit.description);
+            await deleteLearnedRules(userId, debit.description, undefined, senderKey);
           }
           await repository.insertMatch(
-            matchData(userId, debit, "auto", [], matchedLabel(matched), personId),
+            matchData(
+              userId,
+              debit,
+              "auto",
+              debit.direction === "credit" ? [namedMarkerFor(matched)] : [],
+              matchedLabel(matched),
+              personId,
+              senderKey,
+            ),
           );
         } else {
           // No clear lançamento: wait for the user to link an existing one,
@@ -1985,7 +2673,7 @@ export function createBankSyncService(
           pending += 1;
           const optionsForUser = decision.candidates.slice(0, 5).map(publicCandidate);
           await repository.insertMatch(
-            matchData(userId, debit, "pending", optionsForUser, null, personId),
+            matchData(userId, debit, "pending", optionsForUser, null, personId, senderKey),
           );
         }
       }
@@ -2057,11 +2745,20 @@ export function createBankSyncService(
     reservedIds: ReadonlySet<string> = new Set(),
     candidatesByMonth: Map<string, Candidate[]> = new Map(),
   ) {
-    // Payroll credits never propagate: equal statement wording covers the
-    // salary, the 13º parcels and vacation pay, so confirming one of them
-    // (the 13º, say) must resolve only that movement — never the equal
-    // pending salary credits, and never the next payments.
-    if (isPayrollCredit(source.description) || isThirteenthCredit(targetName)) return;
+    // 13º and vacation never propagate: confirming one resolves only that
+    // movement. Salary and salary advance propagate only to the same type
+    // (sender+text evidence below), never to each other.
+    if (
+      isThirteenthCredit(source.description) ||
+      isThirteenthCredit(targetName) ||
+      isVacationCredit(source.description)
+    )
+      return;
+    const sourceEvidence: BankSyncMatchRecord = {
+      ...source,
+      status: "confirmed",
+      matchedName: targetName,
+    };
     const equal = (await repository.listMatches(userId, ["pending"], 500))
       .filter(
         (match) =>
@@ -2070,7 +2767,16 @@ export function createBankSyncService(
           // Equal wording from the other person's account is a different
           // case: propagation never crosses from one person to another.
           (!source.personId || !match.personId || match.personId === source.personId) &&
-          sameBankDescription(match.description, source.description),
+          (source.direction === "credit" && mode !== "statement"
+            ? receiptEvidenceMatches(sourceEvidence, {
+                description: match.description,
+                amount: Math.abs(Number(match.amount)),
+                date: toDateString(match.date),
+                personId: match.personId,
+                sourceBank: match.sourceBank,
+                senderKey: senderMarkerOf(match),
+              })
+            : sameBankDescription(match.description, source.description)),
       )
       .sort((a, b) => a.date.getTime() - b.date.getTime());
     const reserved = new Set(reservedIds);
@@ -2114,32 +2820,34 @@ export function createBankSyncService(
           continue;
         }
         if (mode === "named") {
+          const namedCandidate: Candidate = {
+            id: `named:${match.id}`,
+            name: targetName,
+            amount,
+            dueDate: date,
+            purchaseDate: date,
+            kind: match.direction === "credit" ? "income" : "expense",
+            recordId: null,
+            recurringRuleId: null,
+            customName: true,
+            statementDescription: match.description,
+            ...categoryHintsForNamed(match.description, targetName),
+            personId: match.personId,
+          };
           await settleCandidate(
             userId,
-            {
-              id: `named:${match.id}`,
-              name: targetName,
-              amount,
-              dueDate: date,
-              purchaseDate: date,
-              kind: match.direction === "credit" ? "income" : "expense",
-              recordId: null,
-              recurringRuleId: null,
-              customName: true,
-              statementDescription: match.description,
-              ...categoryHintsForNamed(match.description, targetName),
-              personId: match.personId,
-            },
+            namedCandidate,
             date,
             amount,
             cleanInstitutionName(match.sourceBank),
           );
+          const senderKey = senderMarkerOf(match);
           updates.push({
             id: match.id,
             data: {
               status: "confirmed",
               matchedName: targetName,
-              candidates: [namedNewMarker],
+              candidates: [namedMarkerFor(namedCandidate), ...(senderKey ? [{ senderKey }] : [])],
             },
           });
           continue;
@@ -2187,21 +2895,37 @@ export function createBankSyncService(
                   Math.abs(Date.parse(b.dueDate ?? b.purchaseDate) - Date.parse(date)) ||
                 Math.abs(a.amount - amount) - Math.abs(b.amount - amount),
             )[0];
-        if (!candidate) continue;
-        await settleCandidate(
-          userId,
-          candidate,
-          date,
-          amount,
-          cleanInstitutionName(match.sourceBank),
-        );
-        reserved.add(candidate.id);
+        // A taught receipt with no waiting same-named entry auto-creates
+        // under the taught title instead of staying pending.
+        const target =
+          candidate ??
+          (match.direction === "credit"
+            ? evidenceCandidate(
+                `named:${match.id}`,
+                { title: targetName, prior: sourceEvidence },
+                {
+                  description: match.description,
+                  amount,
+                  date,
+                  personId: match.personId,
+                  sourceBank: match.sourceBank,
+                  senderKey: senderMarkerOf(match),
+                },
+              )
+            : null);
+        if (!target) continue;
+        await settleCandidate(userId, target, date, amount, cleanInstitutionName(match.sourceBank));
+        reserved.add(target.id);
+        const senderKey = senderMarkerOf(match);
         updates.push({
           id: match.id,
           data: {
             status: "confirmed",
-            matchedName: matchedLabel(candidate),
-            candidates: match.candidates,
+            matchedName: matchedLabel(target),
+            candidates: [
+              ...(match.direction === "credit" ? [namedMarkerFor(target)] : []),
+              ...(senderKey ? [{ senderKey }] : []),
+            ],
           },
         });
       } catch {
@@ -2280,26 +3004,31 @@ export function createBankSyncService(
         },
         ownerNames,
       );
-    if (ownTransfer || !canLearnBankDescription(match.description, chosen[0].name)) {
-      await deleteLearnedRules(userId, match.description);
+    const senderKey = senderMarkerOf(match);
+    const isolated =
+      isThirteenthCredit(match.description) ||
+      isThirteenthCredit(chosen[0].name) ||
+      isVacationCredit(match.description);
+    const payroll = isPayrollCredit(match.description);
+    if (ownTransfer || isolated || payroll) {
+      // Salary/advance teach through the evidence marker below, never a
+      // generic description rule both payments could share. 13º/vacation
+      // teach nothing at all.
+      await deleteLearnedRules(userId, match.description, undefined, senderKey);
     } else {
-      await repository.upsertRule(
-        userId,
-        bankSyncDescriptionKey(match.description),
-        chosen[0].name,
-      );
+      await repository.upsertRule(userId, learnedRuleKeyFor(match), chosen[0].name);
     }
     await repository.updateMatch(userId, matchId, {
       status: "confirmed",
       matchedName: chosen.map(matchedLabel).join(" + ").slice(0, 160),
+      candidates: [
+        ...(chosen.length === 1 && !ownTransfer && !isolated ? [namedMarkerFor(chosen[0])] : []),
+        ...(senderKey ? [{ senderKey }] : []),
+      ],
     });
     // A split across paydays is specific to this credit; a single link
-    // teaches the description, so equal pending cases resolve with it.
-    if (
-      !ownTransfer &&
-      canLearnBankDescription(match.description, chosen[0].name) &&
-      chosen.length === 1
-    ) {
+    // teaches sender+text, so equal pending cases resolve with it.
+    if (!ownTransfer && !isolated && chosen.length === 1) {
       await resolveEqualPending(
         match,
         chosen[0].name,
@@ -2376,40 +3105,49 @@ export function createBankSyncService(
     }
     const date = toDateString(match.date);
     const amount = Math.abs(Number(match.amount));
+    const namedCandidate: Candidate = {
+      id: `named:${match.id}`,
+      name,
+      amount,
+      dueDate: date,
+      purchaseDate: date,
+      kind: match.direction === "credit" ? "income" : "expense",
+      recordId: null,
+      recurringRuleId: null,
+      customName: true,
+      statementDescription: match.description,
+      ...categoryHintsForNamed(match.description, name),
+      personId: match.personId,
+    };
     await settleCandidate(
       userId,
-      {
-        id: `named:${match.id}`,
-        name,
-        amount,
-        dueDate: date,
-        purchaseDate: date,
-        kind: match.direction === "credit" ? "income" : "expense",
-        recordId: null,
-        recurringRuleId: null,
-        customName: true,
-        statementDescription: match.description,
-        ...categoryHintsForNamed(match.description, name),
-        personId: match.personId,
-      },
+      namedCandidate,
       date,
       amount,
       cleanInstitutionName(match.sourceBank),
     );
-    // Naming a payroll credit (the 13º, say) resolves only this movement:
-    // no learned rule, no named-new marker (which would auto-create the
-    // next occurrence under that name) and no propagation to equal pending
-    // credits, so the salary payments around it are never hijacked.
-    const isolated = !canLearnBankDescription(match.description, name);
-    if (isolated) {
-      await deleteLearnedRules(userId, match.description);
+    // Naming a 13º/vacation credit resolves only this movement: no learned
+    // rule, no evidence marker and no propagation. Salary and salary
+    // advance teach only their own type through the evidence marker; a
+    // common receipt learns sender+text without numbers.
+    const senderKey = senderMarkerOf(match);
+    const isolated =
+      isThirteenthCredit(match.description) ||
+      isThirteenthCredit(name) ||
+      isVacationCredit(match.description);
+    if (isolated || isPayrollCredit(match.description)) {
+      await deleteLearnedRules(userId, match.description, undefined, senderKey);
     } else {
-      await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
+      await repository.upsertRule(userId, learnedRuleKeyFor(match), name);
     }
     await repository.updateMatch(userId, matchId, {
       status: "confirmed",
       matchedName: name,
-      candidates: isolated ? [] : [namedNewMarker],
+      candidates: isolated
+        ? senderKey
+          ? [{ senderKey }]
+          : []
+        : [namedMarkerFor(namedCandidate), ...(senderKey ? [{ senderKey }] : [])],
     });
     if (!isolated) await resolveEqualPending(match, name, "named", userId);
     return status(userId);
@@ -2442,7 +3180,7 @@ export function createBankSyncService(
         matchedName: neutral,
         candidates: [],
       });
-      await deleteLearnedRules(userId, match.description);
+      await deleteLearnedRules(userId, match.description, undefined, senderMarkerOf(match));
       return status(userId);
     }
     const name = statementEntryName(match.description);
@@ -2464,7 +3202,7 @@ export function createBankSyncService(
       });
       throw error;
     }
-    await deleteLearnedRules(userId, match.description);
+    await deleteLearnedRules(userId, match.description, undefined, senderMarkerOf(match));
     if (!isPayrollCredit(match.description)) {
       await resolveEqualPending(match, name, "statement", userId);
     }
@@ -2492,7 +3230,7 @@ export function createBankSyncService(
           matchedName: ownTransferMatchedName,
           candidates: [],
         });
-        await deleteLearnedRules(userId, match.description);
+        await deleteLearnedRules(userId, match.description, undefined, senderMarkerOf(match));
       }
     } else {
       const since = shiftDate(toDateString(now()), -bankSyncLookbackDays);
@@ -2815,6 +3553,7 @@ function matchData(
   candidates: unknown[],
   matchedName: string | null,
   personId: string | null = null,
+  senderKey: string | null = null,
 ) {
   return {
     userId,
@@ -2826,7 +3565,9 @@ function matchData(
     direction: debit.direction ?? "debit",
     sourceBank: cleanInstitutionName(debit.sourceBank),
     personId,
-    candidates,
+    // Sender identity for receipts is only the HMAC marker; the sender
+    // document and raw name are never stored.
+    candidates: senderKey ? [...candidates, { senderKey }] : candidates,
     matchedName,
   };
 }

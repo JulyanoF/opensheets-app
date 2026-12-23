@@ -211,6 +211,35 @@ export const bankSyncRepository: BankSyncRepository = {
         );
     }
   },
+  async listResolvedMatches(userId, limit) {
+    // Receipt evidence only needs these fields; selecting the whole row
+    // for up to 500 resolved movements would slow the sync screen.
+    return db
+      .select({
+        id: bankSyncMatches.id,
+        userId: bankSyncMatches.userId,
+        externalId: bankSyncMatches.externalId,
+        description: bankSyncMatches.description,
+        amount: bankSyncMatches.amount,
+        date: bankSyncMatches.date,
+        status: bankSyncMatches.status,
+        direction: bankSyncMatches.direction,
+        sourceBank: bankSyncMatches.sourceBank,
+        personId: bankSyncMatches.personId,
+        candidates: bankSyncMatches.candidates,
+        matchedName: bankSyncMatches.matchedName,
+      })
+      .from(bankSyncMatches)
+      .where(
+        and(
+          eq(bankSyncMatches.userId, userId),
+          inArray(bankSyncMatches.status, ["auto", "confirmed"]),
+          eq(bankSyncMatches.direction, "credit"),
+        ),
+      )
+      .orderBy(desc(bankSyncMatches.date), desc(bankSyncMatches.createdAt))
+      .limit(limit);
+  },
   async listNamedMatchDescriptions(userId) {
     return db
       .select({

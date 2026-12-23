@@ -192,15 +192,20 @@ export function isCardBillPayment(description: string) {
 }
 const transferPattern = /transfer|pix|caixa|debito automatico|débito automático|apartamento/;
 const payrollPattern =
-  /salario|\bsal\b|provento|remuneracao|ordenado|vencimento|folha de pagamento|pagamento salarial/;
+  /salario|salarial|\bsal\b|provento|remuneracao|ordenado|vencimento|folha de pagamento|adiantamento|ferias/;
 const incomePattern =
-  /salario|\bsal\b|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|credito em conta|ted recebida|pix recebido/;
+  /salario|salarial|\bsal\b|pagamento|provento|remuneracao|adiantamento|ordenado|vencimento|credito em conta|ted recebida|pix recebido/;
 const thirteenthPattern = /13|decimo terceiro|gratificacao natalina/;
-const vacationPattern = /ferias|adiantamento/;
+const vacationPattern = /ferias/;
+const salaryAdvancePattern = /adiantamento|\bvale\b/;
+
+export type BankPayrollCreditType = "salary" | "advance" | "vacation" | "payroll";
 
 /**
  * Payroll credit, including the abbreviations banks use in statements
- * (for example, a TED whose description only carries "SAL").
+ * (for example, a TED whose description only carries "SAL"). A monthly
+ * salary advance is payroll too; it is not vacation pay just because the
+ * statement says "adiantamento".
  */
 export function isPayrollCredit(description: string) {
   return payrollPattern.test(normalize(description));
@@ -211,9 +216,25 @@ export function isThirteenthCredit(description: string) {
   return thirteenthPattern.test(normalize(description));
 }
 
-/** Credit description says vacation/advance. */
+/** Credit description says vacation pay (not a monthly salary advance). */
 export function isVacationCredit(description: string) {
   return vacationPattern.test(normalize(description));
+}
+
+/**
+ * Which payroll payment a credit description names, when it says so.
+ * Salary and salary advance stay separate types even when both come from
+ * the same employer on nearby days; a bare payroll abbreviation is only
+ * "payroll" and needs the expected payday/amount to disambiguate.
+ */
+export function bankPayrollCreditType(description: string): BankPayrollCreditType | null {
+  const text = normalize(description);
+  if (vacationPattern.test(text)) return "vacation";
+  if (salaryAdvancePattern.test(text)) return "advance";
+  if (/salario|provento|remuneracao|ordenado|vencimento|folha de pagamento/.test(text))
+    return "salary";
+  if (payrollPattern.test(text)) return "payroll";
+  return null;
 }
 
 function normalize(value: unknown) {
@@ -539,6 +560,116 @@ export function bankDescriptionKeysMatch(a: string, b: string) {
 /** Whether two statement descriptions name the same establishment. */
 export function sameBankDescription(a: string, b: string) {
   return bankDescriptionKeysMatch(bankSyncDescriptionKey(a), bankSyncDescriptionKey(b));
+}
+
+const receiptCodeTokens = new Set([
+  "cod",
+  "codigo",
+  "ref",
+  "referencia",
+  "nsu",
+  "autorizacao",
+  "autenticacao",
+  "id",
+  "numero",
+  "num",
+]);
+
+function receiptTokens(description: string) {
+  return normalize(description)
+    .replace(documentSuffixPattern, " ")
+    .split(/[^a-z0-9]+/)
+    .map((token) => token.replace(/\d+/g, ""))
+    .filter(
+      (token) =>
+        token.length >= 3 && !genericDescriptionTokens.has(token) && !receiptCodeTokens.has(token),
+    )
+    .map((token) =>
+      token.length >= 5 && token.endsWith("s") && !token.endsWith("ss")
+        ? token.slice(0, -1)
+        : token,
+    )
+    .slice(0, 8);
+}
+
+/**
+ * Learned key for a named receipt: sender/counterparty plus the meaningful
+ * statement text, with every number ignored (document, authorization and
+ * other codes change per movement, including a short number or digits glued
+ * to a word). Operation wording goes, but the payment type stays, so salary
+ * and salary advance from the same employer never share a key. An empty key
+ * means the description carried no sender/text to learn from.
+ */
+export function bankReceiptDescriptionKey(description: string) {
+  return receiptTokens(description).join(" ");
+}
+
+/** Normalized sender name for identity matching; numbers never count. */
+export function bankSenderNameKey(name: string | null | undefined) {
+  if (!name) return "";
+  return normalize(name)
+    .split(/[^a-z0-9]+/)
+    .map((token) => token.replace(/\d+/g, ""))
+    .filter((token) => token.length >= 2)
+    .join(" ");
+}
+
+/**
+ * Whether two receipt descriptions carry the same sender and text. One bank
+ * may append a city/branch tail or omit a middle name, so a token subset of
+ * at least two words matches; a different sender or a different payment
+ * type (salary vs advance) does not.
+ */
+export function sameBankReceiptDescription(a: string, b: string) {
+  const left = receiptTokens(a);
+  const right = receiptTokens(b);
+  if (!left.length || !right.length) return false;
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  if (shorter.length < 2) return shorter.length === longer.length && shorter[0] === longer[0];
+  const longerSet = new Set(longer);
+  return shorter.every((token) => longerSet.has(token));
+}
+
+function receiptCycleDateMatches(priorDate: string, nextDate: string) {
+  const interval = Math.abs(
+    Math.round((Date.parse(nextDate) - Date.parse(priorDate)) / 86_400_000),
+  );
+  const dayDifference = Math.abs(Number(nextDate.slice(8, 10)) - Number(priorDate.slice(8, 10)));
+  return (
+    (interval >= 18 && interval <= 45 && dayDifference <= 7) || (interval >= 5 && interval <= 10)
+  );
+}
+
+/**
+ * Supporting evidence for a named receipt whose sender and text already
+ * match: the exact amount always counts; a similar amount (small absolute
+ * or percentage variation) counts when the date also lands in the next
+ * cycle on a nearby day. A very different amount, or a similar amount on a
+ * far-off day, is a different Pix from the same sender and must wait.
+ */
+export function namedReceiptEvidenceMatches(
+  prior: { amount: number; date: string },
+  next: { amount: number; date: string },
+) {
+  const difference = Math.abs(Math.abs(next.amount) - Math.abs(prior.amount));
+  if (difference < 0.005) return true;
+  const similar = difference <= Math.max(5, Math.abs(prior.amount) * 0.15);
+  return similar && receiptCycleDateMatches(prior.date, next.date);
+}
+
+/**
+ * Payroll evidence when the type (salary vs advance) and sender/text
+ * already match: discounts make the net amount vary more than a shared
+ * subscription, so the amount tolerance is wider, but the date must still
+ * land in the next cycle on a nearby day.
+ */
+export function bankPayrollEvidenceMatches(
+  prior: { amount: number; date: string },
+  next: { amount: number; date: string },
+) {
+  const difference = Math.abs(Math.abs(next.amount) - Math.abs(prior.amount));
+  const similar = difference <= Math.max(50, Math.abs(prior.amount) * 0.35);
+  return similar && receiptCycleDateMatches(prior.date, next.date);
 }
 
 export type BankEntryNameSuggestion = {
