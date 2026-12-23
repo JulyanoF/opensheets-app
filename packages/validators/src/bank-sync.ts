@@ -37,6 +37,8 @@ export const BankSyncMatchSchema = z.object({
   ownTransfer: z.boolean().default(false),
   /** Card bill payment: "Nenhum desses" stays neutral instead of launching an entry. */
   cardBillPayment: z.boolean().default(false),
+  /** Self-explanatory name from the description ("Padaria"), when explicit. */
+  suggestedName: z.string().nullable().default(null),
   candidates: z.array(BankSyncCandidateSchema),
   matchedName: z.string().nullable(),
 });

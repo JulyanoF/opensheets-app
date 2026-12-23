@@ -768,6 +768,84 @@ describe("bank sync service", () => {
     assert.ok(result.recent.every((match) => match.matchedName === "Mercado"));
   });
 
+  it("suggests Padaria for a panificadora and naming it propagates with category hints", async () => {
+    const pendingMatch = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+      extra: Partial<BankSyncMatchRecord> = {},
+    ): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "debit",
+      sourceBank: "Banco Alfa",
+      personId: "person-1",
+      candidates: [],
+      matchedName: null,
+      ...extra,
+    });
+    const { service, settled, settledCandidates, rules } = setup({
+      candidates: [],
+      debits: [],
+      cardExpenses: [],
+      ownTransfersVisibility: "show",
+      seedMatches: [
+        pendingMatch(
+          "bakery-dec",
+          "COMPRA CARTAO - PANIFICADORA EXEMPLO - DOCTO: 000001",
+          "32.50",
+          "2026-12-18",
+        ),
+        pendingMatch(
+          "bakery-nov",
+          "COMPRA CARTAO - PANIFICADORA EXEMPLO - DOCTO: 000002",
+          "28.00",
+          "2026-11-18",
+        ),
+        pendingMatch(
+          "bakery-other-person",
+          "COMPRA CARTAO - PANIFICADORA EXEMPLO - DOCTO: 000003",
+          "30.00",
+          "2026-12-19",
+          { personId: "person-2" },
+        ),
+        pendingMatch("bill-payment", "PAGAMENTO FATURA CARTAO PADARIA", "500.00", "2026-12-20"),
+        pendingMatch("payroll", "CREDITO SALARIO PADARIA", "3000.00", "2026-12-20", {
+          direction: "credit",
+        }),
+        pendingMatch("own-transfer", "PIX ENVIADO PADARIA", "100.00", "2026-12-20", {
+          candidates: [{ ownTransfer: true }],
+        }),
+      ],
+    });
+    const status = await service.status("user-1");
+    const byId = new Map(status.pending.map((match) => [match.id, match]));
+    assert.equal(byId.get("bakery-dec")?.suggestedName, "Padaria");
+    assert.equal(byId.get("bill-payment")?.suggestedName, null);
+    assert.equal(byId.get("payroll")?.suggestedName, null);
+    assert.equal(byId.get("own-transfer")?.suggestedName, null);
+
+    const result = await service.confirmNamed("bakery-dec", "Padaria", "user-1");
+    // The equal pending of the same person propagated; the other person's
+    // identical description did not cross over.
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 2);
+    assert.ok(result.pending.some((match) => match.id === "bakery-other-person"));
+    assert.ok(rules.some((rule) => rule.targetName === "Padaria"));
+    for (const candidate of settledCandidates) {
+      assert.equal(candidate.name, "Padaria");
+      assert.deepEqual(candidate.categoryNames, ["Padaria"]);
+      assert.deepEqual(candidate.parentCategoryNames, ["Alimentação"]);
+      assert.match(String(candidate.statementDescription), /PANIFICADORA EXEMPLO/);
+      assert.equal(candidate.personId, "person-1");
+    }
+  });
+
   it("naming one pending movement also names the same store worded differently", async () => {
     const pendingMatch = (
       id: string,

@@ -105,7 +105,7 @@ export function BankSyncTransactionsButton() {
         ) : null}
       </Button>
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="max-h-[calc(100svh-1rem)] overflow-y-auto p-4 sm:max-w-2xl sm:p-6">
+        <DialogContent className="max-h-[calc(100svh-1rem)] overflow-y-auto p-4 sm:max-w-2xl sm:p-6 [&>*]:min-w-0">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Landmark aria-hidden="true" className="size-5" />
@@ -300,11 +300,34 @@ function PendingMatch({
           : "Qual lançamento foi esse pagamento?"}
       </p>
       <div className="flex flex-wrap gap-2">
+        {match.suggestedName &&
+        !match.candidates.some(
+          (candidate) =>
+            candidate.name
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .toLowerCase() ===
+            match.suggestedName
+              ?.normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .toLowerCase(),
+        ) ? (
+          <Button
+            size="sm"
+            disabled={naming}
+            className="h-auto max-w-full whitespace-normal text-left"
+            onClick={() => onName(match.suggestedName ?? "")}
+          >
+            {naming ? <LoaderCircle className="animate-spin" /> : null}
+            {match.suggestedName}
+          </Button>
+        ) : null}
         {match.candidates.map((candidate) => (
           <Button
             key={candidate.id}
             size="sm"
             disabled={confirming}
+            className="h-auto max-w-full whitespace-normal text-left"
             onClick={() => onConfirm(candidate.id)}
           >
             {candidate.name}

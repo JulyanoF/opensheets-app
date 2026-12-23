@@ -541,6 +541,668 @@ export function sameBankDescription(a: string, b: string) {
   return bankDescriptionKeysMatch(bankSyncDescriptionKey(a), bankSyncDescriptionKey(b));
 }
 
+export type BankEntryNameSuggestion = {
+  name: string;
+  /** Existing category/subcategory names that fit, most specific first. */
+  categoryNames: string[];
+  /** Existing parent category names that fit when no specific one exists. */
+  parentCategoryNames: string[];
+};
+
+/**
+ * Self-explanatory establishment types a statement description may carry in
+ * plain words ("PANIFICADORA EXEMPLO" is a padaria). Only the explicit type
+ * word counts: a proper name alone never suggests anything, and ambiguous
+ * words need their qualifier ("posto" only with combustível/gasolina,
+ * "mercado" never in "mercado livre"). The earliest explicit word in the
+ * description wins, so a combined business is named by what it calls itself
+ * first.
+ */
+const bankEntryNameSuggestions: Array<BankEntryNameSuggestion & { phrases: string[][] }> = [
+  {
+    name: "Padaria",
+    phrases: [["panificadora"], ["padaria"], ["confeitaria"]],
+    categoryNames: ["Padaria"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Mercado",
+    phrases: [["supermercado"], ["hipermercado"], ["mercado"]],
+    categoryNames: ["Mercado"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Farmácia",
+    phrases: [["farmacia"], ["drogaria"]],
+    categoryNames: ["Farmácia"],
+    parentCategoryNames: ["Saúde"],
+  },
+  {
+    name: "Posto",
+    phrases: [
+      ["autoposto"],
+      ["posto", "combustivel"],
+      ["posto", "de", "combustivel"],
+      ["posto", "gasolina"],
+    ],
+    categoryNames: ["Posto", "Combustível"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Restaurante",
+    phrases: [["restaurante"]],
+    categoryNames: ["Restaurante", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Lanchonete",
+    phrases: [["lanchonete"]],
+    categoryNames: ["Lanchonete", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Pizzaria",
+    phrases: [["pizzaria"]],
+    categoryNames: ["Pizzaria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Churrascaria",
+    phrases: [["churrascaria"]],
+    categoryNames: ["Churrascaria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Cafeteria",
+    phrases: [["cafeteria"]],
+    categoryNames: ["Cafeteria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Sorveteria",
+    phrases: [["sorveteria"]],
+    categoryNames: ["Sorveteria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Açougue",
+    phrases: [["acougue"]],
+    categoryNames: ["Açougue", "Mercado"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Pet shop",
+    phrases: [["pet", "shop"], ["petshop"]],
+    categoryNames: ["Pet shop"],
+    parentCategoryNames: ["Pets"],
+  },
+  {
+    name: "Academia",
+    phrases: [["academia"]],
+    categoryNames: ["Academia"],
+    parentCategoryNames: ["Saúde", "Lazer"],
+  },
+  {
+    name: "Estacionamento",
+    phrases: [["estacionamento"]],
+    categoryNames: ["Estacionamento"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Pedágio",
+    phrases: [["pedagio"]],
+    categoryNames: ["Pedágio"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Barbearia",
+    phrases: [["barbearia"]],
+    categoryNames: ["Barbearia", "Beleza"],
+    parentCategoryNames: ["Saúde", "Lazer"],
+  },
+  {
+    name: "Lavanderia",
+    phrases: [["lavanderia"]],
+    categoryNames: ["Lavanderia"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Oficina",
+    phrases: [["oficina"], ["borracharia"]],
+    categoryNames: ["Oficina"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Papelaria",
+    phrases: [["papelaria"]],
+    categoryNames: ["Papelaria"],
+    parentCategoryNames: ["Educação", "Compras"],
+  },
+  {
+    name: "Livraria",
+    phrases: [["livraria"]],
+    categoryNames: ["Livraria"],
+    parentCategoryNames: ["Educação", "Lazer"],
+  },
+  {
+    name: "Floricultura",
+    phrases: [["floricultura"]],
+    categoryNames: ["Floricultura"],
+    parentCategoryNames: ["Presentes", "Compras"],
+  },
+  {
+    name: "Hotel",
+    phrases: [["hotel"], ["pousada"]],
+    categoryNames: ["Hotel", "Hospedagem"],
+    parentCategoryNames: ["Viagem"],
+  },
+  // Broader explicit establishment/service types. Every entry still needs
+  // the type word itself in the description; nothing is inferred from a
+  // proper name, a brand or a generic word like "loja".
+  {
+    name: "Mercearia",
+    phrases: [["mercearia"], ["hortifruti"], ["sacolao"], ["feira", "livre"]],
+    categoryNames: ["Mercearia", "Mercado"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Peixaria",
+    phrases: [["peixaria"]],
+    categoryNames: ["Peixaria", "Mercado"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Hamburgueria",
+    phrases: [["hamburgueria"]],
+    categoryNames: ["Hamburgueria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Pastelaria",
+    phrases: [["pastelaria"], ["esfiharia"]],
+    categoryNames: ["Pastelaria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Doceria",
+    phrases: [["doceria"], ["bomboniere"]],
+    categoryNames: ["Doceria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Bar",
+    phrases: [["bar"], ["boteco"], ["cervejaria"], ["adega"]],
+    categoryNames: ["Bar", "Restaurantes"],
+    parentCategoryNames: ["Lazer", "Alimentação"],
+  },
+  {
+    name: "Clínica",
+    phrases: [["clinica"], ["hospital"], ["laboratorio"], ["fisioterapia"]],
+    categoryNames: ["Clínica"],
+    parentCategoryNames: ["Saúde"],
+  },
+  {
+    name: "Dentista",
+    phrases: [["dentista"], ["odontologia"], ["odontologica"], ["odontologico"]],
+    categoryNames: ["Dentista"],
+    parentCategoryNames: ["Saúde"],
+  },
+  {
+    name: "Veterinário",
+    phrases: [["veterinaria"], ["veterinario"]],
+    categoryNames: ["Veterinário"],
+    parentCategoryNames: ["Pets", "Saúde"],
+  },
+  {
+    name: "Ótica",
+    phrases: [["otica"]],
+    categoryNames: ["Ótica"],
+    parentCategoryNames: ["Saúde", "Compras"],
+  },
+  {
+    name: "Plano de saúde",
+    phrases: [["plano", "de", "saude"]],
+    categoryNames: ["Plano de saúde"],
+    parentCategoryNames: ["Saúde"],
+  },
+  {
+    name: "Autopeças",
+    phrases: [["autopeca"], ["autopecas"], ["motopeca"], ["motopecas"]],
+    categoryNames: ["Autopeças"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Lava car",
+    phrases: [
+      ["lava", "car"],
+      ["lavagem", "automotiva"],
+      ["estetica", "automotiva"],
+    ],
+    categoryNames: ["Lava car"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Concessionária",
+    phrases: [["concessionaria"]],
+    categoryNames: ["Concessionária"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Locadora",
+    phrases: [
+      ["locadora", "de", "veiculo"],
+      ["locadora", "de", "carro"],
+      ["aluguel", "de", "carro"],
+    ],
+    categoryNames: ["Locadora"],
+    parentCategoryNames: ["Transporte", "Viagem"],
+  },
+  {
+    name: "Bicicletaria",
+    phrases: [["bicicletaria"]],
+    categoryNames: ["Bicicletaria"],
+    parentCategoryNames: ["Transporte", "Lazer"],
+  },
+  {
+    name: "Imobiliária",
+    phrases: [["imobiliaria"]],
+    categoryNames: ["Imobiliária", "Aluguel"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Condomínio",
+    phrases: [["condominio"]],
+    categoryNames: ["Condomínio"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Materiais de construção",
+    phrases: [
+      ["materiais", "de", "construcao"],
+      ["material", "de", "construcao"],
+      ["ferragem"],
+      ["ferragens"],
+    ],
+    categoryNames: ["Materiais de construção"],
+    parentCategoryNames: ["Moradia", "Compras"],
+  },
+  {
+    name: "Vidraçaria",
+    phrases: [["vidracaria"], ["marcenaria"], ["serralheria"]],
+    categoryNames: ["Vidraçaria"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Vestuário",
+    phrases: [["vestuario"], ["calcado"], ["sapataria"], ["confeccao"], ["confeccoes"]],
+    categoryNames: ["Vestuário"],
+    parentCategoryNames: ["Compras"],
+  },
+  {
+    name: "Joalheria",
+    phrases: [["joalheria"], ["relojoaria"]],
+    categoryNames: ["Joalheria"],
+    parentCategoryNames: ["Compras", "Presentes"],
+  },
+  {
+    name: "Perfumaria",
+    phrases: [["perfumaria"], ["cosmetico"], ["cosmeticos"]],
+    categoryNames: ["Perfumaria"],
+    parentCategoryNames: ["Compras", "Saúde"],
+  },
+  {
+    name: "Brinquedos",
+    phrases: [["brinquedo"], ["brinquedos"]],
+    categoryNames: ["Brinquedos"],
+    parentCategoryNames: ["Compras", "Presentes"],
+  },
+  {
+    name: "Informática",
+    phrases: [["informatica"], ["eletronico"], ["eletronicos"], ["celular"], ["celulares"]],
+    categoryNames: ["Informática"],
+    parentCategoryNames: ["Compras"],
+  },
+  {
+    name: "Móveis",
+    phrases: [["movel"], ["moveleira"], ["eletrodomestico"], ["eletrodomesticos"]],
+    categoryNames: ["Móveis"],
+    parentCategoryNames: ["Moradia", "Compras"],
+  },
+  {
+    name: "Escola",
+    phrases: [["escola"], ["colegio"]],
+    categoryNames: ["Escola"],
+    parentCategoryNames: ["Educação"],
+  },
+  {
+    name: "Faculdade",
+    phrases: [["faculdade"], ["universidade"]],
+    categoryNames: ["Faculdade"],
+    parentCategoryNames: ["Educação"],
+  },
+  {
+    name: "Idiomas",
+    phrases: [["idioma"], ["idiomas"]],
+    categoryNames: ["Idiomas"],
+    parentCategoryNames: ["Educação"],
+  },
+  {
+    name: "Pilates",
+    phrases: [["pilates"], ["yoga"]],
+    categoryNames: ["Pilates"],
+    parentCategoryNames: ["Saúde", "Lazer"],
+  },
+  {
+    name: "Cinema",
+    phrases: [["cinema"], ["teatro"]],
+    categoryNames: ["Cinema"],
+    parentCategoryNames: ["Lazer"],
+  },
+  {
+    name: "Viagem",
+    phrases: [
+      ["agencia", "de", "viagem"],
+      ["agencia", "de", "viagens"],
+      ["turismo"],
+      ["passagem", "aerea"],
+      ["passagens", "aereas"],
+    ],
+    categoryNames: ["Viagem"],
+    parentCategoryNames: ["Lazer"],
+  },
+  {
+    name: "Salão de beleza",
+    phrases: [["salao", "de", "beleza"], ["manicure"], ["estetica"], ["spa"]],
+    categoryNames: ["Salão de beleza", "Beleza"],
+    parentCategoryNames: ["Saúde", "Lazer"],
+  },
+  {
+    name: "Gráfica",
+    phrases: [["grafica"], ["copiadora"]],
+    categoryNames: ["Gráfica"],
+    parentCategoryNames: ["Compras", "Educação"],
+  },
+  {
+    name: "Chaveiro",
+    phrases: [["chaveiro"]],
+    categoryNames: ["Chaveiro"],
+    parentCategoryNames: ["Moradia", "Transporte"],
+  },
+  {
+    name: "Cartório",
+    phrases: [["cartorio"]],
+    categoryNames: ["Cartório"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Advocacia",
+    phrases: [["advocacia"], ["advogado"], ["advogados"]],
+    categoryNames: ["Advocacia"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Contabilidade",
+    phrases: [["contabilidade"], ["contador"]],
+    categoryNames: ["Contabilidade"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Seguro",
+    phrases: [["seguradora"], ["seguro"]],
+    categoryNames: ["Seguro"],
+    parentCategoryNames: ["Transporte", "Moradia", "Saúde"],
+  },
+  {
+    name: "Funerária",
+    phrases: [["funeraria"]],
+    categoryNames: ["Funerária"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Atacado",
+    phrases: [["atacado"], ["atacadista"], ["distribuidora"]],
+    categoryNames: ["Atacado", "Mercado"],
+    parentCategoryNames: ["Alimentação", "Compras"],
+  },
+  {
+    name: "Shopping",
+    phrases: [["shopping"]],
+    categoryNames: ["Shopping"],
+    parentCategoryNames: ["Compras", "Lazer"],
+  },
+  {
+    name: "Armarinho",
+    phrases: [["armarinho"], ["tecido"], ["tecidos"]],
+    categoryNames: ["Armarinho"],
+    parentCategoryNames: ["Compras"],
+  },
+  {
+    name: "Colchões",
+    phrases: [["colchao"], ["colchoes"]],
+    categoryNames: ["Colchões", "Móveis"],
+    parentCategoryNames: ["Moradia", "Compras"],
+  },
+  {
+    name: "Tabacaria",
+    phrases: [["tabacaria"], ["charutaria"]],
+    categoryNames: ["Tabacaria"],
+    parentCategoryNames: ["Compras", "Lazer"],
+  },
+  {
+    name: "Brechó",
+    phrases: [["brecho"], ["antiquario"]],
+    categoryNames: ["Brechó"],
+    parentCategoryNames: ["Compras", "Vestuário"],
+  },
+  {
+    name: "Agropecuária",
+    phrases: [["agropecuaria"], ["casa", "de", "racao"], ["viveiro"]],
+    categoryNames: ["Agropecuária"],
+    parentCategoryNames: ["Pets", "Compras"],
+  },
+  {
+    name: "Consultório",
+    phrases: [
+      ["consultorio"],
+      ["psicologia"],
+      ["nutricionista"],
+      ["fonoaudiologia"],
+      ["ortopedia"],
+      ["cardiologia"],
+      ["dermatologia"],
+      ["pediatria"],
+      ["ginecologia"],
+    ],
+    categoryNames: ["Consultório", "Clínica"],
+    parentCategoryNames: ["Saúde"],
+  },
+  {
+    name: "Massagem",
+    phrases: [["massagem"], ["depilacao"], ["bronzeamento"]],
+    categoryNames: ["Massagem", "Beleza"],
+    parentCategoryNames: ["Saúde", "Lazer"],
+  },
+  {
+    name: "Transportadora",
+    phrases: [["transportadora"], ["frete"], ["guincho"], ["mudanca"], ["mudancas"]],
+    categoryNames: ["Transportadora"],
+    parentCategoryNames: ["Transporte"],
+  },
+  {
+    name: "Autoescola",
+    phrases: [["autoescola"], ["despachante"], ["vistoria"]],
+    categoryNames: ["Autoescola"],
+    parentCategoryNames: ["Transporte", "Educação"],
+  },
+  {
+    name: "Dedetizadora",
+    phrases: [["dedetizadora"], ["dedetizacao"]],
+    categoryNames: ["Dedetizadora"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Jardinagem",
+    phrases: [["jardinagem"], ["jardineiro"], ["piscineiro"]],
+    categoryNames: ["Jardinagem"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Segurança",
+    phrases: [["monitoramento"], ["alarme"]],
+    categoryNames: ["Segurança"],
+    parentCategoryNames: ["Moradia"],
+  },
+  {
+    name: "Creche",
+    phrases: [["creche"], ["bercario"]],
+    categoryNames: ["Creche", "Escola"],
+    parentCategoryNames: ["Educação"],
+  },
+  {
+    name: "Curso",
+    phrases: [
+      ["reforco", "escolar"],
+      ["preparatorio"],
+      ["vestibular"],
+      ["escola", "de", "musica"],
+      ["escola", "de", "danca"],
+      ["artes", "marciais"],
+    ],
+    categoryNames: ["Curso"],
+    parentCategoryNames: ["Educação"],
+  },
+  {
+    name: "Boliche",
+    phrases: [
+      ["boliche"],
+      ["kart"],
+      ["parque", "aquatico"],
+      ["bilheteria"],
+      ["ingresso"],
+      ["ingressos"],
+    ],
+    categoryNames: ["Boliche"],
+    parentCategoryNames: ["Lazer"],
+  },
+  {
+    name: "Assinatura",
+    phrases: [["assinatura"], ["assinaturas"], ["streaming"]],
+    categoryNames: ["Assinaturas"],
+    parentCategoryNames: ["Lazer"],
+  },
+  {
+    name: "Consórcio",
+    phrases: [["consorcio"], ["previdencia"], ["corretora"], ["cambio"], ["loterica"]],
+    categoryNames: ["Consórcio"],
+    parentCategoryNames: ["Moradia", "Transporte"],
+  },
+  {
+    name: "Rotisseria",
+    phrases: [
+      ["rotisseria"],
+      ["marmitaria"],
+      ["marmita"],
+      ["tapiocaria"],
+      ["creperia"],
+      ["temakeria"],
+      ["acaiteria"],
+      ["sucaria"],
+    ],
+    categoryNames: ["Rotisseria", "Restaurantes"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Delivery",
+    phrases: [["delivery"]],
+    categoryNames: ["Delivery"],
+    parentCategoryNames: ["Alimentação"],
+  },
+  {
+    name: "Choperia",
+    phrases: [["choperia"], ["pub"], ["vinoteca"]],
+    categoryNames: ["Choperia", "Bar"],
+    parentCategoryNames: ["Lazer", "Alimentação"],
+  },
+];
+
+function suggestionTokens(description: string) {
+  return normalize(description)
+    .replace(documentSuffixPattern, " ")
+    .split(/[^a-z]+/)
+    .filter(Boolean)
+    .map((token) => {
+      // Portuguese plurals the type words actually use: materiais->material,
+      // móveis->movel, confecções->confeccao, viagens->viagem,
+      // celulares->celular, supermercados->supermercado.
+      if (token.endsWith("oes")) return `${token.slice(0, -3)}ao`;
+      if (token.endsWith("ens")) return `${token.slice(0, -3)}em`;
+      if (/(?:ais|eis|ois)$/.test(token)) return `${token.slice(0, -2)}l`;
+      if (token.endsWith("ares")) return token.slice(0, -2);
+      return token.length >= 5 && token.endsWith("s") && !token.endsWith("ss")
+        ? token.slice(0, -1)
+        : token;
+    });
+}
+
+/**
+ * Category names that never suggest themselves: system/other buckets and
+ * words so generic they appear in operation wording, not in a store type.
+ */
+// Compared after singularization, hence "outra despesa" for the category
+// named "Outras despesas".
+const nonSuggestingCategoryNames = new Set([
+  "outra despesa",
+  "outra receita",
+  "outro",
+  "transferencia interna",
+  "pagamento",
+  "ajuste de saldo",
+  "ajuste de fatura",
+  "repasse",
+  "compra",
+]);
+
+/**
+ * Suggested lançamento name from an explicit establishment/service type, or
+ * from an existing category/subcategory name appearing clearly in the
+ * description ("ALMOCO EXEMPLO" suggests the Almoço subcategory). The
+ * earliest explicit wording wins; at the same spot the longer, more
+ * specific phrase wins, so a subcategory beats its parent.
+ */
+export function suggestBankEntryName(
+  description: string,
+  existingCategoryNames: readonly string[] = [],
+): BankEntryNameSuggestion | null {
+  const tokens = suggestionTokens(description);
+  let best: { suggestion: BankEntryNameSuggestion; index: number; length: number } | null = null;
+  const categorySuggestions: Array<BankEntryNameSuggestion & { phrases: string[][] }> = [];
+  for (const categoryName of existingCategoryNames) {
+    const phrase = suggestionTokens(categoryName);
+    if (!phrase.length || phrase.every((token) => token.length < 3)) continue;
+    if (nonSuggestingCategoryNames.has(phrase.join(" "))) continue;
+    if (phrase.every((token) => genericDescriptionTokens.has(token))) continue;
+    categorySuggestions.push({
+      name: categoryName.trim(),
+      phrases: [phrase],
+      categoryNames: [categoryName.trim()],
+      parentCategoryNames: [],
+    });
+  }
+  for (const { phrases, ...suggestion } of [...bankEntryNameSuggestions, ...categorySuggestions]) {
+    for (const phrase of phrases) {
+      for (let index = 0; index + phrase.length <= tokens.length; index += 1) {
+        if (!phrase.every((token, offset) => tokens[index + offset] === token)) continue;
+        // "Mercado Livre" is a marketplace, not a grocery market.
+        if (suggestion.name === "Mercado" && tokens[index + phrase.length] === "livre") continue;
+        if (!best || index < best.index || (index === best.index && phrase.length > best.length)) {
+          best = { suggestion, index, length: phrase.length };
+        }
+      }
+    }
+  }
+  return best?.suggestion ?? null;
+}
+
 export type BankCardExpenseHistoryItem = {
   id: string;
   /** Provider card account identity; history never crosses cards/people. */

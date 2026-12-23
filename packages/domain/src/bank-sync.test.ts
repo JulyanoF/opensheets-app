@@ -10,6 +10,7 @@ import {
   recurringCardSubscriptionIds,
   sameBankDescription,
   selectBankSyncAccountId,
+  suggestBankEntryName,
 } from "./bank-sync";
 
 const candidate = (
@@ -822,5 +823,154 @@ describe("recurringCardSubscriptionIds", () => {
       expense("d", "COMPRA CARTAO", 29.9, "2026-02"),
     ]);
     assert.equal(ids.size, 0);
+  });
+});
+
+describe("suggestBankEntryName", () => {
+  it("suggests the self-explanatory establishment type", () => {
+    const cases: Array<[string, string]> = [
+      ["COMPRA CARTAO - PANIFICADORA EXEMPLO - DOCTO: 000001", "Padaria"],
+      ["Pix enviado - Padaria Exemplo", "Padaria"],
+      ["COMPRA DEBITO CONFEITARIA EXEMPLO", "Padaria"],
+      ["COMPRA CARTAO SUPERMERCADO EXEMPLO", "Mercado"],
+      ["COMPRA CARTAO MERCADO EXEMPLO", "Mercado"],
+      ["COMPRA CARTAO FARMACIA EXEMPLO", "Farmácia"],
+      ["COMPRA CARTAO DROGARIA EXEMPLO", "Farmácia"],
+      ["COMPRA CARTAO POSTO DE COMBUSTIVEIS EXEMPLO", "Posto"],
+      ["COMPRA CARTAO AUTOPOSTO EXEMPLO", "Posto"],
+      ["COMPRA CARTAO RESTAURANTE EXEMPLO", "Restaurante"],
+      ["COMPRA CARTAO LANCHONETE EXEMPLO", "Lanchonete"],
+      ["COMPRA CARTAO PIZZARIA EXEMPLO", "Pizzaria"],
+      ["COMPRA CARTAO ACOUGUE EXEMPLO", "Açougue"],
+      ["COMPRA CARTAO PET SHOP EXEMPLO", "Pet shop"],
+      ["DEBITO ACADEMIA EXEMPLO", "Academia"],
+      ["COMPRA CARTAO ESTACIONAMENTO EXEMPLO", "Estacionamento"],
+      ["DEBITO PEDAGIO EXEMPLO", "Pedágio"],
+    ];
+    for (const [description, name] of cases) {
+      assert.equal(suggestBankEntryName(description)?.name, name, description);
+    }
+    assert.deepEqual(suggestBankEntryName("PANIFICADORA EXEMPLO")?.parentCategoryNames, [
+      "Alimentação",
+    ]);
+  });
+
+  it("never invents from a proper name or an ambiguous word", () => {
+    for (const description of [
+      "COMPRA CARTAO - LOJA EXEMPLO",
+      "Pix enviado - Maria Exemplo",
+      "COMPRA CARTAO MERCADO LIVRE",
+      "COMPRA CARTAO POSTO DE SAUDE EXEMPLO",
+      "COMPRA CARTAO POSTO EXEMPLO",
+      "PAGAMENTO FATURA CARTAO",
+      "COMPRA CARTAO LOJA EXEMPLO",
+      "COMPRA CARTAO BARRA EXEMPLO",
+      "Pix enviado - Exemplo Servicos",
+    ]) {
+      assert.equal(suggestBankEntryName(description), null, description);
+    }
+  });
+
+  it("covers explicit establishment and service types beyond the first examples", () => {
+    const cases: Array<[string, string]> = [
+      ["COMPRA CARTAO MERCEARIA EXEMPLO", "Mercearia"],
+      ["COMPRA CARTAO HORTIFRUTI EXEMPLO", "Mercearia"],
+      ["COMPRA CARTAO HAMBURGUERIA EXEMPLO", "Hamburgueria"],
+      ["COMPRA CARTAO CLINICA EXEMPLO", "Clínica"],
+      ["COMPRA CARTAO DENTISTA EXEMPLO", "Dentista"],
+      ["COMPRA CARTAO VETERINARIA EXEMPLO", "Veterinário"],
+      ["COMPRA CARTAO OTICA EXEMPLO", "Ótica"],
+      ["DEBITO PLANO DE SAUDE EXEMPLO", "Plano de saúde"],
+      ["COMPRA CARTAO AUTOPECAS EXEMPLO", "Autopeças"],
+      ["COMPRA CARTAO LAVA CAR EXEMPLO", "Lava car"],
+      ["DEBITO IMOBILIARIA EXEMPLO", "Imobiliária"],
+      ["BOLETO CONDOMINIO EXEMPLO", "Condomínio"],
+      ["COMPRA CARTAO MATERIAIS DE CONSTRUCAO EXEMPLO", "Materiais de construção"],
+      ["COMPRA CARTAO VESTUARIO EXEMPLO", "Vestuário"],
+      ["COMPRA CARTAO PERFUMARIA EXEMPLO", "Perfumaria"],
+      ["COMPRA CARTAO INFORMATICA EXEMPLO", "Informática"],
+      ["COMPRA CARTAO MOVEIS EXEMPLO", "Móveis"],
+      ["BOLETO ESCOLA EXEMPLO", "Escola"],
+      ["BOLETO FACULDADE EXEMPLO", "Faculdade"],
+      ["COMPRA CARTAO CINEMA EXEMPLO", "Cinema"],
+      ["COMPRA CARTAO AGENCIA DE VIAGENS EXEMPLO", "Viagem"],
+      ["COMPRA CARTAO SALAO DE BELEZA EXEMPLO", "Salão de beleza"],
+      ["COMPRA CARTAO GRAFICA EXEMPLO", "Gráfica"],
+      ["DEBITO SEGURO EXEMPLO", "Seguro"],
+      ["COMPRA CARTAO BAR EXEMPLO", "Bar"],
+    ];
+    for (const [description, name] of cases) {
+      assert.equal(suggestBankEntryName(description)?.name, name, description);
+    }
+  });
+
+  it("covers a broad battery of commerce and service types", () => {
+    const cases: Array<[string, string]> = [
+      ["COMPRA CARTAO ATACADO EXEMPLO", "Atacado"],
+      ["COMPRA CARTAO SHOPPING EXEMPLO", "Shopping"],
+      ["COMPRA CARTAO ARMARINHO EXEMPLO", "Armarinho"],
+      ["COMPRA CARTAO COLCHOES EXEMPLO", "Colchões"],
+      ["COMPRA CARTAO TABACARIA EXEMPLO", "Tabacaria"],
+      ["COMPRA CARTAO BRECHO EXEMPLO", "Brechó"],
+      ["COMPRA CARTAO AGROPECUARIA EXEMPLO", "Agropecuária"],
+      ["COMPRA CARTAO CONSULTORIO EXEMPLO", "Consultório"],
+      ["COMPRA CARTAO PSICOLOGIA EXEMPLO", "Consultório"],
+      ["COMPRA CARTAO MASSAGEM EXEMPLO", "Massagem"],
+      ["DEBITO TRANSPORTADORA EXEMPLO", "Transportadora"],
+      ["DEBITO AUTOESCOLA EXEMPLO", "Autoescola"],
+      ["DEBITO DEDETIZADORA EXEMPLO", "Dedetizadora"],
+      ["DEBITO JARDINAGEM EXEMPLO", "Jardinagem"],
+      ["DEBITO MONITORAMENTO EXEMPLO", "Segurança"],
+      ["BOLETO CRECHE EXEMPLO", "Creche"],
+      ["BOLETO REFORCO ESCOLAR EXEMPLO", "Curso"],
+      ["COMPRA CARTAO BOLICHE EXEMPLO", "Boliche"],
+      ["DEBITO ASSINATURA EXEMPLO", "Assinatura"],
+      ["DEBITO CONSORCIO EXEMPLO", "Consórcio"],
+      ["COMPRA CARTAO ROTISSERIA EXEMPLO", "Rotisseria"],
+      ["COMPRA CARTAO DELIVERY EXEMPLO", "Delivery"],
+      ["COMPRA CARTAO CHOPERIA EXEMPLO", "Choperia"],
+      ["COMPRA CARTAO PEIXARIA EXEMPLO", "Peixaria"],
+      ["COMPRA CARTAO SORVETERIA EXEMPLO", "Sorveteria"],
+      ["COMPRA CARTAO CAFETERIA EXEMPLO", "Cafeteria"],
+      ["COMPRA CARTAO CHURRASCARIA EXEMPLO", "Churrascaria"],
+      ["COMPRA CARTAO BARBEARIA EXEMPLO", "Barbearia"],
+      ["COMPRA CARTAO LAVANDERIA EXEMPLO", "Lavanderia"],
+      ["COMPRA CARTAO OFICINA EXEMPLO", "Oficina"],
+      ["COMPRA CARTAO PAPELARIA EXEMPLO", "Papelaria"],
+      ["COMPRA CARTAO LIVRARIA EXEMPLO", "Livraria"],
+      ["COMPRA CARTAO FLORICULTURA EXEMPLO", "Floricultura"],
+      ["COMPRA CARTAO HOTEL EXEMPLO", "Hotel"],
+      ["COMPRA CARTAO JOALHERIA EXEMPLO", "Joalheria"],
+      ["COMPRA CARTAO BRINQUEDOS EXEMPLO", "Brinquedos"],
+      ["COMPRA CARTAO CONCESSIONARIA EXEMPLO", "Concessionária"],
+      ["COMPRA CARTAO BICICLETARIA EXEMPLO", "Bicicletaria"],
+      ["COMPRA CARTAO VIDRACARIA EXEMPLO", "Vidraçaria"],
+      ["COMPRA CARTAO CHAVEIRO EXEMPLO", "Chaveiro"],
+      ["DEBITO CARTORIO EXEMPLO", "Cartório"],
+      ["DEBITO ADVOCACIA EXEMPLO", "Advocacia"],
+      ["DEBITO CONTABILIDADE EXEMPLO", "Contabilidade"],
+    ];
+    for (const [description, name] of cases) {
+      assert.equal(suggestBankEntryName(description)?.name, name, description);
+    }
+  });
+
+  it("existing category and subcategory names suggest themselves", () => {
+    const categories = ["Alimentação", "Almoço", "Energia e água", "Outras despesas", "Compras"];
+    assert.equal(suggestBankEntryName("COMPRA CARTAO ALMOCO EXEMPLO", categories)?.name, "Almoço");
+    assert.equal(
+      suggestBankEntryName("DEBITO ENERGIA E AGUA EXEMPLO", categories)?.name,
+      "Energia e água",
+    );
+    // System/other buckets and generic operation words never suggest.
+    assert.equal(suggestBankEntryName("COMPRA CARTAO OUTRAS DESPESAS", categories), null);
+    assert.equal(suggestBankEntryName("COMPRA CARTAO COMPRAS EXEMPLO", categories), null);
+    // Without the category registered, the same wording suggests nothing.
+    assert.equal(suggestBankEntryName("COMPRA CARTAO ALMOCO EXEMPLO"), null);
+  });
+
+  it("the first explicit type word wins", () => {
+    assert.equal(suggestBankEntryName("COMPRA CARTAO MERCADO E PADARIA EXEMPLO")?.name, "Mercado");
+    assert.equal(suggestBankEntryName("COMPRA CARTAO PADARIA E MERCADO EXEMPLO")?.name, "Padaria");
   });
 });

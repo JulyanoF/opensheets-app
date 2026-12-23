@@ -189,8 +189,32 @@ export function otherCategoryNameForType(type: CategoryType) {
  */
 export function selectBankEntryCategory<
   T extends { name: string; type: CategoryType; isSystem: boolean; parentId?: string | null },
->(categories: readonly T[], type: CategoryType): T | null {
+>(
+  categories: readonly T[],
+  type: CategoryType,
+  preferred?: { categoryNames?: readonly string[]; parentCategoryNames?: readonly string[] },
+): T | null {
   const usable = categories.filter((category) => category.type === type && !category.isSystem);
+  const normalizedName = (name: string) =>
+    name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLocaleLowerCase("pt-BR");
+  // A suggested establishment name ("Padaria") lands in the compatible
+  // category the account already has: the specific subcategory/category
+  // first, then its parent ("Alimentação"), never a category invented here.
+  for (const name of preferred?.categoryNames ?? []) {
+    const match = usable.find((category) => normalizedName(category.name) === normalizedName(name));
+    if (match) return match;
+  }
+  for (const name of preferred?.parentCategoryNames ?? []) {
+    const match =
+      usable.find(
+        (category) => !category.parentId && normalizedName(category.name) === normalizedName(name),
+      ) ?? usable.find((category) => normalizedName(category.name) === normalizedName(name));
+    if (match) return match;
+  }
   const otherName = otherCategoryNameForType(type).toLowerCase();
   return (
     usable.find(

@@ -21,6 +21,7 @@ import {
   type OwnTransfersVisibility,
   recurringCardSubscriptionIds,
   sameBankDescription,
+  suggestBankEntryName,
 } from "@openmonetis/domain/bank-sync";
 import type {
   BankCardBill,
@@ -243,6 +244,9 @@ type Candidate = BankSyncCandidate & {
   customName?: boolean;
   /** Description exactly as it came in the statement, for the created lançamento note. */
   statementDescription?: string;
+  /** Compatible existing categories for a suggested establishment name. */
+  categoryNames?: string[];
+  parentCategoryNames?: string[];
   /** Account/card/institution names identifying a card bill entry. */
   identityNames?: string[];
   personId?: string | null;
@@ -261,6 +265,8 @@ export type BankSyncTransactions = {
   /** Names of the account owners (people), to spot own-account transfers. */
   listOwnerNames?(userId: string): Promise<string[]>;
   listOwners?(userId: string): Promise<Array<{ id: string; name: string }>>;
+  /** Existing expense category/subcategory names, for name suggestions. */
+  listCategoryNames?(userId: string): Promise<string[]>;
 };
 
 const pluggyBaseUrl = "https://api.pluggy.ai";
@@ -1433,6 +1439,7 @@ export function createBankSyncService(
                   recurringRuleId: null,
                   customName: true,
                   statementDescription: match.description,
+                  ...categoryHintsForNamed(match.description, learned),
                   personId: match.personId,
                 },
                 date,
@@ -1469,6 +1476,12 @@ export function createBankSyncService(
         .slice(0, 10);
     }
     const pending = displayPending();
+    // Existing category/subcategory names appearing in a description also
+    // suggest themselves on the card; read once, only when a debit pending
+    // could carry a suggestion, and never break the screen for it.
+    const categoryNames = pending.some((match) => match.direction !== "credit")
+      ? await (transactions.listCategoryNames?.(userId) ?? Promise.resolve([])).catch(() => [])
+      : [];
     return {
       connected: connection !== null,
       itemCount: connection?.itemIdsEncrypted.length ?? 0,
@@ -1480,7 +1493,7 @@ export function createBankSyncService(
       // confirmation list; the prompt count above is what surfaces them.
       pending: pending
         .filter((match) => ownTransfersVisibility !== null || !ownPendingIds.has(match.id))
-        .map((match) => present(match, ownPendingIds)),
+        .map((match) => present(match, ownPendingIds, categoryNames)),
       recent: recent.map((match) => present(match)),
       incomeSchedules: schedules.map((schedule) => presentSchedule(schedule, toDateString(now()))),
     };
@@ -1902,6 +1915,7 @@ export function createBankSyncService(
             recurringRuleId: null,
             customName: true,
             statementDescription: debit.description,
+            ...categoryHintsForNamed(debit.description, learned),
             personId,
           };
           try {
@@ -2113,6 +2127,7 @@ export function createBankSyncService(
               recurringRuleId: null,
               customName: true,
               statementDescription: match.description,
+              ...categoryHintsForNamed(match.description, targetName),
               personId: match.personId,
             },
             date,
@@ -2374,6 +2389,7 @@ export function createBankSyncService(
         recurringRuleId: null,
         customName: true,
         statementDescription: match.description,
+        ...categoryHintsForNamed(match.description, name),
         personId: match.personId,
       },
       date,
@@ -2650,6 +2666,26 @@ function identityTokens(value: string | null | undefined): string[] {
  *   never by a learned description, and it teaches nothing to the next
  *   credits.
  */
+/**
+ * Category hints when the registered name is the self-explanatory
+ * suggestion for this description ("Padaria" for a panificadora): the
+ * created lançamento lands in the compatible category the account already
+ * has instead of Outros. A different hand-typed name keeps Outros.
+ */
+function categoryHintsForNamed(description: string, name: string) {
+  const suggestion = suggestBankEntryName(description);
+  if (!suggestion || normalizeSearch(suggestion.name) !== normalizeSearch(name)) {
+    // A name that is itself an existing category/subcategory ("Almoço")
+    // lands there; selectBankEntryCategory falls back to Outros when no
+    // such category exists, so this never invents one.
+    return { categoryNames: [name] };
+  }
+  return {
+    categoryNames: suggestion.categoryNames,
+    parentCategoryNames: suggestion.parentCategoryNames,
+  };
+}
+
 function canLearnBankDescription(description: string, targetName?: string | null) {
   if (isPayrollCredit(description)) return false;
   if (targetName && isThirteenthCredit(targetName)) return false;
@@ -2795,7 +2831,11 @@ function matchData(
   };
 }
 
-function present(record: BankSyncMatchRecord, ownPendingIds?: ReadonlySet<string>): BankSyncMatch {
+function present(
+  record: BankSyncMatchRecord,
+  ownPendingIds?: ReadonlySet<string>,
+  categoryNames: readonly string[] = [],
+): BankSyncMatch {
   return {
     id: record.id,
     description: record.description,
@@ -2806,6 +2846,19 @@ function present(record: BankSyncMatchRecord, ownPendingIds?: ReadonlySet<string
     sourceBank: cleanInstitutionName(record.sourceBank),
     ownTransfer: isOwnTransferMatch(record) || (ownPendingIds?.has(record.id) ?? false),
     cardBillPayment: isCardBillPayment(record.description),
+    // Self-explanatory establishment type ("Padaria" for a panificadora),
+    // offered as a one-tap name on the pending card. Never for the neutral
+    // exceptions or payroll, and only on money out.
+    suggestedName:
+      record.status === "pending" &&
+      record.direction !== "credit" &&
+      !isOwnTransferMatch(record) &&
+      !(ownPendingIds?.has(record.id) ?? false) &&
+      !isCardBillPayment(record.description) &&
+      !isPayrollCredit(record.description) &&
+      !isThirteenthCredit(record.description)
+        ? (suggestBankEntryName(record.description, categoryNames)?.name ?? null)
+        : null,
     candidates: forMovementPerson(
       record.candidates.filter((candidate) => !isMarkerCandidate(candidate)) as BankSyncCandidate[],
       record.personId,

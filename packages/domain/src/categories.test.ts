@@ -72,3 +72,35 @@ test("bank entry category is null when the account has none of the type, so call
   assert.equal(selectBankEntryCategory(rows, "income"), null);
   assert.equal(selectBankEntryCategory(rows, "expense")?.id, "a");
 });
+
+test("bank entry category uses the compatible existing category for a suggested name", () => {
+  const rows = [
+    { id: "food", name: "Alimentação", type: "expense" as const, isSystem: false, parentId: null },
+    { id: "bakery", name: "Padaria", type: "expense" as const, isSystem: false, parentId: "food" },
+    {
+      id: "other",
+      name: "Outras despesas",
+      type: "expense" as const,
+      isSystem: false,
+      parentId: null,
+    },
+  ];
+  const preferred = { categoryNames: ["Padaria"], parentCategoryNames: ["Alimentação"] };
+  assert.equal(selectBankEntryCategory(rows, "expense", preferred)?.id, "bakery");
+  assert.equal(
+    selectBankEntryCategory(
+      rows.filter((row) => row.id !== "bakery"),
+      "expense",
+      preferred,
+    )?.id,
+    "food",
+  );
+  assert.equal(
+    selectBankEntryCategory(
+      rows.filter((row) => row.id === "other"),
+      "expense",
+      preferred,
+    )?.id,
+    "other",
+  );
+});

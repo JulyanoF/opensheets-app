@@ -451,8 +451,16 @@ async function resolveBankAccountId(
 // migrated account may have none (e.g. no income category), which used to
 // fail the confirmation with "Category not found". Create the default
 // "other" category on first use instead.
-async function resolveBankEntryCategoryId(userId: string, type: CategoryType) {
-  const existing = selectBankEntryCategory(await categoriesRepository.listByUser(userId), type);
+async function resolveBankEntryCategoryId(
+  userId: string,
+  type: CategoryType,
+  preferred?: { categoryNames?: string[]; parentCategoryNames?: string[] },
+) {
+  const existing = selectBankEntryCategory(
+    await categoriesRepository.listByUser(userId),
+    type,
+    preferred,
+  );
   if (existing) return existing.id;
   const baseName = otherCategoryNameForType(type);
   for (const name of [baseName, `${baseName} (banco)`]) {
@@ -555,6 +563,12 @@ const bankSyncRoute = createBankSyncRoute(
         const people = await peopleRepository.listByUser(userId);
         return people.map((person) => ({ id: person.id, name: person.name }));
       },
+      async listCategoryNames(userId) {
+        const categories = await categoriesRepository.listByUser(userId);
+        return categories
+          .filter((category) => category.type === "expense" && !category.isSystem)
+          .map((category) => category.name);
+      },
       async settle(userId, candidate, date, amount, sourceBank) {
         // Created entries carry the origin person id; resolve its name so
         // the account is the origin person's, not the other person's
@@ -575,14 +589,18 @@ const bankSyncRoute = createBankSyncRoute(
             : amount;
         if (candidate.customName) {
           // Entry created from this bank movement (registered name or
-          // "Nenhum desses" statement name): já baixado/recebido, category
-          // Outros of its type, origin account/person, exact statement
+          // "Nenhum desses" statement name): já baixado/recebido, the
+          // compatible category when a suggested name carries one (else
+          // Outros of its type), origin account/person, exact statement
           // description in the note.
           const personId =
             candidate.personId ?? (await peopleRepository.findAdminByUserId(userId))?.id;
           if (!personId) throw new Error("Person not found for named bank entry");
           const type = candidate.kind === "income" ? "income" : "expense";
-          const categoryId = await resolveBankEntryCategoryId(userId, type);
+          const categoryId = await resolveBankEntryCategoryId(userId, type, {
+            categoryNames: candidate.categoryNames,
+            parentCategoryNames: candidate.parentCategoryNames,
+          });
           const description = candidate.statementDescription ?? "";
           // Created já baixado with the real amount: createTransaction records
           // settledAmount itself, so settling again would throw

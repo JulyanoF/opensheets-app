@@ -7,6 +7,20 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Unreleased]
 
+### Adicionado
+
+- Pagamentos aguardando confirmação sugerem o nome autoexplicativo do
+  estabelecimento ou serviço quando o tipo aparece claramente na descrição
+  do extrato (por exemplo, uma panificadora sugere “Padaria” e um
+  supermercado sugere “Mercado”), incluindo nomes de categorias e
+  subcategorias existentes que apareçam na descrição. A sugestão é um botão
+  com o nome sugerido; tocar cria o lançamento já baixado com esse nome,
+  valor e data reais, conta e responsável da origem e a categoria
+  compatível já existente, aprende o estabelecimento e resolve pendentes
+  iguais sem atravessar pessoa. Nome próprio ambíguo não sugere nada, e
+  transferência entre contas próprias, pagamento de fatura e folha/13º
+  ficam fora.
+
 ### Corrigido
 
 - Cartões de pagamentos aguardando confirmação sem texto explicativo sobre
