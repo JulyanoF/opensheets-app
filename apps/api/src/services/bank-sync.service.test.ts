@@ -703,6 +703,96 @@ describe("bank sync service", () => {
     assert.ok(result.recent.every((match) => match.matchedName === "Mercado"));
   });
 
+  it("naming several different stores with the same name creates one entry each", async () => {
+    const pendingMatch = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+    ): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "debit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled, settledAmounts } = setup({
+      seedMatches: [
+        pendingMatch("store-a", "COMPRA CARTAO - MERCADO ALFA", "80.00", "2026-12-10"),
+        pendingMatch("store-b", "COMPRA CARTAO - SUPERMERCADO BETA", "120.00", "2026-12-15"),
+        pendingMatch("store-c", "PIX ENVIADO - ATACADAO GAMA", "200.00", "2026-12-20"),
+      ],
+    });
+    await service.confirmNamed("store-a", "Mercado", "user-1");
+    await service.confirmNamed("store-b", "Mercado", "user-1");
+    const result = await service.confirmNamed("store-c", "Mercado", "user-1");
+    assert.equal(result.pending.length, 0);
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 3);
+    assert.deepEqual(
+      settledAmounts.map((entry) => entry.amount).sort((a, b) => a - b),
+      [80, 120, 200],
+    );
+    assert.ok(result.recent.every((match) => match.matchedName === "Mercado"));
+  });
+
+  it("next occurrence auto-creates even when a settled same-named entry exists", async () => {
+    const { service, settled } = setup({
+      seedRules: [{ descriptionKey: "compra cartao loja exemplo docto", targetName: "Mercado" }],
+      seedMatches: [
+        {
+          id: "match-old-named",
+          userId: "user-1",
+          externalId: "named-0",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 111111",
+          amount: "45.00",
+          date: new Date("2026-12-05T12:00:00.000Z"),
+          status: "confirmed",
+          direction: "debit",
+          sourceBank: null,
+          candidates: [{ namedNew: true }],
+          matchedName: "Mercado",
+        },
+      ],
+      candidates: [
+        {
+          id: "mercado-anterior",
+          name: "Mercado",
+          amount: 45,
+          dueDate: "2026-12-05",
+          purchaseDate: "2026-12-05",
+          recordId: "mercado-anterior",
+          recurringRuleId: null,
+          kind: "expense" as const,
+          alreadySettled: true,
+          settledDate: "2026-12-05",
+          settledAmount: 45,
+        },
+      ],
+      debits: [
+        {
+          externalId: "named-3",
+          description: "COMPRA CARTAO - LOJA EXEMPLO - DOCTO: 222222",
+          amount: 60,
+          date: "2026-12-20",
+        },
+      ],
+    });
+    const result = await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    assert.equal(result.settled, 1);
+    assert.equal(result.pending, 0);
+    assert.ok(settled.some((id) => id.startsWith("named:")));
+    assert.ok(!settled.includes("mercado-anterior"));
+  });
+
   it("confirming twice is idempotent and never creates the named entry twice", async () => {
     const { service, settled } = setup({
       debits: [

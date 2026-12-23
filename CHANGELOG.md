@@ -9,6 +9,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Cadastrar vários lançamentos com o mesmo nome a partir de movimentações de
+  estabelecimentos diferentes: o lançamento criado já baixado pelo extrato agora
+  grava o valor real baixado, então a próxima movimentação com o mesmo nome
+  cadastrado cria um lançamento novo em vez de emendar o anterior (que ficava
+  mudando de valor e data). Lançamentos antigos criados pelo extrato também não
+  são mais oferecidos como candidatos para outra movimentação.
 - Cliente de consultas repete requisição com erro só uma vez, em vez do padrão
   de três: um endpoint falhando não dispara mais quatro requisições em cascata
   disputando a única conexão do pool por instância.

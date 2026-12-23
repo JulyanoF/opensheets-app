@@ -498,8 +498,16 @@ const bankSyncRoute = createBankSyncRoute(
                 // Unpaid, plus entries already settled without the real bank
                 // amount, plus settled card bills (a further partial/advance
                 // payment toward the same or next bill still links there).
+                // Entries created from a statement movement already carry
+                // the real amount (older ones just lack settledAmount):
+                // offering them again merges the next same-named movement
+                // into this entry instead of creating its own.
                 (item.isSettled === false ||
-                  (item.isSettled === true && item.settledAmount == null) ||
+                  (item.isSettled === true &&
+                    item.settledAmount == null &&
+                    !/como veio no extrato|criado pelo extrato|vinculad[ao] pelo extrato/i.test(
+                      item.note ?? "",
+                    )) ||
                   (item.isSettled === true &&
                     item.type === "expense" &&
                     (item.origin === "invoicePayment" || /fatura|cart/i.test(item.name)))) &&

@@ -1684,6 +1684,12 @@ export function createTransactionsService(
         currentInstallment: installment.currentInstallment,
         seriesId,
         isSettled: installment.isSettled,
+        // Born já baixado means the amount is the real one: recording it
+        // keeps the entry out of the "settled without real amount" pool
+        // that bank reconciliation amends on the next matching movement.
+        settledAmount: installment.isSettled
+          ? normalizeTransactionAmount(data.type, installment.amount).toFixed(2)
+          : null,
         frozenDueDate: installment.isSettled ? base.frozenDueDate : null,
       }));
       const splitShares = data.splitShares ?? [];
@@ -1753,6 +1759,13 @@ export function createTransactionsService(
           ...base,
           condition: "single",
           amount: signedAmount.toFixed(2),
+          // Born já baixado (e.g. named from a bank movement) means the
+          // amount is the real one. Without settledAmount the entry looks
+          // like a bill settled before the bank was connected, so the next
+          // movement with the same name amends this entry instead of
+          // creating its own — several markets named "Mercado" collapsed
+          // into one lançamento that kept changing value.
+          settledAmount: base.isSettled ? signedAmount.toFixed(2) : null,
           purchaseDate: toDate(data.purchaseDate),
           period: derivePeriod(data, context, data.purchaseDate),
           installmentCount: null,

@@ -1355,8 +1355,14 @@ export function createBankSyncService(
           !isCardBillPayment(debit.description) &&
           learned &&
           namedKeys.has(descriptionKey) &&
+          // Only a same-named lançamento still waiting (unpaid, or settled
+          // without the real amount) blocks auto-creation. One already
+          // baixado with its real amount is a previous occurrence — the
+          // next market with the same registered name is a new entry.
           !available.some(
-            (candidate) => normalizeSearch(candidate.name) === normalizeSearch(learned),
+            (candidate) =>
+              candidate.settledAmount == null &&
+              normalizeSearch(candidate.name) === normalizeSearch(learned),
           )
         ) {
           const named: Candidate = {

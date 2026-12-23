@@ -305,6 +305,20 @@ for (const [field, code] of [
   });
 }
 
+test("creating an already settled entry records the real settled amount", async () => {
+  const f = copyFixture();
+  const result = await f.service.createTransaction({
+    ...regularInput({ isSettled: true, settledDate: "2026-09-01" }),
+    userId,
+  });
+  // Without settledAmount the entry looks settled-without-real-amount and
+  // bank reconciliation amends it on the next same-named movement instead
+  // of creating a new entry.
+  assert.equal(f.writes[0][0][0].settledAmount, "-100.00");
+  assert.equal(result.settledAmount, 100);
+  assert.equal(result.isSettled, true);
+});
+
 function importFixture() {
   const f = copyFixture();
   const batches: Parameters<TransactionsServiceDependencies["insertImportedTransactions"]>[] = [];
