@@ -34,7 +34,6 @@ import type { TransactionRowProps } from "./transactions-table.types";
 export function TransactionRow({
   period,
   accountStatement,
-  adminPersonId,
   selectionMode,
   selected,
   selectable,
@@ -107,10 +106,9 @@ export function TransactionRow({
   const canDelete = isInvoiceAdjustment || canDeleteTransactionOrigin(transaction.origin);
   const isPaymentControlledByInvoice =
     transaction.paymentMethod === "credit_card" || transaction.isSettled === null;
-  const shouldShowPersonContext =
-    transaction.allocation !== null ||
-    transaction.isDivided ||
-    (adminPersonId !== null && transaction.personId !== adminPersonId);
+  // The responsible person is always shown: in a shared account, hiding
+  // the avatar for the admin made it impossible to tell whose entry it is.
+  const shouldShowPersonContext = true;
   const showPurchaseDate = transaction.paymentMethod !== "boleto" || accountStatement;
   const settlementLabel = getTransactionSettlementShortLabel(transaction);
   const settlementTooltip = isBalanceAdjustment

@@ -7,6 +7,53 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return (
+    (parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")
+  ).toUpperCase();
+}
+
+/**
+ * Compact responsible avatar(s) for list rows: image when the person has
+ * one, initials otherwise, full name in title/aria-label. No link, so it
+ * can sit inside the mobile card button.
+ */
+export function TransactionPeopleCompact({ transaction }: { transaction: TransactionOutput }) {
+  const people = transaction.allocation
+    ? [
+        {
+          personId: transaction.allocation.personId,
+          personName: transaction.allocation.personName,
+          personAvatarUrl: transaction.allocation.personAvatarUrl,
+        },
+      ]
+    : transaction.isDivided && transaction.splitShares.length
+      ? transaction.splitShares
+      : transaction.personName
+        ? [
+            {
+              personId: transaction.personId,
+              personName: transaction.personName,
+              personAvatarUrl: transaction.personAvatarUrl,
+            },
+          ]
+        : [];
+  if (!people.length) return null;
+  const label = `Responsável: ${people.map((person) => person.personName).join(", ")}`;
+  return (
+    <span aria-label={label} className="inline-flex shrink-0 -space-x-1.5" role="img" title={label}>
+      {people.slice(0, 3).map((person) => (
+        <Avatar className="size-5 bg-background ring-1 ring-border" key={person.personId} size="sm">
+          <AvatarImage alt="" src={person.personAvatarUrl ?? undefined} />
+          <AvatarFallback className="text-[9px]">{initials(person.personName)}</AvatarFallback>
+        </Avatar>
+      ))}
+    </span>
+  );
+}
+
 export function TransactionPeople({ transaction }: { transaction: TransactionOutput }) {
   if (transaction.allocation) {
     return (

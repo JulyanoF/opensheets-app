@@ -9,6 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- A listagem de lançamentos mostra o avatar do responsável em todos os
+  lançamentos, no celular e no computador (antes o celular não mostrava e
+  o computador escondia quando era a pessoa administradora). Sem foto,
+  aparecem as iniciais; lançamento dividido mostra os avatares empilhados.
 - Sugestões dos pagamentos aguardando confirmação mostram só lançamentos
   da pessoa dona da conta de onde veio a movimentação, e vínculo
   automático/propagação não atravessam de uma pessoa para outra. A busca

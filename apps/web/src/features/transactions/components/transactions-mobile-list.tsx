@@ -43,6 +43,7 @@ import { useSwipeToSettle } from "../useSwipeToSettle";
 import { useTransactionSelection } from "../useTransactionSelection";
 import { TransactionBulkActionDock } from "./transaction-bulk-action-dock";
 import { TransactionDueDate } from "./transaction-due-date";
+import { TransactionPeopleCompact } from "./transaction-people";
 import { TransferAvatar } from "./transaction-relation";
 import {
   TransactionsMobileActionsMenu,
@@ -343,6 +344,7 @@ function MobileTransactionRow({
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1">
               <span className="truncate font-medium text-sm">{transaction.name}</span>
+              <TransactionPeopleCompact transaction={transaction} />
               {transaction.currentInstallment && transaction.installmentCount ? (
                 <span className="shrink-0 text-muted-foreground text-2xs">
                   {transaction.currentInstallment}/{transaction.installmentCount}
