@@ -729,7 +729,9 @@ test("recurring income actions preserve history, deadlines and projections", {
     assert.equal((await occurrence("2026-06", "Agenda adiada")).purchaseDate, "2026-06-05");
     // Changing only the responsible person stays allowed on settled
     // occurrences in every scope, preserving the settlement; changing the
-    // amount together still requires undoing the settlement.
+    // amount together still requires undoing the settlement. The payloads
+    // mirror the edit form, which resends the settled occurrence's own
+    // due date and settlement account instead of the rule template's.
     const [secondPerson] = await db
       .insert(schema.people)
       .values({ userId: owner.id, name: "Second", role: "external" })
@@ -738,18 +740,23 @@ test("recurring income actions preserve history, deadlines and projections", {
       .insert(schema.categories)
       .values({ userId: owner.id, name: "Moradia", type: "expense" })
       .returning();
+    const [settlementAccount] = await db
+      .insert(schema.financialAccounts)
+      .values({ userId: owner.id, name: "Settlement", type: "checking" })
+      .returning();
     const rentBase = TransactionInputSchema.parse({
       type: "expense",
       condition: "recurring",
-      paymentMethod: "pix",
+      paymentMethod: "boleto",
       name: "Aluguel fictício",
       amount: 800,
       purchaseDate: "2026-01-15",
       personId: person.id,
       accountId: account.id,
       categoryId: housingCategory.id,
+      dueDate: "2026-01-20",
       recurrenceFrequency: "monthly",
-      recurrenceEndDate: "2026-06-15",
+      recurrenceEndDate: "2026-06-20",
       isSettled: false,
       tagIds: [],
     });
@@ -760,14 +767,25 @@ test("recurring income actions preserve history, deadlines and projections", {
       owner.id,
       true,
       "2026-02-14",
+      810,
+      settlementAccount.id,
     );
+    const februaryFormPayload = {
+      ...rentBase,
+      purchaseDate: "2026-02-15",
+      dueDate: "2026-02-20",
+      accountId: settlementAccount.id,
+      recurrenceEndDate: undefined,
+      tagIds: undefined,
+      budgetBucket: undefined,
+    };
     const rentFebruary = () => occurrence("2026-02", "Aluguel fictício");
     assert.equal((await rentFebruary()).isSettled, true);
     await assert.rejects(
       service.updateRecurringRule(
         ruleId(rent),
         owner.id,
-        { ...rentBase, purchaseDate: "2026-02-15", amount: 900 },
+        { ...februaryFormPayload, amount: 900 },
         { scope: "single", occurrenceDate: "2026-02-15" },
       ),
       { code: "SETTLEMENT_REQUIRES_UNDO" },
@@ -775,7 +793,7 @@ test("recurring income actions preserve history, deadlines and projections", {
     const rentSingle = await service.updateRecurringRule(
       ruleId(rent),
       owner.id,
-      { ...rentBase, purchaseDate: "2026-02-15", personId: secondPerson.id },
+      { ...februaryFormPayload, personId: secondPerson.id },
       { scope: "single", occurrenceDate: "2026-02-15" },
     );
     assert.equal(rentSingle.personId, secondPerson.id);
@@ -783,15 +801,18 @@ test("recurring income actions preserve history, deadlines and projections", {
     assert.equal(februaryAfter.personId, secondPerson.id);
     assert.equal(februaryAfter.isSettled, true);
     assert.equal(februaryAfter.settledDate, "2026-02-14");
-    assert.equal(Math.abs(februaryAfter.amount), 800);
+    assert.equal(februaryAfter.plannedAmount, 800);
+    assert.equal(februaryAfter.settledAmount, 810);
+    assert.equal(februaryAfter.accountId, settlementAccount.id);
+    assert.equal(februaryAfter.originalDueDate, "2026-02-20");
     assert.equal((await occurrence("2026-01", "Aluguel fictício")).personId, person.id);
     assert.equal((await occurrence("2026-03", "Aluguel fictício")).personId, person.id);
-    const marchRent = await occurrence("2026-03", "Aluguel fictício");
+    const februaryRent = await rentFebruary();
     await service.updateRecurringRule(
-      ruleId(marchRent),
+      ruleId(februaryRent),
       owner.id,
-      { ...rentBase, purchaseDate: "2026-03-15", personId: secondPerson.id },
-      { scope: "future", occurrenceDate: "2026-03-15" },
+      { ...februaryFormPayload, personId: secondPerson.id },
+      { scope: "future", occurrenceDate: "2026-02-15" },
     );
     assert.equal((await occurrence("2026-03", "Aluguel fictício")).personId, secondPerson.id);
     assert.equal((await occurrence("2026-06", "Aluguel fictício")).personId, secondPerson.id);
@@ -800,7 +821,14 @@ test("recurring income actions preserve history, deadlines and projections", {
     await service.updateRecurringRule(
       ruleId(januaryRent),
       owner.id,
-      { ...rentBase, purchaseDate: "2026-01-15", personId: secondPerson.id },
+      {
+        ...rentBase,
+        purchaseDate: "2026-01-15",
+        personId: secondPerson.id,
+        recurrenceEndDate: undefined,
+        tagIds: undefined,
+        budgetBucket: undefined,
+      },
       { scope: "series", occurrenceDate: "2026-01-15" },
     );
     assert.equal((await occurrence("2026-01", "Aluguel fictício")).personId, secondPerson.id);
@@ -808,6 +836,8 @@ test("recurring income actions preserve history, deadlines and projections", {
     assert.equal(februaryFinal.personId, secondPerson.id);
     assert.equal(februaryFinal.isSettled, true);
     assert.equal(februaryFinal.settledDate, "2026-02-14");
+    assert.equal(februaryFinal.settledAmount, 810);
+    assert.equal(februaryFinal.accountId, settlementAccount.id);
   } finally {
     await applicationPool?.end();
     if (originalExternalUrl === undefined) delete process.env.EXTERNAL_DATABASE_URL;

@@ -2611,24 +2611,32 @@ export function createTransactionsService(
             .map((split) => Math.abs(Number(split.plannedAmount ?? split.amount)).toFixed(2))
             .sort(),
         );
-    if (
-      current.settledDate &&
-      (splitAmountsChanged ||
-        (data.isSettled !== undefined && data.isSettled !== current.isSettled) ||
-        [
-          "amount",
-          "type",
-          "paymentMethod",
-          "purchaseDate",
-          "accountId",
-          "cardId",
-          "settledDate",
-          "boletoPaymentDate",
-          "dueDate",
-          "condition",
-          "invoicePeriod",
-        ].some((key) => key in data))
-    )
+    // The edit form resends every field, so presence alone is not a
+    // financial change: compare values semantically (planned amount,
+    // calendar dates) and only block what actually differs.
+    const sameDate = (value: string | null | undefined, currentDate: Date | null) =>
+      value === undefined || (value ?? null) === (currentDate ? toDateString(currentDate) : null);
+    const financialFieldsChanged =
+      splitAmountsChanged ||
+      (data.isSettled !== undefined && data.isSettled !== current.isSettled) ||
+      (data.amount !== undefined &&
+        Math.round(Math.abs(data.amount) * 100) !==
+          Math.round(Math.abs(Number(current.plannedAmount ?? current.amount)) * 100)) ||
+      (data.type !== undefined && data.type !== current.type) ||
+      (data.paymentMethod !== undefined && data.paymentMethod !== current.paymentMethod) ||
+      (data.condition !== undefined && data.condition !== current.condition) ||
+      !sameDate(data.purchaseDate, current.purchaseDate) ||
+      (data.accountId !== undefined && data.accountId !== current.accountId) ||
+      (data.cardId !== undefined && data.cardId !== current.cardId) ||
+      !sameDate(data.settledDate, current.settledDate) ||
+      !sameDate(data.boletoPaymentDate, current.boletoPaymentDate) ||
+      !sameDate(data.dueDate, current.dueDate) ||
+      (data.dueDateRuleExcluded !== undefined &&
+        data.dueDateRuleExcluded !== (current.dueDateRuleExcluded ?? false)) ||
+      (data.invoicePeriod !== undefined &&
+        (data.invoicePeriod ?? null) !==
+          (current.paymentMethod === "credit_card" ? current.period : null));
+    if (current.settledDate && financialFieldsChanged)
       throw badRequest(
         "Undo settlement before changing financial fields",
         "SETTLEMENT_REQUIRES_UNDO",
@@ -3306,6 +3314,33 @@ export function createTransactionsService(
         "RECURRING_SCHEDULE_SCOPE_UNSUPPORTED",
       );
     }
+    const [selectedOccurrence] = await listRecurringOccurrencesForUser(
+      [current.seriesId],
+      toDate(selectedDate),
+      toDate(selectedDate),
+      userId,
+    );
+    // The edit form resends the selected occurrence's effective values:
+    // its own due date (the template day shifted to that month), the
+    // account that settled it and its due-date exception. Those are not
+    // edits to the rule template, so preserve the template values instead
+    // of treating them as financial changes on a settled occurrence.
+    const effectiveDueDate = getRecurringDueDate(
+      current.dueDate ? toDateString(current.dueDate) : null,
+      selectedDate,
+    );
+    const preservedDueDate =
+      validated.dueDate && validated.dueDate === effectiveDueDate ? current.dueDate : base.dueDate;
+    const preservedAccountId =
+      selectedOccurrence?.accountId && base.accountId === selectedOccurrence.accountId
+        ? current.accountId
+        : base.accountId;
+    const preservedDueDateRuleExcluded =
+      selectedOccurrence &&
+      base.dueDateRuleExcluded ===
+        (selectedOccurrence.dueDateRuleExcluded ?? current.dueDateRuleExcluded ?? false)
+        ? (current.dueDateRuleExcluded ?? false)
+        : base.dueDateRuleExcluded;
     const nextAnchorDate = scheduleChanged ? validated.purchaseDate : currentAnchorDate;
     const nextStartDate = keepsCurrentSchedule ? currentStartDate : validated.purchaseDate;
     const previousDate = toDateString(new Date(toDate(selectedDate).getTime() - 86_400_000));
@@ -3333,7 +3368,7 @@ export function createTransactionsService(
           paymentMethod: validated.paymentMethod,
           name: validated.name.trim(),
           amount: normalizeTransactionAmount(validated.type, validated.amount).toFixed(2),
-          accountId: base.accountId,
+          accountId: preservedAccountId,
           cardId: base.cardId,
           categoryId: base.categoryId,
           tagIds: input.tagIds,
@@ -3347,8 +3382,8 @@ export function createTransactionsService(
             : {}),
           sourceAccountId: base.sourceAccountId,
           destinationAccountId: base.destinationAccountId,
-          dueDate: base.dueDate,
-          dueDateRuleExcluded: base.dueDateRuleExcluded,
+          dueDate: preservedDueDate,
+          dueDateRuleExcluded: preservedDueDateRuleExcluded,
           note: base.note,
           ...(query.scope !== "series" ? { isSettled: base.isSettled } : {}),
           ...(versions.length === 1 && query.scope === "series"

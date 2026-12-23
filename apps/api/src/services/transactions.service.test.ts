@@ -1309,6 +1309,69 @@ test("an installment series cannot change payment structure or already-settled f
   );
 });
 
+test("changing only the responsible person with the full form payload stays allowed after settlement", async () => {
+  const f = copyFixture({
+    paymentMethod: "boleto",
+    amount: "-110.00",
+    plannedAmount: "-100.00",
+    settledAmount: "-110.00",
+    purchaseDate: new Date("2026-09-01T00:00:00.000Z"),
+    dueDate: new Date("2026-09-10T00:00:00.000Z"),
+    boletoPaymentDate: new Date("2026-09-09T00:00:00.000Z"),
+    settledDate: new Date("2026-09-09T00:00:00.000Z"),
+    isSettled: true,
+  });
+  let recorded = f.source;
+  Object.assign(f.dependencies, {
+    findTransactionByIdForUser: async () => recorded,
+    listTransactionIdsWithAttachmentsForUser: async () => [],
+    updateTransactionWithSplitsForUser: async (
+      _id: string,
+      _ownerId: string,
+      data: Parameters<TransactionsServiceDependencies["updateTransactionWithSplitsForUser"]>[2],
+    ) => {
+      recorded = { ...recorded, ...data };
+      return recorded;
+    },
+  });
+
+  // The edit form resends every field; only personId actually changed.
+  const updated = await f.service.updateTransaction(transactionId, userId, {
+    type: "expense",
+    condition: "single",
+    paymentMethod: "boleto",
+    name: f.source.name,
+    amount: 100,
+    purchaseDate: "2026-09-01",
+    invoicePeriod: null,
+    personId: secondPersonId,
+    accountId: f.source.accountId,
+    cardId: null,
+    categoryId: f.source.categoryId,
+    sourceAccountId: null,
+    destinationAccountId: null,
+    dueDate: "2026-09-10",
+    dueDateRuleExcluded: false,
+    boletoPaymentDate: "2026-09-09",
+    settledDate: "2026-09-09",
+    installmentCount: null,
+    recurrenceFrequency: null,
+    recurrenceEndDate: null,
+    isSettled: true,
+    tagIds: f.source.tagIds,
+    budgetBucket: null,
+    note: f.source.note,
+    splitShares: null,
+  });
+
+  assert.equal(updated.personId, secondPersonId);
+  assert.equal(updated.isSettled, true);
+  assert.equal(updated.settledDate, "2026-09-09");
+  await assert.rejects(f.service.updateTransaction(transactionId, userId, { amount: 101 }), {
+    code: "SETTLEMENT_REQUIRES_UNDO",
+  });
+});
+
 test("future scope is invalid for a single transaction", async () => {
   const f = copyFixture();
   await assert.rejects(
@@ -1882,6 +1945,7 @@ test("account statement includes an early recurring boleto payment before the ru
     sourceAccountId: null,
     destinationAccountId: null,
     dueDate: new Date("2026-09-10T00:00:00.000Z"),
+    dueDateRuleExcluded: false,
     isSettled: false,
     note: null,
     status: "active",
@@ -1988,6 +2052,7 @@ test("editing a recurring boleto preserves the rule settlement state", async () 
     sourceAccountId: null,
     destinationAccountId: null,
     dueDate: new Date("2026-09-10T00:00:00.000Z"),
+    dueDateRuleExcluded: false,
     isSettled: false,
     note: null,
     status: "active",
@@ -2015,7 +2080,16 @@ test("editing a recurring boleto preserves the rule settlement state", async () 
   let savedSettlement: boolean | null | undefined;
   const versions = [{ id: rule.id, startDate: rule.startDate, updatedAt: rule.updatedAt }];
   const writes: Array<{
-    values: { isSettled?: boolean | null; anchorDate?: Date; startDate?: Date; frequency?: string };
+    values: {
+      isSettled?: boolean | null;
+      anchorDate?: Date;
+      startDate?: Date;
+      frequency?: string;
+      personId?: string;
+      accountId?: string | null;
+      dueDate?: Date | null;
+      dueDateRuleExcluded?: boolean;
+    };
     splits: Array<{ personId: string; amount: string }>;
   }> = [];
   const scopes: Array<{
@@ -2054,6 +2128,8 @@ test("editing a recurring boleto preserves the rule settlement state", async () 
                 recurringSeriesId: rule.seriesId,
                 purchaseDate: new Date("2026-10-01T00:00:00.000Z"),
                 isSettled: true,
+                accountId: "90000000-0000-4000-8000-000000000009",
+                dueDateRuleExcluded: true,
               },
             ]
           : [],
@@ -2098,10 +2174,16 @@ test("editing a recurring boleto preserves the rule settlement state", async () 
   assert.equal(result.isSettled, false);
   assert.equal(result.name, "Conta de energia atualizada");
 
+  // The edit form resends the settled occurrence's effective values:
+  // its own due date, settlement account and due-date exception, even
+  // though the rule template keeps the original ones.
   const laterInput = {
     ...input,
     purchaseDate: "2026-10-01",
+    personId: secondPersonId,
+    accountId: "90000000-0000-4000-8000-000000000009",
     dueDate: "2026-10-10",
+    dueDateRuleExcluded: true,
     splitShares: [
       { personId: firstPersonId, amount: 60 },
       { personId: secondPersonId, amount: 40 },
@@ -2122,6 +2204,12 @@ test("editing a recurring boleto preserves the rule settlement state", async () 
     { personId: secondPersonId, amount: "-40.00" },
   ]);
   assert.equal(writes[1]?.values.isSettled, false);
+  assert.equal(writes[1]?.values.personId, secondPersonId);
+  assert.equal(writes[1]?.values.accountId, rule.accountId);
+  assert.equal(writes[1]?.values.dueDate?.toISOString().slice(0, 10), "2026-09-10");
+  assert.equal(writes[1]?.values.dueDateRuleExcluded, false);
+  assert.equal(writes[2]?.values.accountId, rule.accountId);
+  assert.equal(writes[2]?.values.dueDate?.toISOString().slice(0, 10), "2026-09-10");
 
   assert.deepEqual(
     scopes.map(({ scope, hasPrevious, previousDate, nextDate }) => ({

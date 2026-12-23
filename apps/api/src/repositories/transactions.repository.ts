@@ -33,6 +33,7 @@ import type { BudgetBucket } from "@openmonetis/domain/budget-rule";
 import { createEstablishmentNameKey } from "@openmonetis/domain/establishments";
 import { selectNewExternalExpenseAssignmentKeys } from "@openmonetis/domain/external-expenses";
 import { importReconcilableOrigins } from "@openmonetis/domain/reconciliation";
+import { getRecurringDueDate } from "@openmonetis/domain/recurring-expenses";
 import { planRecurringScheduleChange } from "@openmonetis/domain/recurring-transactions";
 import { SettlementError } from "@openmonetis/domain/settlements";
 import {
@@ -2690,6 +2691,45 @@ export async function updateRecurringRuleWithSplitsForUser(
       options.occurrenceDate.toISOString().slice(0, 10),
       options.scope,
     );
+    // Clients editing from a settled occurrence resend its effective
+    // values (its own due date, settlement account and due-date
+    // exception), not the rule template's. Preserve the template when
+    // the payload merely echoes the selected occurrence.
+    const [selectedOccurrence] = await transaction
+      .select({
+        accountId: recurringTransactionOccurrences.accountId,
+        dueDateRuleExcluded: recurringTransactionOccurrences.dueDateRuleExcluded,
+      })
+      .from(recurringTransactionOccurrences)
+      .where(
+        and(
+          eq(recurringTransactionOccurrences.userId, userId),
+          eq(recurringTransactionOccurrences.recurringSeriesId, current.seriesId),
+          eq(recurringTransactionOccurrences.purchaseDate, options.occurrenceDate),
+        ),
+      )
+      .limit(1);
+    if (
+      data.dueDate &&
+      current.dueDate &&
+      data.dueDate.toISOString().slice(0, 10) ===
+        getRecurringDueDate(
+          current.dueDate.toISOString().slice(0, 10),
+          options.occurrenceDate.toISOString().slice(0, 10),
+        )
+    ) {
+      data.dueDate = current.dueDate;
+    }
+    if (selectedOccurrence?.accountId && data.accountId === selectedOccurrence.accountId) {
+      data.accountId = current.accountId;
+    }
+    if (
+      selectedOccurrence &&
+      data.dueDateRuleExcluded ===
+        (selectedOccurrence.dueDateRuleExcluded ?? current.dueDateRuleExcluded ?? false)
+    ) {
+      data.dueDateRuleExcluded = current.dueDateRuleExcluded ?? false;
+    }
     const financialKeys = [
       "amount",
       "type",
