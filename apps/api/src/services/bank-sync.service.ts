@@ -53,6 +53,8 @@ export type BankSyncMatchRecord = {
   status: string;
   direction: string;
   sourceBank: string | null;
+  /** Person whose account the movement came from, when identified. */
+  personId?: string | null;
   candidates: unknown[];
   matchedName: string | null;
 };
@@ -107,6 +109,7 @@ export type BankSyncRepository = {
     status: string;
     direction: string;
     sourceBank: string | null;
+    personId: string | null;
     candidates: unknown[];
     matchedName: string | null;
   }): Promise<BankSyncMatchRecord | null>;
@@ -125,7 +128,7 @@ export type BankSyncRepository = {
   /** Backfill origin bank on already-known movements (pending list). */
   updateMatchSources?(
     userId: string,
-    sources: Array<{ externalId: string; sourceBank: string }>,
+    sources: Array<{ externalId: string; sourceBank: string | null; personId?: string | null }>,
   ): Promise<void>;
   updateMatch(
     userId: string,
@@ -908,7 +911,7 @@ export function createBankSyncService(
     // triggered by an invisible older row made opening this screen take
     // seconds, and that row backfills when it reaches the display window.
     const missingSource = [...displayPending(), ...recent].filter(
-      (match) => !cleanInstitutionName(match.sourceBank),
+      (match) => !cleanInstitutionName(match.sourceBank) || !match.personId,
     );
     if (connection && missingSource.length && repository.updateMatchSources) {
       const signature = missingSource
@@ -932,10 +935,12 @@ export function createBankSyncService(
             dateTo: toDateString(now()),
           });
           const missingIds = new Set(missingSource.map((match) => match.externalId));
+          const owners = (await transactions.listOwners?.(userId)) ?? [];
           const sources = read.debits.flatMap((debit) => {
             const sourceBank = cleanInstitutionName(debit.sourceBank);
-            return sourceBank && missingIds.has(debit.externalId)
-              ? [{ externalId: debit.externalId, sourceBank }]
+            const personId = matchOwnerPersonId(debit.accountOwner, owners);
+            return (sourceBank || personId) && missingIds.has(debit.externalId)
+              ? [{ externalId: debit.externalId, sourceBank, personId }]
               : [];
           });
           if (sources.length) {
@@ -943,7 +948,10 @@ export function createBankSyncService(
             const byExternalId = new Map(sources.map((source) => [source.externalId, source]));
             for (const match of [...allPending, ...recent]) {
               const source = byExternalId.get(match.externalId);
-              if (source) match.sourceBank = source.sourceBank;
+              if (source) {
+                if (source.sourceBank) match.sourceBank = source.sourceBank;
+                if (source.personId) match.personId = source.personId;
+              }
             }
           }
         } catch {
@@ -1056,7 +1064,7 @@ export function createBankSyncService(
               direction: "debit",
               sourceBank: cleanInstitutionName(match.sourceBank),
             },
-            await candidatesForMonth(date.slice(0, 7)),
+            forMovementPerson(await candidatesForMonth(date.slice(0, 7)), match.personId),
             loadedRules.get(bankSyncDescriptionKey(match.description)),
           );
           if (decision.automatic && decision.suggested) {
@@ -1137,7 +1145,10 @@ export function createBankSyncService(
             const learned = learnedRuleFor(loadedRules, match.description);
             if (!learned || isThirteenthCredit(learned)) continue;
             const date = toDateString(match.date);
-            const candidates = await candidatesForMonth(date.slice(0, 7));
+            const candidates = forMovementPerson(
+              await candidatesForMonth(date.slice(0, 7)),
+              match.personId,
+            );
             // A same-named lançamento still waiting wins over auto-creating
             // a new one, exactly as in a statement reading. The learned
             // decision still guards the amount: an implausible value stays
@@ -1219,6 +1230,7 @@ export function createBankSyncService(
                   recurringRuleId: null,
                   customName: true,
                   statementDescription: match.description,
+                  personId: match.personId,
                 },
                 date,
                 Math.abs(Number(match.amount)),
@@ -1430,18 +1442,22 @@ export function createBankSyncService(
       // Movements already known (pending/auto) are skipped below, so stamp
       // their origin bank here; otherwise the pending list would keep
       // showing old rows without the bank until they are resolved.
+      const owners = (await transactions.listOwners?.(userId)) ?? [];
+      const movementPersonId = (debit: BankDebit) => matchOwnerPersonId(debit.accountOwner, owners);
       await repository.updateMatchSources?.(
         userId,
         debits.flatMap((debit) => {
           const sourceBank = cleanInstitutionName(debit.sourceBank);
-          return sourceBank ? [{ externalId: debit.externalId, sourceBank }] : [];
+          const personId = movementPersonId(debit);
+          return sourceBank || personId
+            ? [{ externalId: debit.externalId, sourceBank, personId }]
+            : [];
         }),
       );
       // Card purchases reach further back than the statement window (the
       // gateway already bounds them); only the manual month's end applies.
       const cardExpenses = read.cardExpenses.filter((expense) => !dateTo || expense.date <= dateTo);
       if (cardExpenses.length) {
-        const owners = (await transactions.listOwners?.(userId)) ?? [];
         await repository.upsertCardExpenses(
           userId,
           cardExpenses.map((expense) => ({
@@ -1542,10 +1558,11 @@ export function createBankSyncService(
       let settled = 0;
       let pending = 0;
       for (const debit of fresh.sort((a, b) => a.date.localeCompare(b.date))) {
+        const personId = movementPersonId(debit);
         if (neutralIds.has(debit.externalId)) {
           if (ownTransfersVisibility === "hide") {
             await repository.insertMatch(
-              matchData(userId, debit, "ignored", [], ownTransferMatchedName),
+              matchData(userId, debit, "ignored", [], ownTransferMatchedName, personId),
             );
           } else {
             // No choice yet, or chosen "show": waits for the user like any
@@ -1554,20 +1571,30 @@ export function createBankSyncService(
             pending += 1;
             const suggestions = decideBankSyncMatch(
               debit,
-              candidates.filter((candidate) => !reserved.has(candidate.id)),
+              forMovementPerson(
+                candidates.filter((candidate) => !reserved.has(candidate.id)),
+                personId,
+              ),
               null,
             )
               .candidates.slice(0, 5)
               .map(publicCandidate);
             await repository.insertMatch(
-              matchData(userId, debit, "pending", [ownTransferMarker, ...suggestions], null),
+              matchData(
+                userId,
+                debit,
+                "pending",
+                [ownTransferMarker, ...suggestions],
+                null,
+                personId,
+              ),
             );
           }
           continue;
         }
         if (debit.direction === "credit" && isCardBillPayment(debit.description)) {
           await repository.insertMatch(
-            matchData(userId, debit, "ignored", [], "Pagamento de fatura do cartão"),
+            matchData(userId, debit, "ignored", [], "Pagamento de fatura do cartão", personId),
           );
           continue;
         }
@@ -1582,8 +1609,9 @@ export function createBankSyncService(
                 fulfilled,
               )
             : [];
-        const available = [...candidates, ...slots].filter(
-          (candidate) => !reserved.has(candidate.id),
+        const available = forMovementPerson(
+          [...candidates, ...slots].filter((candidate) => !reserved.has(candidate.id)),
+          personId,
         );
         // Vacation / bigger-than-usual credit: probably two paydays in one.
         // Never guess the split; offer the next slots to divide or pick one.
@@ -1671,6 +1699,7 @@ export function createBankSyncService(
             recurringRuleId: null,
             customName: true,
             statementDescription: debit.description,
+            personId,
           };
           try {
             await settleCandidate(
@@ -1682,7 +1711,7 @@ export function createBankSyncService(
             );
             settled += 1;
             await repository.insertMatch(
-              matchData(userId, debit, "auto", [namedNewMarker], learned),
+              matchData(userId, debit, "auto", [namedNewMarker], learned, personId),
             );
             continue;
           } catch {
@@ -1704,7 +1733,7 @@ export function createBankSyncService(
             // leave it for manual confirmation and keep processing the rest.
             pending += 1;
             await repository.insertMatch(
-              matchData(userId, debit, "pending", [publicCandidate(matched)], null),
+              matchData(userId, debit, "pending", [publicCandidate(matched)], null, personId),
             );
             continue;
           }
@@ -1729,14 +1758,18 @@ export function createBankSyncService(
           } else {
             await deleteLearnedRules(userId, debit.description);
           }
-          await repository.insertMatch(matchData(userId, debit, "auto", [], matchedLabel(matched)));
+          await repository.insertMatch(
+            matchData(userId, debit, "auto", [], matchedLabel(matched), personId),
+          );
         } else {
           // No clear lançamento: wait for the user to link an existing one,
           // register a new name for it, or ignore it. Ignoring silently
           // would hide real expenses.
           pending += 1;
           const optionsForUser = decision.candidates.slice(0, 5).map(publicCandidate);
-          await repository.insertMatch(matchData(userId, debit, "pending", optionsForUser, null));
+          await repository.insertMatch(
+            matchData(userId, debit, "pending", optionsForUser, null, personId),
+          );
         }
       }
       await repository.updateSyncState(userId, { lastSyncAt: now(), lastError: null });
@@ -1817,6 +1850,9 @@ export function createBankSyncService(
         (match) =>
           match.id !== source.id &&
           match.direction === source.direction &&
+          // Equal wording from the other person's account is a different
+          // case: propagation never crosses from one person to another.
+          (!source.personId || !match.personId || match.personId === source.personId) &&
           sameBankDescription(match.description, source.description),
       )
       .sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -1848,6 +1884,7 @@ export function createBankSyncService(
               recurringRuleId: null,
               customName: true,
               statementDescription: match.description,
+              personId: match.personId,
             },
             date,
             amount,
@@ -1879,7 +1916,7 @@ export function createBankSyncService(
                 fulfilled ?? new Set(),
               )
             : [];
-        const sameName = [...existing, ...slots].filter(
+        const sameName = forMovementPerson([...existing, ...slots], match.personId).filter(
           (entry) =>
             !reserved.has(entry.id) &&
             normalizeSearch(entry.name) === normalizeSearch(targetName) &&
@@ -2108,6 +2145,7 @@ export function createBankSyncService(
         recurringRuleId: null,
         customName: true,
         statementDescription: match.description,
+        personId: match.personId,
       },
       date,
       amount,
@@ -2400,7 +2438,22 @@ function publicCandidate(candidate: Candidate): BankSyncCandidate {
     purchaseDate: candidate.purchaseDate,
     kind: candidate.kind,
     settledAmount: candidate.settledAmount ?? null,
+    personId: candidate.personId ?? null,
+    personName: candidate.personName ?? null,
   };
+}
+
+/**
+ * Suggestions/automatic links only offer lançamentos of the person whose
+ * account the movement came from. Unknown on either side never hides an
+ * entry: guessing wrong would strand the movement with no suggestion.
+ */
+function forMovementPerson<T extends { personId?: string | null }>(
+  candidates: T[],
+  personId: string | null | undefined,
+): T[] {
+  if (!personId) return candidates;
+  return candidates.filter((candidate) => !candidate.personId || candidate.personId === personId);
 }
 
 /** Slot matches keep the expected date so the slot is never paid twice. */
@@ -2433,6 +2486,7 @@ function matchData(
   status: string,
   candidates: unknown[],
   matchedName: string | null,
+  personId: string | null = null,
 ) {
   return {
     userId,
@@ -2443,6 +2497,7 @@ function matchData(
     status,
     direction: debit.direction ?? "debit",
     sourceBank: cleanInstitutionName(debit.sourceBank),
+    personId,
     candidates,
     matchedName,
   };
@@ -2458,9 +2513,10 @@ function present(record: BankSyncMatchRecord, ownPendingIds?: ReadonlySet<string
     direction: record.direction === "credit" ? "credit" : "debit",
     sourceBank: cleanInstitutionName(record.sourceBank),
     ownTransfer: isOwnTransferMatch(record) || (ownPendingIds?.has(record.id) ?? false),
-    candidates: record.candidates.filter(
-      (candidate) => !isMarkerCandidate(candidate),
-    ) as BankSyncCandidate[],
+    candidates: forMovementPerson(
+      record.candidates.filter((candidate) => !isMarkerCandidate(candidate)) as BankSyncCandidate[],
+      record.personId,
+    ),
     matchedName: record.matchedName,
   };
 }

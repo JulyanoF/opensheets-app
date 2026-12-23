@@ -570,7 +570,8 @@ const bankSyncRoute = createBankSyncRoute(
           // create the lançamento já baixado, category Outros, with the
           // statement description in the note. Next occurrences of the same
           // description enter alone with this name.
-          const personId = (await peopleRepository.findAdminByUserId(userId))?.id;
+          const personId =
+            candidate.personId ?? (await peopleRepository.findAdminByUserId(userId))?.id;
           if (!personId) throw new Error("Person not found for named bank entry");
           const type = candidate.kind === "income" ? "income" : "expense";
           const categoryId = await resolveBankEntryCategoryId(userId, type);

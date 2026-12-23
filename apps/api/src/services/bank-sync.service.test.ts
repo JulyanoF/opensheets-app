@@ -18,6 +18,7 @@ function setup(
       sourceBank?: string | null;
       payer?: { name?: string | null; documentNumber?: string | null } | null;
       receiver?: { name?: string | null; documentNumber?: string | null } | null;
+      accountOwner?: string | null;
     }>;
     schedules?: Array<Record<string, unknown>>;
     cardExpenses?: Array<Record<string, unknown>>;
@@ -148,7 +149,10 @@ function setup(
     async updateMatchSources(_userId, sources) {
       for (const source of sources) {
         const match = matches.find((entry) => entry.externalId === source.externalId);
-        if (match) match.sourceBank = source.sourceBank;
+        if (match) {
+          if (source.sourceBank) match.sourceBank = source.sourceBank;
+          if (source.personId) match.personId = source.personId;
+        }
       }
     },
     async updateMatch(_userId, id, data) {
@@ -2397,5 +2401,139 @@ describe("bank sync card bill payments and source backfill", () => {
     );
     const status = await service.status("user-1");
     assert.equal(status.pending[0]?.sourceBank, null);
+  });
+});
+
+describe("bank sync suggestions by person", () => {
+  const owners = [
+    { id: "person-a", name: "Ana Exemplo" },
+    { id: "person-b", name: "Bruno Exemplo" },
+  ];
+  const candidates = [
+    {
+      id: "cand-a",
+      name: "Internet",
+      amount: 100,
+      dueDate: "2026-12-10",
+      purchaseDate: "2026-12-10",
+      recordId: "rec-a",
+      recurringRuleId: null,
+      kind: "expense" as const,
+      personId: "person-a",
+      personName: "Ana Exemplo",
+    },
+    {
+      id: "cand-b",
+      name: "Internet",
+      amount: 100,
+      dueDate: "2026-12-10",
+      purchaseDate: "2026-12-10",
+      recordId: "rec-b",
+      recurringRuleId: null,
+      kind: "expense" as const,
+      personId: "person-b",
+      personName: "Bruno Exemplo",
+    },
+  ];
+
+  it("suggests only the account holder's entries, in both directions", async () => {
+    for (const [accountOwner, expected] of [
+      ["ANA EXEMPLO", "cand-a"],
+      ["BRUNO EXEMPLO", "cand-b"],
+    ] as const) {
+      const { service, matches } = setup({
+        owners,
+        candidates,
+        debits: [
+          {
+            externalId: `tx-${expected}`,
+            description: "PAGAMENTO INTERNET",
+            amount: 100,
+            date: "2026-12-10",
+            accountOwner,
+          },
+        ],
+      });
+      await service.connect(
+        { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+        "user-1",
+      );
+      const status = await service.status("user-1");
+      const suggested = status.pending.flatMap((match) =>
+        match.candidates.map((candidate) => candidate.id),
+      );
+      // Either auto-settled into the holder's entry or pending suggesting
+      // only it — never the other person's.
+      assert.ok(!suggested.includes(expected === "cand-a" ? "cand-b" : "cand-a"));
+      assert.equal(matches[0]?.personId, expected === "cand-a" ? "person-a" : "person-b");
+    }
+  });
+
+  it("manual search still offers both people, identified by name", async () => {
+    const { service } = setup({
+      owners,
+      candidates,
+      seedMatches: [
+        {
+          id: "match-manual",
+          userId: "user-1",
+          externalId: "tx-manual",
+          description: "PAGAMENTO INTERNET",
+          amount: "100.00",
+          date: new Date("2026-12-10T12:00:00.000Z"),
+          status: "pending",
+          direction: "debit",
+          sourceBank: "Banco Exemplo",
+          personId: "person-a",
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+    });
+    const { options } = await service.options("match-manual", "user-1");
+    assert.deepEqual(options.map((option) => option.personName).sort(), [
+      "Ana Exemplo",
+      "Bruno Exemplo",
+    ]);
+  });
+
+  it("propagation does not cross to the other person's equal pending", async () => {
+    const { service, matches } = setup({
+      owners,
+      candidates,
+      seedMatches: [
+        {
+          id: "match-a",
+          userId: "user-1",
+          externalId: "tx-a",
+          description: "COMPRA MERCADO EXEMPLO",
+          amount: "80.00",
+          date: new Date("2026-12-10T12:00:00.000Z"),
+          status: "pending",
+          direction: "debit",
+          sourceBank: "Banco Exemplo",
+          personId: "person-a",
+          candidates: [],
+          matchedName: null,
+        },
+        {
+          id: "match-b",
+          userId: "user-1",
+          externalId: "tx-b",
+          description: "COMPRA MERCADO EXEMPLO",
+          amount: "80.00",
+          date: new Date("2026-12-11T12:00:00.000Z"),
+          status: "pending",
+          direction: "debit",
+          sourceBank: "Banco Exemplo",
+          personId: "person-b",
+          candidates: [],
+          matchedName: null,
+        },
+      ],
+    });
+    await service.confirmNamed("match-a", "Mercado", "user-1");
+    assert.equal(matches.find((match) => match.id === "match-a")?.status, "confirmed");
+    assert.equal(matches.find((match) => match.id === "match-b")?.status, "pending");
   });
 });

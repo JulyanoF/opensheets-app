@@ -46,6 +46,9 @@ export type BankSyncMatchCandidate = {
    * ("Cartão Maria"), which otherwise leaves two cards ambiguous forever.
    */
   identityNames?: string[];
+  /** Responsible person of the entry, when known. */
+  personId?: string | null;
+  personName?: string | null;
 };
 
 export type BankSyncDecision<T extends BankSyncMatchCandidate> = {

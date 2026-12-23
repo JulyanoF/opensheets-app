@@ -18,6 +18,9 @@ export const BankSyncCandidateSchema = z.object({
   kind: z.enum(["expense", "invoice", "transfer", "income"]).optional(),
   /** Sum already paid toward a card bill entry, when known. */
   settledAmount: z.number().nullable().optional(),
+  /** Responsible person of the entry, when known. */
+  personId: z.string().nullable().optional(),
+  personName: z.string().nullable().optional(),
 });
 export type BankSyncCandidate = z.infer<typeof BankSyncCandidateSchema>;
 

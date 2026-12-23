@@ -302,6 +302,7 @@ function PendingMatch({
             onClick={() => onConfirm(candidate.id)}
           >
             {candidate.name}
+            {candidate.personName ? ` · ${candidate.personName}` : ""}
             {candidate.dueDate
               ? ` · ${new Date(`${candidate.dueDate}T12:00:00`).toLocaleDateString("pt-BR")}`
               : ""}
@@ -387,7 +388,9 @@ function PendingMatch({
                   onClick={() => onConfirm(option.id)}
                 >
                   <span>
-                    {option.name} — {formatCurrency(option.amount)}
+                    {option.name}
+                    {option.personName ? ` · ${option.personName}` : ""} —{" "}
+                    {formatCurrency(option.amount)}
                     {option.settledAmount != null
                       ? ` · já pago ${formatCurrency(option.settledAmount)}`
                       : ""}

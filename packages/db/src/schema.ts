@@ -3272,6 +3272,9 @@ export const bankSyncMatches = pgTable(
     status: varchar("status", { length: 20 }).notNull().default("pending"),
     direction: varchar("direction", { length: 10 }).notNull().default("debit"),
     sourceBank: varchar("source_bank", { length: 160 }),
+    // Responsible person of the account the movement came from, matched
+    // from the provider holder name; the raw name/document is never stored.
+    personId: uuid("person_id").references(() => people.id, { onDelete: "set null" }),
     candidates: jsonb("candidates").$type<unknown[]>().notNull().default([]),
     matchedName: varchar("matched_name", { length: 160 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

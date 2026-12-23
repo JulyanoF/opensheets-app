@@ -112,6 +112,7 @@ export const bankSyncRepository: BankSyncRepository = {
           status: data.status,
           direction: data.direction,
           sourceBank: data.sourceBank,
+          personId: data.personId,
           candidates: data.candidates,
           matchedName: data.matchedName,
         },
@@ -124,13 +125,18 @@ export const bankSyncRepository: BankSyncRepository = {
     // One query for the whole backfill: a round-trip per row made opening
     // the pending list take seconds through the single-connection pool.
     const values = sql.join(
-      sources.map((source) => sql`(${source.externalId}, ${source.sourceBank})`),
+      sources.map(
+        (source) =>
+          sql`(${source.externalId}, ${source.sourceBank}, ${source.personId ?? null}::uuid)`,
+      ),
       sql`, `,
     );
     await db.execute(sql`
       update bank_sync_matches as match
-      set source_bank = source.source_bank, updated_at = now()
-      from (values ${values}) as source(external_id, source_bank)
+      set source_bank = coalesce(source.source_bank, match.source_bank),
+          person_id = coalesce(source.person_id, match.person_id),
+          updated_at = now()
+      from (values ${values}) as source(external_id, source_bank, person_id)
       where match.user_id = ${userId} and match.external_id = source.external_id
     `);
   },

@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Sugestões dos pagamentos aguardando confirmação mostram só lançamentos
+  da pessoa dona da conta de onde veio a movimentação, e vínculo
+  automático/propagação não atravessam de uma pessoa para outra. A busca
+  manual continua mostrando os lançamentos das duas pessoas, agora com o
+  nome do responsável ao lado para não confundir.
 - Trocar somente o responsável de um lançamento já baixado não exige mais
   desfazer a baixa: vale para ocorrência única, esta e as próximas e toda
   a série, preservando valor, data e conta da baixa. Alterar valor, data,
