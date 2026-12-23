@@ -1897,6 +1897,12 @@ export async function listRecurringRulesBySeriesForUser(seriesId: string, userId
     .orderBy(asc(recurringTransactionRules.startDate));
 }
 
+function splitAmountsDiffer(current: Array<{ amount: string }>, next: Array<{ amount: string }>) {
+  const normalize = (rows: Array<{ amount: string }>) =>
+    rows.map((row) => Math.abs(Number(row.amount)).toFixed(2)).sort();
+  return JSON.stringify(normalize(current)) !== JSON.stringify(normalize(next));
+}
+
 export async function updateTransactionWithSplitsForUser(
   id: string,
   userId: string,
@@ -1916,7 +1922,6 @@ export async function updateTransactionWithSplitsForUser(
       "condition",
       "paymentMethod",
       "purchaseDate",
-      "personId",
       "accountId",
       "cardId",
       "dueDate",
@@ -1924,9 +1929,21 @@ export async function updateTransactionWithSplitsForUser(
       "isSettled",
       "settledDate",
     ] as const;
+    // personId (responsável) is intentionally not financial: changing only
+    // who is responsible stays allowed after settlement. Split people may
+    // change too, as long as the split amounts are untouched.
+    const currentSplits =
+      splits === undefined
+        ? []
+        : await transaction
+            .select({ amount: transactionSplits.amount })
+            .from(transactionSplits)
+            .where(
+              and(eq(transactionSplits.transactionId, id), eq(transactionSplits.userId, userId)),
+            );
     if (
       current.settledDate &&
-      (splits !== undefined ||
+      ((splits !== undefined && splitAmountsDiffer(currentSplits, splits)) ||
         financialKeys.some(
           (key) =>
             data[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(current[key]),
@@ -2323,7 +2340,6 @@ export async function updateTransactionSeriesRangeWithSplitsForUser(
       "condition",
       "paymentMethod",
       "purchaseDate",
-      "personId",
       "accountId",
       "cardId",
       "dueDate",
@@ -2331,11 +2347,29 @@ export async function updateTransactionSeriesRangeWithSplitsForUser(
       "isSettled",
       "settledDate",
     ] as const;
+    const currentSplitRows = updates.some((update) => update.splits !== undefined)
+      ? await transaction
+          .select({
+            transactionId: transactionSplits.transactionId,
+            amount: transactionSplits.amount,
+          })
+          .from(transactionSplits)
+          .where(
+            and(
+              eq(transactionSplits.userId, userId),
+              inArray(transactionSplits.transactionId, requestedIds),
+            ),
+          )
+      : [];
     for (const update of updates) {
       const current = lockedRows.find((row) => row.id === update.id);
       if (
         current?.settledDate &&
-        (update.splits !== undefined ||
+        ((update.splits !== undefined &&
+          splitAmountsDiffer(
+            currentSplitRows.filter((row) => row.transactionId === update.id),
+            update.splits,
+          )) ||
           financialKeys.some(
             (key) =>
               update.data[key] !== undefined &&
@@ -2660,7 +2694,6 @@ export async function updateRecurringRuleWithSplitsForUser(
       "amount",
       "type",
       "paymentMethod",
-      "personId",
       "accountId",
       "cardId",
       "sourceAccountId",
@@ -2672,10 +2705,24 @@ export async function updateRecurringRuleWithSplitsForUser(
       "anchorDate",
       "recurrenceEndDate",
     ] as const;
-    const financialChange = financialKeys.some(
-      (key) =>
-        data[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(current[key]),
-    );
+    const originalSplitAmounts = await transaction
+      .select({ amount: recurringTransactionSplits.amount })
+      .from(recurringTransactionSplits)
+      .where(
+        and(
+          eq(recurringTransactionSplits.recurringRuleId, id),
+          eq(recurringTransactionSplits.userId, userId),
+        ),
+      );
+    // personId (responsável) is not financial: changing only who is
+    // responsible — including the people in the split, with the same
+    // amounts — stays allowed on settled occurrences in every scope.
+    const financialChange =
+      splitAmountsDiffer(originalSplitAmounts, splits) ||
+      financialKeys.some(
+        (key) =>
+          data[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(current[key]),
+      );
     if (financialChange) {
       const [confirmed] = await transaction
         .select({ id: recurringTransactionOccurrences.id })

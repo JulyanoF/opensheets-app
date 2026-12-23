@@ -9,6 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Trocar somente o responsável de um lançamento já baixado não exige mais
+  desfazer a baixa: vale para ocorrência única, esta e as próximas e toda
+  a série, preservando valor, data e conta da baixa. Alterar valor, data,
+  conta ou outro dado financeiro junto continua bloqueado até desfazer a
+  baixa.
 - Lista de pagamentos aguardando confirmação e confirmação de pagamento
   mais rápidas: abrir o Sincronizar extrato não relê as mesmas pendências
   em cada fase, não chama o provedor por movimentação fora da tela nem

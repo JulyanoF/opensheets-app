@@ -2597,18 +2597,31 @@ export function createTransactionsService(
       );
     }
 
+    const currentSplits = await listTransactionSplitsForUser([id], userId);
+    // Changing only who is responsible (personId, or the people in the
+    // split with the same amounts) is not a financial change: it stays
+    // allowed on a settled entry, preserving amount/date/account.
+    const splitAmountsChanged =
+      data.splitShares !== undefined &&
+      JSON.stringify(
+        (data.splitShares ?? []).map((share) => Math.abs(share.amount).toFixed(2)).sort(),
+      ) !==
+        JSON.stringify(
+          currentSplits
+            .map((split) => Math.abs(Number(split.plannedAmount ?? split.amount)).toFixed(2))
+            .sort(),
+        );
     if (
       current.settledDate &&
-      ((data.isSettled !== undefined && data.isSettled !== current.isSettled) ||
+      (splitAmountsChanged ||
+        (data.isSettled !== undefined && data.isSettled !== current.isSettled) ||
         [
           "amount",
           "type",
           "paymentMethod",
           "purchaseDate",
-          "personId",
           "accountId",
           "cardId",
-          "splitShares",
           "settledDate",
           "boletoPaymentDate",
           "dueDate",
@@ -2626,7 +2639,6 @@ export function createTransactionsService(
       data.isSettled !== current.isSettled
     )
       throw badRequest("Use settlement action to change payment status", "SETTLEMENT_USE_ACTION");
-    const currentSplits = await listTransactionSplitsForUser([id], userId);
 
     if (
       current.condition === "installment" &&
@@ -2786,8 +2798,6 @@ export function createTransactionsService(
           "purchaseDate",
           "dueDate",
           "accountId",
-          "personId",
-          "splitShares",
           "isSettled",
           "settledDate",
           "boletoPaymentDate",
