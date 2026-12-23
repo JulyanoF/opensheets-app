@@ -9,6 +9,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Conta compartilhada com uma conexão bancária por login: cada usuário
+  vinculado cadastra e mantém as próprias credenciais e bancos em Ajustes →
+  Integrações, sem substituir nem apagar a conexão da outra pessoa. A
+  leitura do extrato lê todas as conexões, atribui cada movimentação e
+  gasto de cartão à pessoa e conta de origem (mesmo banco em pessoas
+  diferentes não mistura), falha em uma conexão não bloqueia a outra e o
+  estado aparece por conexão. A conexão existente foi migrada para o login
+  do dono da conta, sem perder a sincronização.
+
 - Pagamentos aguardando confirmação sugerem o nome autoexplicativo do
   estabelecimento ou serviço quando o tipo aparece claramente na descrição
   do extrato (por exemplo, uma panificadora sugere “Padaria” e um

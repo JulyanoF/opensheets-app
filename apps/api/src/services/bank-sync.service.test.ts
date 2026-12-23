@@ -23,7 +23,27 @@ function setup(
     schedules?: Array<Record<string, unknown>>;
     cardExpenses?: Array<Record<string, unknown>>;
     ownerNames?: string[];
-    owners?: Array<{ id: string; name: string }>;
+    owners?: Array<{ id: string; name: string; email?: string | null; role?: string }>;
+    /** Per-login statement, keyed by the decrypted item id of that login. */
+    debitsByItemId?: Record<
+      string,
+      Array<{
+        externalId: string;
+        description: string;
+        amount: number;
+        date: string;
+        direction?: "debit" | "credit";
+        sourceBank?: string | null;
+        payer?: { name?: string | null; documentNumber?: string | null } | null;
+        receiver?: { name?: string | null; documentNumber?: string | null } | null;
+        accountOwner?: string | null;
+      }>
+    >;
+    cardExpensesByItemId?: Record<string, Array<Record<string, unknown>>>;
+    /** Item ids whose reading fails, to isolate one login's failure. */
+    failItemIds?: string[];
+    /** Login display identity per auth user id, as the repository joins it. */
+    logins?: Record<string, { name: string; email: string }>;
     ownTransfersVisibility?: "hide" | "show" | null;
     seedRules?: Array<{ descriptionKey: string; targetName: string }>;
     seedMatches?: BankSyncMatchRecord[];
@@ -48,7 +68,11 @@ function setup(
   } = {},
 ) {
   const matches: BankSyncMatchRecord[] = [...(options.seedMatches ?? [])];
-  let connection: Parameters<BankSyncRepository["upsertConnection"]>[0] | null = null;
+  type StoredConnection = Parameters<BankSyncRepository["upsertConnection"]>[0] & {
+    lastSyncAt: Date | null;
+    lastError: string | null;
+  };
+  const connections = new Map<string, StoredConnection>();
   let ownTransfersVisibility = options.ownTransfersVisibility ?? null;
   const settled: string[] = [];
   const rules: Array<{ descriptionKey: string; targetName: string }> = [
@@ -60,26 +84,41 @@ function setup(
   const settledAmounts: Array<{ id: string; amount: number; date: string }> = [];
   const settledSources: Array<{ id: string; sourceBank: string | null | undefined }> = [];
   const settledCandidates: Array<Record<string, unknown>> = [];
+  const presentConnection = (stored: StoredConnection) => ({
+    ...stored,
+    ownTransfersVisibility,
+    authName: options.logins?.[stored.authUserId]?.name ?? null,
+    authEmail: options.logins?.[stored.authUserId]?.email ?? null,
+  });
   const repository: BankSyncRepository = {
-    async getConnection() {
-      return connection
-        ? { ...connection, lastSyncAt: null, lastError: null, ownTransfersVisibility }
-        : null;
+    async listConnections() {
+      return [...connections.values()].map(presentConnection);
+    },
+    async getConnection(_userId, authUserId) {
+      const stored = connections.get(authUserId);
+      return stored ? presentConnection(stored) : null;
     },
     async upsertConnection(data) {
-      connection = data;
-      return { ...data, lastSyncAt: null, lastError: null, ownTransfersVisibility };
+      const stored: StoredConnection = { ...data, lastSyncAt: null, lastError: null };
+      connections.set(data.authUserId, stored);
+      return presentConnection(stored);
     },
     async updateOwnTransfersVisibility(_userId, visibility) {
       ownTransfersVisibility = visibility;
     },
-    async updateConnectionCredentials(_userId, data) {
-      if (connection) Object.assign(connection, data);
+    async updateConnectionCredentials(_userId, authUserId, data) {
+      const stored = connections.get(authUserId);
+      if (stored) Object.assign(stored, data);
     },
-    async deleteConnection() {
-      connection = null;
+    async deleteConnection(_userId, authUserId) {
+      connections.delete(authUserId);
     },
-    async updateSyncState() {},
+    async updateSyncState(_userId, authUserId, state) {
+      const stored = connections.get(authUserId);
+      if (!stored) return;
+      if (state.lastSyncAt) stored.lastSyncAt = state.lastSyncAt;
+      stored.lastError = state.lastError;
+    },
     async listMatches(_userId, statuses) {
       return matches.filter((match) => statuses.includes(match.status));
     },
@@ -238,7 +277,20 @@ function setup(
       secret: "test-secret-with-at-least-32-characters",
       now: () => new Date("2026-12-22T12:00:00.000Z"),
       gateway: {
-        async listDebits() {
+        async listDebits(input: { itemIds: string[] }) {
+          if (input.itemIds.some((itemId) => options.failItemIds?.includes(itemId))) {
+            throw new Error("Credenciais inválidas no provedor");
+          }
+          if (options.debitsByItemId || options.cardExpensesByItemId) {
+            return {
+              debits: input.itemIds.flatMap(
+                (itemId) => options.debitsByItemId?.[itemId] ?? [],
+              ) as never,
+              cardExpenses: input.itemIds.flatMap(
+                (itemId) => options.cardExpensesByItemId?.[itemId] ?? [],
+              ) as never,
+            };
+          }
           return {
             cardExpenses: (options.cardExpenses as never) ?? [
               {
@@ -290,9 +342,28 @@ function setup(
     settledCandidates,
     schedules,
     rules,
-    getConnection: () => connection,
-    setConnection: (value: typeof connection) => {
-      connection = value;
+    getConnection: (authUserId?: string) =>
+      authUserId ? (connections.get(authUserId) ?? null) : ([...connections.values()][0] ?? null),
+    getConnections: () => [...connections.values()],
+    cardExpenseRows: cardExpenses,
+    setConnection: (
+      value:
+        | (Omit<Parameters<BankSyncRepository["upsertConnection"]>[0], "authUserId"> & {
+            authUserId?: string;
+            lastSyncAt?: Date | null;
+            lastError?: string | null;
+          })
+        | null,
+    ) => {
+      connections.clear();
+      if (value) {
+        connections.set(value.authUserId ?? "user-1", {
+          ...value,
+          authUserId: value.authUserId ?? "user-1",
+          lastSyncAt: value.lastSyncAt ?? null,
+          lastError: value.lastError ?? null,
+        });
+      }
     },
   };
 }
@@ -304,7 +375,14 @@ describe("bank sync service", () => {
       { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
       "user-1",
     );
-    assert.deepEqual(result, { read: 3, settled: 1, pending: 2, month: null, cardExpenses: 2 });
+    assert.deepEqual(result, {
+      read: 3,
+      settled: 1,
+      pending: 2,
+      month: null,
+      cardExpenses: 2,
+      failedConnections: 0,
+    });
     assert.deepEqual(settled, ["rule-1:2026-12-20"]);
     const stored = getConnection();
     assert.ok(stored);
@@ -631,7 +709,14 @@ describe("bank sync service", () => {
       "user-1",
     );
     const again = await service.sync("user-1");
-    assert.deepEqual(again, { read: 3, settled: 0, pending: 0, month: null, cardExpenses: 2 });
+    assert.deepEqual(again, {
+      read: 3,
+      settled: 0,
+      pending: 0,
+      month: null,
+      cardExpenses: 2,
+      failedConnections: 0,
+    });
     assert.equal(settled.length, 1);
   });
 
@@ -3324,5 +3409,209 @@ describe("bank sync suggestions by person", () => {
     await service.confirmNamed("match-a", "Mercado", "user-1");
     assert.equal(matches.find((match) => match.id === "match-a")?.status, "confirmed");
     assert.equal(matches.find((match) => match.id === "match-b")?.status, "pending");
+  });
+});
+
+describe("bank sync with one connection per login", () => {
+  const owners = [
+    { id: "person-joao", name: "João Silva", email: "joao@exemplo.com", role: "admin" },
+    { id: "person-maria", name: "Maria Souza", email: "maria@exemplo.com", role: "member" },
+  ];
+  const logins = {
+    "user-1": { name: "João Silva", email: "joao@exemplo.com" },
+    "user-2": { name: "Maria Souza", email: "maria@exemplo.com" },
+  };
+  const joaoCredentials = {
+    clientId: "client-joao",
+    clientSecret: "secret-joao",
+    itemIds: ["item-joao"],
+  };
+  const mariaCredentials = {
+    clientId: "client-maria",
+    clientSecret: "secret-maria",
+    itemIds: ["item-maria"],
+  };
+
+  it("connecting the second login keeps the first and reads both, each movement with its person", async () => {
+    const { service, matches, getConnection, getConnections, cardExpenseRows } = setup({
+      owners,
+      logins,
+      debitsByItemId: {
+        "item-joao": [
+          {
+            externalId: "tx-joao-1",
+            description: "PAGAMENTO PADARIA EXEMPLO",
+            amount: 40,
+            date: "2026-12-20",
+            sourceBank: "Banco Alfa",
+          },
+        ],
+        "item-maria": [
+          {
+            externalId: "tx-maria-1",
+            description: "PAGAMENTO FARMACIA EXEMPLO",
+            amount: 60,
+            date: "2026-12-20",
+            sourceBank: "Banco Alfa",
+          },
+        ],
+      },
+      cardExpensesByItemId: {
+        "item-joao": [
+          {
+            externalId: "card-joao-1",
+            cardName: "Banco Alfa",
+            description: "LIVRARIA EXEMPLO",
+            amount: 100,
+            date: "2026-12-15",
+            status: "posted",
+            installmentNumber: null,
+            totalInstallments: null,
+            billKey: "bill-joao",
+            billDueDate: "2027-01-10",
+          },
+        ],
+        "item-maria": [
+          {
+            externalId: "card-maria-1",
+            cardName: "Banco Alfa",
+            description: "PAPELARIA EXEMPLO",
+            amount: 200,
+            date: "2026-12-15",
+            status: "posted",
+            installmentNumber: null,
+            totalInstallments: null,
+            billKey: "bill-maria",
+            billDueDate: "2027-01-10",
+          },
+        ],
+      },
+    });
+
+    await service.connect(joaoCredentials, "user-1", "user-1");
+    const joaoStored = getConnection("user-1");
+    assert.ok(joaoStored);
+
+    const result = await service.connect(mariaCredentials, "user-1", "user-2");
+    assert.equal(result.failedConnections, 0);
+    assert.equal(getConnections().length, 2);
+    // The first login's credentials were not replaced by the second login's.
+    assert.equal(getConnection("user-1")?.clientSecretEncrypted, joaoStored.clientSecretEncrypted);
+    assert.notEqual(
+      getConnection("user-2")?.clientSecretEncrypted,
+      joaoStored.clientSecretEncrypted,
+    );
+
+    // Same bank, different people: each pending belongs to its own person.
+    const joaoPending = matches.find((match) => match.externalId === "tx-joao-1");
+    const mariaPending = matches.find((match) => match.externalId === "tx-maria-1");
+    assert.equal(joaoPending?.personId, "person-joao");
+    assert.equal(mariaPending?.personId, "person-maria");
+    assert.equal(joaoPending?.sourceBank, "Banco Alfa");
+    assert.equal(mariaPending?.sourceBank, "Banco Alfa");
+
+    // Card purchases stay separated by person too.
+    assert.equal(
+      cardExpenseRows.find((row) => row.externalId === "card-joao-1")?.personId,
+      "person-joao",
+    );
+    assert.equal(
+      cardExpenseRows.find((row) => row.externalId === "card-maria-1")?.personId,
+      "person-maria",
+    );
+
+    const statusForMaria = await service.status("user-1", "user-2");
+    assert.equal(statusForMaria.connections.length, 2);
+    assert.equal(statusForMaria.myConnection?.name, "Maria Souza");
+    assert.equal(statusForMaria.myConnection?.mine, true);
+    assert.equal(
+      statusForMaria.connections.find((entry) => entry.name === "João Silva")?.mine,
+      false,
+    );
+    // Credentials never come back to the screen.
+    assert.ok(!JSON.stringify(statusForMaria).includes("secret-joao"));
+    assert.ok(!JSON.stringify(statusForMaria).includes("secret-maria"));
+  });
+
+  it("a failing connection does not block the other and disconnecting removes only its own", async () => {
+    const { service, matches, getConnections } = setup({
+      owners,
+      logins,
+      failItemIds: ["item-maria"],
+      debitsByItemId: {
+        "item-joao": [
+          {
+            externalId: "tx-joao-2",
+            description: "PAGAMENTO PADARIA EXEMPLO",
+            amount: 40,
+            date: "2026-12-20",
+            sourceBank: "Banco Alfa",
+          },
+        ],
+        "item-maria": [],
+      },
+    });
+
+    await service.connect(joaoCredentials, "user-1", "user-1");
+    // Her own wrong credentials surface instead of being masked by his
+    // working connection.
+    await assert.rejects(service.connect(mariaCredentials, "user-1", "user-2"));
+    assert.equal(getConnections().length, 2);
+
+    const result = await service.sync("user-1", undefined, "user-1");
+    assert.equal(result.failedConnections, 1);
+    assert.ok(matches.some((match) => match.externalId === "tx-joao-2"));
+
+    const status = await service.status("user-1", "user-2");
+    const mariaStatus = status.connections.find((entry) => entry.mine);
+    const joaoStatus = status.connections.find((entry) => !entry.mine);
+    assert.ok(mariaStatus?.lastError);
+    assert.equal(joaoStatus?.lastError, null);
+
+    const afterDisconnect = await service.disconnect("user-1", "user-2");
+    assert.equal(getConnections().length, 1);
+    assert.equal(afterDisconnect.connected, true);
+    assert.equal(afterDisconnect.myConnection, null);
+    assert.equal(afterDisconnect.connections[0]?.name, "João Silva");
+  });
+
+  it("a transfer between the two people is neutralized once, both legs together", async () => {
+    const { service, matches } = setup({
+      owners,
+      logins,
+      ownerNames: ["João Silva", "Maria Souza"],
+      ownTransfersVisibility: "hide",
+      debitsByItemId: {
+        "item-joao": [
+          {
+            externalId: "tx-transfer-out",
+            description: "PIX ENVIADO MARIA SOUZA",
+            amount: 300,
+            date: "2026-12-20",
+            sourceBank: "Banco Alfa",
+            receiver: { name: "Maria Souza" },
+          },
+        ],
+        "item-maria": [
+          {
+            externalId: "tx-transfer-in",
+            description: "PIX RECEBIDO JOAO SILVA",
+            amount: 300,
+            date: "2026-12-20",
+            direction: "credit",
+            sourceBank: "Banco Beta",
+            payer: { name: "João Silva" },
+          },
+        ],
+      },
+    });
+
+    await service.connect(joaoCredentials, "user-1", "user-1");
+    await service.connect(mariaCredentials, "user-1", "user-2");
+    await service.sync("user-1", undefined, "user-1");
+
+    const legs = matches.filter((match) => match.externalId.startsWith("tx-transfer-"));
+    assert.equal(legs.length, 2);
+    assert.ok(legs.every((match) => match.status === "ignored"));
   });
 });

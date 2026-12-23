@@ -428,13 +428,20 @@ async function resolveBankAccountId(
   userId: string,
   sourceBank?: string | null,
   personName?: string | null,
+  personIsAdmin?: boolean,
 ) {
-  const name = sourceBank?.trim().slice(0, 120);
-  if (!name || /^(meu\s?pluggy|pluggy|open finance)$/i.test(name)) return undefined;
+  const bankName = sourceBank?.trim().slice(0, 120);
+  if (!bankName || /^(meu\s?pluggy|pluggy|open finance)$/i.test(bankName)) return undefined;
   const accounts = await accountsRepository.listByUser(userId);
-  const selected = selectBankSyncAccountId(accounts, name, personName);
+  const selected = selectBankSyncAccountId(accounts, bankName, personName, { personIsAdmin });
   if (selected) return selected;
   if (selected === null) return undefined;
+  // Same bank, different person: the new account carries the person's first
+  // name so the two accounts at one institution stay distinguishable and a
+  // movement never settles onto the other person's account.
+  const firstName = personName?.trim().split(/\s+/)[0];
+  const name =
+    personIsAdmin === false && firstName ? `${bankName} ${firstName}`.slice(0, 120) : bankName;
   const created = await accountsService.create(
     {
       name,
@@ -563,7 +570,12 @@ const bankSyncRoute = createBankSyncRoute(
       },
       async listOwners(userId) {
         const people = await peopleRepository.listByUser(userId);
-        return people.map((person) => ({ id: person.id, name: person.name }));
+        return people.map((person) => ({
+          id: person.id,
+          name: person.name,
+          email: person.email,
+          role: person.role,
+        }));
       },
       async listCategoryNames(userId) {
         const categories = await categoriesRepository.listByUser(userId);
@@ -575,12 +587,16 @@ const bankSyncRoute = createBankSyncRoute(
         // Created entries carry the origin person id; resolve its name so
         // the account is the origin person's, not the other person's
         // account at the same institution.
-        const personName =
-          candidate.personName ??
-          (candidate.personId
-            ? (await peopleRepository.findByIdForUser(candidate.personId, userId))?.name
-            : null);
-        const accountId = await resolveBankAccountId(userId, sourceBank, personName);
+        const person = candidate.personId
+          ? await peopleRepository.findByIdForUser(candidate.personId, userId)
+          : null;
+        const personName = candidate.personName ?? person?.name ?? null;
+        const accountId = await resolveBankAccountId(
+          userId,
+          sourceBank,
+          personName,
+          person ? person.role === "admin" : undefined,
+        );
         // A further partial/advance payment toward a card bill accumulates
         // on the same entry instead of replacing the sum already paid.
         const effectiveAmount =

@@ -90,7 +90,7 @@ export function createBankSyncRoute(service: BankSyncService) {
 
   route.openapi(
     createRoute({ method: "get", path: "/", tags: ["Bank sync"], responses: statusResponse }),
-    async (c) => c.json(ok(await service.status(c.get("userId"))), 200),
+    async (c) => c.json(ok(await service.status(c.get("userId"), c.get("authUserId"))), 200),
   );
   route.openapi(
     createRoute({
@@ -126,7 +126,11 @@ export function createBankSyncRoute(service: BankSyncService) {
       },
       responses: resultResponse,
     }),
-    async (c) => c.json(ok(await service.connect(c.req.valid("json"), c.get("userId"))), 200),
+    async (c) =>
+      c.json(
+        ok(await service.connect(c.req.valid("json"), c.get("userId"), c.get("authUserId"))),
+        200,
+      ),
   );
   route.openapi(
     createRoute({
@@ -141,7 +145,11 @@ export function createBankSyncRoute(service: BankSyncService) {
       },
       responses: resultResponse,
     }),
-    async (c) => c.json(ok(await service.sync(c.get("userId"), c.req.valid("json")?.month)), 200),
+    async (c) =>
+      c.json(
+        ok(await service.sync(c.get("userId"), c.req.valid("json")?.month, c.get("authUserId"))),
+        200,
+      ),
   );
   route.openapi(
     createRoute({
@@ -183,6 +191,7 @@ export function createBankSyncRoute(service: BankSyncService) {
               (c.req.valid("json").candidateId ? [c.req.valid("json").candidateId as string] : []),
             c.get("userId"),
             c.req.valid("json").splitAmounts,
+            c.get("authUserId"),
           ),
         ),
         200,
@@ -209,6 +218,7 @@ export function createBankSyncRoute(service: BankSyncService) {
             c.req.valid("param").id,
             c.req.valid("json").name,
             c.get("userId"),
+            c.get("authUserId"),
           ),
         ),
         200,
@@ -222,7 +232,11 @@ export function createBankSyncRoute(service: BankSyncService) {
       request: { params: idParams },
       responses: statusResponse,
     }),
-    async (c) => c.json(ok(await service.ignore(c.req.valid("param").id, c.get("userId"))), 200),
+    async (c) =>
+      c.json(
+        ok(await service.ignore(c.req.valid("param").id, c.get("userId"), c.get("authUserId"))),
+        200,
+      ),
   );
   route.openapi(
     createRoute({
@@ -238,7 +252,17 @@ export function createBankSyncRoute(service: BankSyncService) {
       responses: statusResponse,
     }),
     async (c) =>
-      c.json(ok(await service.saveIncomeSchedule(c.req.valid("json"), c.get("userId"))), 200),
+      c.json(
+        ok(
+          await service.saveIncomeSchedule(
+            c.req.valid("json"),
+            c.get("userId"),
+            undefined,
+            c.get("authUserId"),
+          ),
+        ),
+        200,
+      ),
   );
   route.openapi(
     createRoute({
@@ -261,6 +285,7 @@ export function createBankSyncRoute(service: BankSyncService) {
             c.req.valid("json"),
             c.get("userId"),
             c.req.valid("param").id,
+            c.get("authUserId"),
           ),
         ),
         200,
@@ -275,7 +300,16 @@ export function createBankSyncRoute(service: BankSyncService) {
       responses: statusResponse,
     }),
     async (c) =>
-      c.json(ok(await service.deleteIncomeSchedule(c.req.valid("param").id, c.get("userId"))), 200),
+      c.json(
+        ok(
+          await service.deleteIncomeSchedule(
+            c.req.valid("param").id,
+            c.get("userId"),
+            c.get("authUserId"),
+          ),
+        ),
+        200,
+      ),
   );
   route.openapi(
     createRoute({
@@ -293,14 +327,18 @@ export function createBankSyncRoute(service: BankSyncService) {
     async (c) =>
       c.json(
         ok(
-          await service.setOwnTransfersVisibility(c.req.valid("json").visibility, c.get("userId")),
+          await service.setOwnTransfersVisibility(
+            c.req.valid("json").visibility,
+            c.get("userId"),
+            c.get("authUserId"),
+          ),
         ),
         200,
       ),
   );
   route.openapi(
     createRoute({ method: "delete", path: "/", tags: ["Bank sync"], responses: statusResponse }),
-    async (c) => c.json(ok(await service.disconnect(c.get("userId"))), 200),
+    async (c) => c.json(ok(await service.disconnect(c.get("userId"), c.get("authUserId"))), 200),
   );
   return route;
 }

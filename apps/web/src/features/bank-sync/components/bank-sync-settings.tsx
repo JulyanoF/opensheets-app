@@ -25,7 +25,11 @@ export function BankSyncSettings() {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [itemIds, setItemIds] = useState("");
+  const [updating, setUpdating] = useState(false);
   const status = query.data;
+  const connections = status?.connections ?? [];
+  const myConnection = status?.myConnection ?? null;
+  const showForm = !myConnection || updating;
 
   async function run(action: () => Promise<unknown>, success: string) {
     try {
@@ -43,33 +47,54 @@ export function BankSyncSettings() {
       description="Você paga no banco e o lançamento é marcado como pago aqui, sem custo, pela leitura do extrato (Meu Pluggy / Open Finance). Só leitura: nada é pago por aqui."
     >
       <div className="grid gap-4">
+        {connections.length ? (
+          <div className="grid gap-2">
+            {connections.map((connection) => (
+              <div
+                key={`${connection.name}-${connection.mine ? "mine" : "other"}`}
+                className="grid gap-0.5 rounded-md bg-muted/50 px-3 py-2"
+              >
+                <p className="min-w-0 text-sm">
+                  <strong>{connection.name}</strong>
+                  {connection.mine ? <span className="text-muted-foreground"> (você)</span> : null}
+                </p>
+                <p className="text-muted-foreground text-xs">
+                  {connection.itemCount} banco(s) conectado(s).
+                  {connection.lastSyncAt
+                    ? ` Última leitura: ${new Date(connection.lastSyncAt).toLocaleString("pt-BR")}.`
+                    : ""}
+                </p>
+                {connection.lastError ? (
+                  <p className="text-destructive text-sm">{connection.lastError}</p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
         {status?.connected ? (
           <>
-            <p className="text-sm">
-              {status.itemCount} banco(s) conectado(s).
-              {status.lastSyncAt
-                ? ` Última leitura: ${new Date(status.lastSyncAt).toLocaleString("pt-BR")}.`
-                : ""}
-            </p>
-            {status.lastError ? (
-              <p className="text-destructive text-sm">{status.lastError}</p>
-            ) : null}
             <p className="text-muted-foreground text-sm">
               Sincronizar o extrato e confirmar pagamentos pendentes fica na página de Lançamentos,
               no botão Sincronizar extrato. Aqui é só a configuração da conexão.
             </p>
             <OwnTransfersVisibilityToggle current={status.ownTransfersVisibility} />
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                disabled={disconnect.isPending}
-                onClick={() => run(() => disconnect.mutateAsync(undefined), "Banco desconectado.")}
-              >
-                Desconectar
-              </Button>
-            </div>
           </>
-        ) : (
+        ) : null}
+        {myConnection && !updating ? (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setUpdating(true)}>
+              Atualizar minha conexão
+            </Button>
+            <Button
+              variant="outline"
+              disabled={disconnect.isPending}
+              onClick={() => run(() => disconnect.mutateAsync(undefined), "Banco desconectado.")}
+            >
+              Desconectar
+            </Button>
+          </div>
+        ) : null}
+        {showForm ? (
           <>
             <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground text-sm">
               <li>
@@ -117,29 +142,38 @@ export function BankSyncSettings() {
                   autoComplete="off"
                 />
               </div>
-              <Button
-                disabled={connect.isPending || !clientId || !clientSecret || !itemIds}
-                onClick={() =>
-                  run(
-                    () =>
-                      connect.mutateAsync({
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  disabled={connect.isPending || !clientId || !clientSecret || !itemIds}
+                  onClick={() =>
+                    run(async () => {
+                      await connect.mutateAsync({
                         clientId: clientId.trim(),
                         clientSecret: clientSecret.trim(),
                         itemIds: itemIds
                           .split(/[\s,]+/)
                           .map((value) => value.trim())
                           .filter(Boolean),
-                      }),
-                    "Banco conectado e extrato lido.",
-                  )
-                }
-              >
-                {connect.isPending ? <LoaderCircle className="animate-spin" /> : null}
-                Conectar e ler extrato
-              </Button>
+                      });
+                      setClientId("");
+                      setClientSecret("");
+                      setItemIds("");
+                      setUpdating(false);
+                    }, "Banco conectado e extrato lido.")
+                  }
+                >
+                  {connect.isPending ? <LoaderCircle className="animate-spin" /> : null}
+                  Conectar e ler extrato
+                </Button>
+                {updating ? (
+                  <Button variant="outline" onClick={() => setUpdating(false)}>
+                    Cancelar
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </>
-        )}
+        ) : null}
 
         <IncomeSchedules schedules={status?.incomeSchedules ?? []} run={run} />
       </div>

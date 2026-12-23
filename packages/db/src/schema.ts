@@ -3222,12 +3222,22 @@ export const sharedAccountInvitesRelations = relations(sharedAccountInvites, ({ 
  * already made at the bank and settle the matching lançamento. Client ID, client secret and
  * item IDs are stored encrypted by the API and never returned to clients. Column names keep
  * the original names; legacy plaintext rows are re-encrypted by the API on first read.
+ *
+ * The connection belongs to the authenticated login (`authUserId`), not to the shared
+ * account as a whole: each linked login keeps its own credentials and items, while the
+ * financial data it feeds stays under the data owner (`userId`). Connecting, updating or
+ * disconnecting one login's connection never touches another login's.
  */
 export const bankSyncConnections = pgTable(
   "bank_sync_connections",
   {
+    /** Data owner whose lançamentos this connection feeds. */
     userId: uuid("user_id")
-      .primaryKey()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** Authenticated login that owns these credentials. */
+    authUserId: uuid("auth_user_id")
+      .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     provider: varchar("provider", { length: 30 }).notNull().default("pluggy"),
     clientIdEncrypted: text("client_id").notNull(),
@@ -3251,6 +3261,8 @@ export const bankSyncConnections = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    primaryKey({ columns: [table.userId, table.authUserId] }),
+    index("bank_sync_connections_auth_user_id_idx").on(table.authUserId),
     check(
       "bank_sync_connections_own_transfers_visibility_check",
       sql`${table.ownTransfersVisibility} is null or ${table.ownTransfersVisibility} in ('hide', 'show')`,

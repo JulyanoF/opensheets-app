@@ -5,16 +5,41 @@ import {
   bankSyncMatches,
   bankSyncRules,
   db,
+  user,
 } from "@openmonetis/db";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { BankSyncRepository } from "../services/bank-sync.service";
 
+// A connection belongs to one authenticated login (`authUserId`) feeding the
+// shared account of the data owner (`userId`). Every write below is scoped
+// to both, so one login can never replace or delete another login's
+// credentials.
+const ownConnection = (userId: string, authUserId: string) =>
+  and(eq(bankSyncConnections.userId, userId), eq(bankSyncConnections.authUserId, authUserId));
+
 export const bankSyncRepository: BankSyncRepository = {
-  async getConnection(userId) {
+  async listConnections(userId) {
+    const rows = await db
+      .select({
+        connection: bankSyncConnections,
+        authName: user.name,
+        authEmail: user.email,
+      })
+      .from(bankSyncConnections)
+      .innerJoin(user, eq(user.id, bankSyncConnections.authUserId))
+      .where(eq(bankSyncConnections.userId, userId))
+      .orderBy(asc(bankSyncConnections.createdAt));
+    return rows.map((row) => ({
+      ...row.connection,
+      authName: row.authName,
+      authEmail: row.authEmail,
+    }));
+  },
+  async getConnection(userId, authUserId) {
     const [row] = await db
       .select()
       .from(bankSyncConnections)
-      .where(eq(bankSyncConnections.userId, userId));
+      .where(ownConnection(userId, authUserId));
     return row ?? null;
   },
   async upsertConnection(data) {
@@ -22,7 +47,7 @@ export const bankSyncRepository: BankSyncRepository = {
       .insert(bankSyncConnections)
       .values(data)
       .onConflictDoUpdate({
-        target: bankSyncConnections.userId,
+        target: [bankSyncConnections.userId, bankSyncConnections.authUserId],
         set: {
           clientIdEncrypted: data.clientIdEncrypted,
           clientSecretEncrypted: data.clientSecretEncrypted,
@@ -35,25 +60,27 @@ export const bankSyncRepository: BankSyncRepository = {
     return row;
   },
   async updateOwnTransfersVisibility(userId, visibility) {
+    // The show/hide choice is about the shared confirmation list, so it is
+    // kept in step on every login connection of the account.
     await db
       .update(bankSyncConnections)
       .set({ ownTransfersVisibility: visibility, updatedAt: new Date() })
       .where(eq(bankSyncConnections.userId, userId));
   },
-  async updateConnectionCredentials(userId, data) {
+  async updateConnectionCredentials(userId, authUserId, data) {
     await db
       .update(bankSyncConnections)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(bankSyncConnections.userId, userId));
+      .where(ownConnection(userId, authUserId));
   },
-  async deleteConnection(userId) {
-    await db.delete(bankSyncConnections).where(eq(bankSyncConnections.userId, userId));
+  async deleteConnection(userId, authUserId) {
+    await db.delete(bankSyncConnections).where(ownConnection(userId, authUserId));
   },
-  async updateSyncState(userId, state) {
+  async updateSyncState(userId, authUserId, state) {
     await db
       .update(bankSyncConnections)
       .set({ ...state, updatedAt: new Date() })
-      .where(eq(bankSyncConnections.userId, userId));
+      .where(ownConnection(userId, authUserId));
   },
   async listMatches(userId, statuses, limit) {
     return db

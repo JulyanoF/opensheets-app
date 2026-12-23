@@ -42,7 +42,13 @@ import type {
 import { badRequest, notFound } from "../utils/errors";
 
 export type BankSyncConnectionRecord = {
+  /** Data owner whose lançamentos this connection feeds. */
   userId: string;
+  /** Authenticated login that owns these credentials. */
+  authUserId: string;
+  /** Login display name/email, for status and person attribution. */
+  authName?: string | null;
+  authEmail?: string | null;
   clientIdEncrypted: string;
   clientSecretEncrypted: string;
   itemIdsEncrypted: string[];
@@ -81,21 +87,25 @@ export type IncomeScheduleRecord = {
 };
 
 export type BankSyncRepository = {
-  getConnection(userId: string): Promise<BankSyncConnectionRecord | null>;
+  /** Every login connection feeding this data owner's account. */
+  listConnections(userId: string): Promise<BankSyncConnectionRecord[]>;
+  getConnection(userId: string, authUserId: string): Promise<BankSyncConnectionRecord | null>;
   upsertConnection(
     data: Omit<BankSyncConnectionRecord, "lastSyncAt" | "lastError" | "ownTransfersVisibility">,
   ): Promise<BankSyncConnectionRecord>;
   updateOwnTransfersVisibility(userId: string, visibility: OwnTransfersVisibility): Promise<void>;
   updateConnectionCredentials(
     userId: string,
+    authUserId: string,
     data: Pick<
       BankSyncConnectionRecord,
       "clientIdEncrypted" | "clientSecretEncrypted" | "itemIdsEncrypted"
     >,
   ): Promise<void>;
-  deleteConnection(userId: string): Promise<void>;
+  deleteConnection(userId: string, authUserId: string): Promise<void>;
   updateSyncState(
     userId: string,
+    authUserId: string,
     state: { lastSyncAt?: Date; lastError: string | null },
   ): Promise<void>;
   listMatches(
@@ -218,6 +228,8 @@ export type BankDebit = {
   receiver?: { name?: string | null; documentNumber?: string | null } | null;
   /** Holder of the connected account; used in memory only, never stored. */
   accountOwner?: string | null;
+  /** Person of the login whose connection read this movement, when known. */
+  personId?: string | null;
 };
 
 export type BankCardExpense = {
@@ -226,6 +238,8 @@ export type BankCardExpense = {
   sourceBank?: string | null;
   /** Account holder reported by the provider; matched to a person, never stored raw. */
   ownerName?: string | null;
+  /** Person of the login whose connection read this purchase, when known. */
+  personId?: string | null;
   description: string;
   amount: number;
   date: string;
@@ -280,7 +294,9 @@ export type BankSyncTransactions = {
   ): Promise<void>;
   /** Names of the account owners (people), to spot own-account transfers. */
   listOwnerNames?(userId: string): Promise<string[]>;
-  listOwners?(userId: string): Promise<Array<{ id: string; name: string }>>;
+  listOwners?(
+    userId: string,
+  ): Promise<Array<{ id: string; name: string; email?: string | null; role?: string }>>;
   /** Existing expense category/subcategory names, for name suggestions. */
   listCategoryNames?(userId: string): Promise<string[]>;
 };
@@ -847,12 +863,55 @@ export function createBankSyncService(
         encrypt(decryptOrLegacy(itemId)),
       ),
     };
-    await repository.updateConnectionCredentials(connection.userId, {
+    await repository.updateConnectionCredentials(connection.userId, connection.authUserId, {
       clientIdEncrypted: migrated.clientIdEncrypted,
       clientSecretEncrypted: migrated.clientSecretEncrypted,
       itemIdsEncrypted: migrated.itemIdsEncrypted,
     });
     return migrated;
+  }
+
+  /** All login connections of the account, legacy credentials re-encrypted. */
+  async function listConnections(userId: string) {
+    const stored = await repository.listConnections(userId);
+    const connections: BankSyncConnectionRecord[] = [];
+    for (const connection of stored) connections.push(await ensureEncrypted(connection));
+    return connections;
+  }
+
+  type OwnerPerson = { id: string; name: string; email?: string | null; role?: string };
+
+  /**
+   * The person a login connection belongs to: the login's email matched to a
+   * person, the data owner's own login matched to the admin person, or a
+   * unique name match. Movements read through that connection are that
+   * person's, so suggestions never cross to the other person's lançamentos
+   * even when the provider holder name is abbreviated.
+   */
+  function connectionPersonId(
+    connection: BankSyncConnectionRecord,
+    owners: readonly OwnerPerson[],
+  ): string | null {
+    const email = connection.authEmail?.trim().toLowerCase();
+    if (email) {
+      const byEmail = owners.filter((owner) => owner.email?.trim().toLowerCase() === email);
+      if (byEmail.length === 1) return byEmail[0].id;
+    }
+    if (connection.authUserId === connection.userId) {
+      const admin = owners.filter((owner) => owner.role === "admin");
+      if (admin.length === 1) return admin[0].id;
+    }
+    return matchOwnerPersonId(connection.authName, owners);
+  }
+
+  function presentConnection(connection: BankSyncConnectionRecord, authUserId: string) {
+    return {
+      name: connection.authName?.trim() || "Conta conectada",
+      mine: connection.authUserId === authUserId,
+      itemCount: connection.itemIdsEncrypted.length,
+      lastSyncAt: connection.lastSyncAt?.toISOString() ?? null,
+      lastError: connection.lastError ?? null,
+    };
   }
 
   function toSchedule(record: IncomeScheduleRecord): IncomeSchedule {
@@ -1399,19 +1458,19 @@ export function createBankSyncService(
     if (knownRules) for (const key of doomed) knownRules.delete(key);
   }
 
-  async function status(userId: string) {
+  async function status(userId: string, authUserId: string = userId) {
     // One pending read serves both the displayed window (newest 50) and the
     // resolution phases below (up to 500). Each query is a ~125ms
     // round-trip serialized through the single-connection pool, so this
     // screen must not re-list the same rows phase after phase, and must
     // never call the provider for rows nobody is looking at.
-    const [storedConnection, initialPending, initialRecent, schedules] = await Promise.all([
-      repository.getConnection(userId),
+    const [connections, initialPending, initialRecent, schedules] = await Promise.all([
+      listConnections(userId),
       repository.listMatches(userId, ["pending"], 500),
       repository.listMatches(userId, ["auto", "confirmed"], 10),
       repository.listIncomeSchedules(userId),
     ]);
-    const connection = storedConnection ? await ensureEncrypted(storedConnection) : null;
+    const connection = connections[0] ?? null;
     let allPending = initialPending;
     let recent = initialRecent;
     const resolvedRecent: BankSyncMatchRecord[] = [];
@@ -1482,23 +1541,43 @@ export function createBankSyncService(
         sourceBackfillAttempts.set(userId, { signature, at: now().getTime() });
         try {
           const oldest = missingSource.map((match) => toDateString(match.date)).sort()[0];
-          const read = await gateway.listDebits({
-            clientId: decrypt(connection.clientIdEncrypted),
-            clientSecret: decrypt(connection.clientSecretEncrypted),
-            itemIds: connection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
-            dateFrom: oldest,
-            dateTo: toDateString(now()),
-          });
           const missingIds = new Set(missingSource.map((match) => match.externalId));
           const owners = (await transactions.listOwners?.(userId)) ?? [];
-          const sources = read.debits.flatMap((debit) => {
-            const sourceBank = cleanInstitutionName(debit.sourceBank);
-            const personId = matchOwnerPersonId(debit.accountOwner, owners);
-            const senderKey = senderKeyForDebit(debit);
-            return (sourceBank || personId || senderKey) && missingIds.has(debit.externalId)
-              ? [{ externalId: debit.externalId, sourceBank, personId, senderKey }]
-              : [];
-          });
+          const sources: Array<{
+            externalId: string;
+            sourceBank: string | null;
+            personId: string | null;
+            senderKey: string | null;
+          }> = [];
+          const filledIds = new Set<string>();
+          for (const loginConnection of connections) {
+            if (filledIds.size >= missingIds.size) break;
+            try {
+              const read = await gateway.listDebits({
+                clientId: decrypt(loginConnection.clientIdEncrypted),
+                clientSecret: decrypt(loginConnection.clientSecretEncrypted),
+                itemIds: loginConnection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
+                dateFrom: oldest,
+                dateTo: toDateString(now()),
+              });
+              const loginPersonId = connectionPersonId(loginConnection, owners);
+              for (const debit of read.debits) {
+                if (!missingIds.has(debit.externalId) || filledIds.has(debit.externalId)) {
+                  continue;
+                }
+                const sourceBank = cleanInstitutionName(debit.sourceBank);
+                const personId = loginPersonId ?? matchOwnerPersonId(debit.accountOwner, owners);
+                const senderKey = senderKeyForDebit(debit);
+                if (sourceBank || personId || senderKey) {
+                  sources.push({ externalId: debit.externalId, sourceBank, personId, senderKey });
+                  filledIds.add(debit.externalId);
+                }
+              }
+            } catch {
+              // One login connection failing must not block the other's
+              // backfill, nor the sync screen.
+            }
+          }
           if (sources.length) {
             await repository.updateMatchSources(userId, sources);
             const byExternalId = new Map(sources.map((source) => [source.externalId, source]));
@@ -1583,7 +1662,8 @@ export function createBankSyncService(
     // wording, or outside the reading window, included), "show" lists them
     // like any other pending, and no choice yet keeps them out of the list
     // and asks — the first appearance is never decided silently.
-    const ownTransfersVisibility = connection?.ownTransfersVisibility ?? null;
+    const ownTransfersVisibility =
+      connections.find((entry) => entry.ownTransfersVisibility)?.ownTransfersVisibility ?? null;
     let ownPendingIds = new Set<string>();
     let ownTransfersPendingCount = 0;
     if (connection && (allPending.length || ownTransfersVisibility === null)) {
@@ -1997,11 +2077,19 @@ export function createBankSyncService(
     const categoryNames = pending.some((match) => match.direction !== "credit")
       ? await (transactions.listCategoryNames?.(userId) ?? Promise.resolve([])).catch(() => [])
       : [];
+    const presentedConnections = connections.map((entry) => presentConnection(entry, authUserId));
     return {
-      connected: connection !== null,
-      itemCount: connection?.itemIdsEncrypted.length ?? 0,
-      lastSyncAt: connection?.lastSyncAt?.toISOString() ?? null,
-      lastError: connection?.lastError ?? null,
+      connected: connections.length > 0,
+      itemCount: connections.reduce((total, entry) => total + entry.itemIdsEncrypted.length, 0),
+      lastSyncAt:
+        connections
+          .map((entry) => entry.lastSyncAt)
+          .filter((date): date is Date => date !== null)
+          .sort((a, b) => b.getTime() - a.getTime())[0]
+          ?.toISOString() ?? null,
+      lastError: connections.find((entry) => entry.lastError)?.lastError ?? null,
+      connections: presentedConnections,
+      myConnection: presentedConnections.find((entry) => entry.mine) ?? null,
       ownTransfersVisibility,
       ownTransfersPendingCount,
       // While the choice is open, own-account transfers stay out of the
@@ -2133,48 +2221,104 @@ export function createBankSyncService(
     };
   }
 
-  async function connect(input: ConnectBankSyncInput, userId: string) {
+  /**
+   * Connects (or updates) the authenticated login's own bank connection.
+   * The other login's connection and credentials are never touched. The
+   * first reading runs right away; if this login's credentials fail, that
+   * error surfaces even when the other connection read fine, so a wrong
+   * secret is not masked by the partner's working connection.
+   */
+  async function connect(input: ConnectBankSyncInput, userId: string, authUserId: string = userId) {
     await repository.upsertConnection({
       userId,
+      authUserId,
       clientIdEncrypted: encrypt(input.clientId),
       clientSecretEncrypted: encrypt(input.clientSecret),
       itemIdsEncrypted: [...new Set(input.itemIds)].map((itemId) => encrypt(itemId)),
     });
-    return sync(userId);
+    const { result, failures } = await syncConnections(userId);
+    const ownFailure = failures.find((failure) => failure.authUserId === authUserId);
+    if (ownFailure) throw ownFailure.error;
+    return result;
   }
 
-  async function sync(userId: string, month?: string) {
-    const storedConnection = await repository.getConnection(userId);
-    if (!storedConnection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
-    const connection = await ensureEncrypted(storedConnection);
-    try {
-      const today = toDateString(now());
-      if (month && month > today.slice(0, 7)) {
-        throw badRequest("Escolha um mês até o mês atual.", "BANK_SYNC_INVALID_MONTH");
+  async function sync(userId: string, month?: string, authUserId: string = userId) {
+    const { result, failures, connectionCount } = await syncConnections(userId, month);
+    // Every connection failing is a failed reading; one failing while the
+    // other synced is reported in the result and in that connection's
+    // status, without blocking the other login's movements.
+    if (failures.length && failures.length >= connectionCount) {
+      throw failures[0].error;
+    }
+    void authUserId;
+    return result;
+  }
+
+  async function syncConnections(userId: string, month?: string) {
+    const connections = await listConnections(userId);
+    if (!connections.length) {
+      throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+    }
+    const today = toDateString(now());
+    if (month && month > today.slice(0, 7)) {
+      throw badRequest("Escolha um mês até o mês atual.", "BANK_SYNC_INVALID_MONTH");
+    }
+    // Manual month: read that month's statement, reaching back the early
+    // tolerance (bills paid weeks before the due date) and forward the normal tolerance for late payments,
+    // and reprocess ignored/pending rows. Normal reading keeps the recent
+    // lookback window.
+    const dateFrom = month
+      ? shiftDate(`${month}-01`, -bankSyncEarlyToleranceDays)
+      : shiftDate(today, -bankSyncLookbackDays);
+    const dateTo = month ? shiftDate(endOfMonth(month), bankSyncToleranceDays) : undefined;
+    const owners = (await transactions.listOwners?.(userId)) ?? [];
+    // Read every login connection of the shared account. Each movement is
+    // tagged with the person of the login that read it; the same provider
+    // movement seen through two connections (a shared/joint account, or a
+    // transfer whose two legs live in different logins) enters once, while
+    // both legs of a transfer between the two people are seen together so
+    // the neutral own-transfer detection covers them.
+    const failures: Array<{ authUserId: string; error: unknown }> = [];
+    const readConnections: BankSyncConnectionRecord[] = [];
+    const debitByExternalId = new Map<string, BankDebit>();
+    const cardExpenseByExternalId = new Map<string, BankCardExpense>();
+    for (const connection of connections) {
+      try {
+        const read = await gateway.listDebits({
+          clientId: decrypt(connection.clientIdEncrypted),
+          clientSecret: decrypt(connection.clientSecretEncrypted),
+          itemIds: connection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
+          dateFrom,
+          dateTo,
+        });
+        readConnections.push(connection);
+        const personId = connectionPersonId(connection, owners);
+        for (const debit of read.debits) {
+          if (debit.date < dateFrom || (dateTo && debit.date > dateTo)) continue;
+          if (!debitByExternalId.has(debit.externalId)) {
+            debitByExternalId.set(debit.externalId, { ...debit, personId });
+          }
+        }
+        for (const expense of read.cardExpenses) {
+          if (!cardExpenseByExternalId.has(expense.externalId)) {
+            cardExpenseByExternalId.set(expense.externalId, { ...expense, personId });
+          }
+        }
+      } catch (error) {
+        failures.push({ authUserId: connection.authUserId, error });
+        await repository.updateSyncState(userId, connection.authUserId, {
+          lastError: error instanceof Error ? error.message.slice(0, 300) : "Erro na sincronização",
+        });
       }
-      // Manual month: read that month's statement, reaching back the early
-      // tolerance (bills paid weeks before the due date) and forward the normal tolerance for late payments,
-      // and reprocess ignored/pending rows. Normal reading keeps the recent
-      // lookback window.
-      const dateFrom = month
-        ? shiftDate(`${month}-01`, -bankSyncEarlyToleranceDays)
-        : shiftDate(today, -bankSyncLookbackDays);
-      const dateTo = month ? shiftDate(endOfMonth(month), bankSyncToleranceDays) : undefined;
-      const read = await gateway.listDebits({
-        clientId: decrypt(connection.clientIdEncrypted),
-        clientSecret: decrypt(connection.clientSecretEncrypted),
-        itemIds: connection.itemIdsEncrypted.map((itemId) => decrypt(itemId)),
-        dateFrom,
-        dateTo,
-      });
-      const debits = read.debits.filter(
-        (debit) => debit.date >= dateFrom && (!dateTo || debit.date <= dateTo),
-      );
+    }
+    const debits = [...debitByExternalId.values()];
+    const readCardExpenses = [...cardExpenseByExternalId.values()];
+    try {
       // Movements already known (pending/auto) are skipped below, so stamp
       // their origin bank here; otherwise the pending list would keep
       // showing old rows without the bank until they are resolved.
-      const owners = (await transactions.listOwners?.(userId)) ?? [];
-      const movementPersonId = (debit: BankDebit) => matchOwnerPersonId(debit.accountOwner, owners);
+      const movementPersonId = (debit: BankDebit) =>
+        debit.personId ?? matchOwnerPersonId(debit.accountOwner, owners);
       await repository.updateMatchSources?.(
         userId,
         debits.flatMap((debit) => {
@@ -2187,7 +2331,7 @@ export function createBankSyncService(
       );
       // Card purchases reach further back than the statement window (the
       // gateway already bounds them); only the manual month's end applies.
-      const cardExpenses = read.cardExpenses.filter((expense) => !dateTo || expense.date <= dateTo);
+      const cardExpenses = readCardExpenses.filter((expense) => !dateTo || expense.date <= dateTo);
       if (cardExpenses.length) {
         await repository.upsertCardExpenses(
           userId,
@@ -2195,7 +2339,7 @@ export function createBankSyncService(
             externalId: expense.externalId,
             cardName: expense.cardName,
             sourceBank: cleanInstitutionName(expense.sourceBank),
-            personId: matchOwnerPersonId(expense.ownerName, owners),
+            personId: expense.personId ?? matchOwnerPersonId(expense.ownerName, owners),
             description: expense.description,
             amount: expense.amount.toFixed(2),
             date: new Date(`${expense.date}T12:00:00.000Z`),
@@ -2210,7 +2354,8 @@ export function createBankSyncService(
         );
       }
       const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
-      const ownTransfersVisibility = connection.ownTransfersVisibility ?? null;
+      const ownTransfersVisibility =
+        connections.find((entry) => entry.ownTransfersVisibility)?.ownTransfersVisibility ?? null;
       // Own-account transfers only changed pockets: they never settle
       // expense/income by themselves and never teach a learned link; a
       // generic rule learned from one before is removed so it cannot
@@ -2677,18 +2822,30 @@ export function createBankSyncService(
           );
         }
       }
-      await repository.updateSyncState(userId, { lastSyncAt: now(), lastError: null });
+      for (const connection of readConnections) {
+        await repository.updateSyncState(userId, connection.authUserId, {
+          lastSyncAt: now(),
+          lastError: null,
+        });
+      }
       return {
-        read: debits.length,
-        settled,
-        pending,
-        month: month ?? null,
-        cardExpenses: cardExpenses.length,
+        result: {
+          read: debits.length,
+          settled,
+          pending,
+          month: month ?? null,
+          cardExpenses: cardExpenses.length,
+          failedConnections: failures.length,
+        },
+        failures,
+        connectionCount: connections.length,
       };
     } catch (error) {
-      await repository.updateSyncState(userId, {
-        lastError: error instanceof Error ? error.message.slice(0, 300) : "Erro na sincronização",
-      });
+      for (const connection of readConnections) {
+        await repository.updateSyncState(userId, connection.authUserId, {
+          lastError: error instanceof Error ? error.message.slice(0, 300) : "Erro na sincronização",
+        });
+      }
       throw error;
     }
   }
@@ -2940,11 +3097,12 @@ export function createBankSyncService(
     candidateIds: string[],
     userId: string,
     splitAmounts?: number[],
+    authUserId: string = userId,
   ) {
     const match = await repository.findMatch(userId, matchId);
     if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
     // Double tap / retry after success: already resolved is success, not error.
-    if (match.status !== "pending") return status(userId);
+    if (match.status !== "pending") return status(userId, authUserId);
     const existing = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
     const slots =
       match.direction === "credit"
@@ -3038,10 +3196,15 @@ export function createBankSyncService(
         new Map([[toDateString(match.date).slice(0, 7), existing]]),
       );
     }
-    return status(userId);
+    return status(userId, authUserId);
   }
 
-  async function saveIncomeSchedule(input: SaveIncomeScheduleInput, userId: string, id?: string) {
+  async function saveIncomeSchedule(
+    input: SaveIncomeScheduleInput,
+    userId: string,
+    id?: string,
+    authUserId: string = userId,
+  ) {
     const data = {
       name: input.name,
       kind: input.kind,
@@ -3060,13 +3223,13 @@ export function createBankSyncService(
     } else {
       await repository.insertIncomeSchedule({ userId, ...data });
     }
-    return status(userId);
+    return status(userId, authUserId);
   }
 
-  async function deleteIncomeSchedule(id: string, userId: string) {
+  async function deleteIncomeSchedule(id: string, userId: string, authUserId: string = userId) {
     const removed = await repository.deleteIncomeSchedule(userId, id);
     if (!removed) throw notFound("Income schedule not found", "INCOME_SCHEDULE_NOT_FOUND");
-    return status(userId);
+    return status(userId, authUserId);
   }
 
   /**
@@ -3075,12 +3238,17 @@ export function createBankSyncService(
    * description, so the next occurrences enter alone with that name even
    * without fixed dates.
    */
-  async function confirmNamed(matchId: string, rawName: string, userId: string) {
+  async function confirmNamed(
+    matchId: string,
+    rawName: string,
+    userId: string,
+    authUserId: string = userId,
+  ) {
     const name = rawName.trim().slice(0, 120);
     if (!name) throw badRequest("Informe um nome para esse lançamento.", "BANK_SYNC_INVALID_NAME");
     const match = await repository.findMatch(userId, matchId);
     if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
-    if (match.status !== "pending") return status(userId);
+    if (match.status !== "pending") return status(userId, authUserId);
     if (isCardBillPayment(match.description)) {
       throw badRequest(
         "Pagamento de fatura não vira despesa nova: vincule ao lançamento do cartão ou ignore.",
@@ -3150,7 +3318,7 @@ export function createBankSyncService(
         : [namedMarkerFor(namedCandidate), ...(senderKey ? [{ senderKey }] : [])],
     });
     if (!isolated) await resolveEqualPending(match, name, "named", userId);
-    return status(userId);
+    return status(userId, authUserId);
   }
 
   /**
@@ -3166,12 +3334,12 @@ export function createBankSyncService(
    * and a payroll credit launches isolated, without propagation, so the
    * salary/13º around it are never hijacked.
    */
-  async function ignore(matchId: string, userId: string) {
+  async function ignore(matchId: string, userId: string, authUserId: string = userId) {
     const match = await repository.findMatch(userId, matchId);
     if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
     // Double tap / retry after success: already resolved is success, and
     // the atomic claim below keeps a concurrent tap from creating twice.
-    if (match.status !== "pending") return status(userId);
+    if (match.status !== "pending") return status(userId, authUserId);
     const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
     const neutral = neutralStatementException(match, ownerNames);
     if (neutral) {
@@ -3181,7 +3349,7 @@ export function createBankSyncService(
         candidates: [],
       });
       await deleteLearnedRules(userId, match.description, undefined, senderMarkerOf(match));
-      return status(userId);
+      return status(userId, authUserId);
     }
     const name = statementEntryName(match.description);
     const originalCandidates = match.candidates;
@@ -3191,7 +3359,7 @@ export function createBankSyncService(
       matchedName: name,
       candidates: [statementEntryMarker],
     });
-    if (!claimed) return status(userId);
+    if (!claimed) return status(userId, authUserId);
     try {
       await settleStatementEntry(userId, match);
     } catch (error) {
@@ -3206,7 +3374,7 @@ export function createBankSyncService(
     if (!isPayrollCredit(match.description)) {
       await resolveEqualPending(match, name, "statement", userId);
     }
-    return status(userId);
+    return status(userId, authUserId);
   }
 
   /**
@@ -3215,9 +3383,15 @@ export function createBankSyncService(
    * back the recently neutralized ones (inside the reading window) as
    * normal pendings. A movement the user explicitly ignored never returns.
    */
-  async function setOwnTransfersVisibility(visibility: OwnTransfersVisibility, userId: string) {
-    const connection = await repository.getConnection(userId);
-    if (!connection) throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+  async function setOwnTransfersVisibility(
+    visibility: OwnTransfersVisibility,
+    userId: string,
+    authUserId: string = userId,
+  ) {
+    const connections = await repository.listConnections(userId);
+    if (!connections.length) {
+      throw notFound("Bank connection not found", "BANK_SYNC_NOT_CONNECTED");
+    }
     await repository.updateOwnTransfersVisibility(userId, visibility);
     if (visibility === "hide") {
       const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
@@ -3246,12 +3420,13 @@ export function createBankSyncService(
         });
       }
     }
-    return status(userId);
+    return status(userId, authUserId);
   }
 
-  async function disconnect(userId: string) {
-    await repository.deleteConnection(userId);
-    return status(userId);
+  /** Disconnects only the authenticated login's own connection. */
+  async function disconnect(userId: string, authUserId: string = userId) {
+    await repository.deleteConnection(userId, authUserId);
+    return status(userId, authUserId);
   }
 
   return {
@@ -3480,7 +3655,7 @@ function cardBillEvidence(bill: BankCardBill, query: BankCardBillQuery) {
 /** Holder name from the provider matched to a registered person, if unique. */
 function matchOwnerPersonId(
   ownerName: string | null | undefined,
-  owners: Array<{ id: string; name: string }>,
+  owners: ReadonlyArray<{ id: string; name: string }>,
 ): string | null {
   const ownerTokens = identityTokens(ownerName);
   if (!ownerTokens.length) return null;

@@ -1736,6 +1736,7 @@ export function selectBankSyncAccountId(
   accounts: readonly BankSyncAccountCandidate[],
   sourceBank?: string | null,
   personName?: string | null,
+  options?: { personIsAdmin?: boolean },
 ): string | null | undefined {
   const name = sourceBank?.trim().slice(0, 120);
   // An aggregator connector is not a bank account.
@@ -1749,7 +1750,6 @@ export function selectBankSyncAccountId(
     return accountKey && (key.includes(accountKey) || accountKey.includes(key));
   });
   if (!contained.length) return undefined;
-  if (contained.length === 1) return contained[0].id;
 
   const personTokens = new Set(nameTokens(personName).filter((token) => token.length > 2));
   if (personTokens.size) {
@@ -1763,8 +1763,15 @@ export function selectBankSyncAccountId(
       return scored[0].account.id;
     }
     if (scored[0].score > 0) return null;
+    // No account at this bank carries this person's name. The data owner's
+    // own account is usually named by the bank alone, so it still resolves
+    // for them; for anyone else the only same-bank account is the other
+    // person's — report "none yet" so the caller creates theirs instead of
+    // settling onto the wrong account.
+    if (options?.personIsAdmin === false) return undefined;
   }
 
+  if (contained.length === 1) return contained[0].id;
   const exact = contained.filter((account) => bankAccountNameKey(account.name) === key);
   return exact.length === 1 ? exact[0].id : null;
 }

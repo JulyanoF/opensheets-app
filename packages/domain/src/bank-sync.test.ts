@@ -798,6 +798,21 @@ describe("selectBankSyncAccountId", () => {
     assert.equal(selectBankSyncAccountId(accounts, "Banco Beta"), "beta");
     assert.equal(selectBankSyncAccountId(accounts, "MeuPluggy", "Maria Souza"), undefined);
   });
+
+  it("only the owner's same-bank account exists: the other person gets her own created", () => {
+    const onlyOwner = [{ id: "joao", name: "Banco Alfa" }];
+    // The data owner's account is named by the bank alone and resolves for him.
+    assert.equal(
+      selectBankSyncAccountId(onlyOwner, "Banco Alfa", "João Silva", { personIsAdmin: true }),
+      "joao",
+    );
+    // For Maria that same account is the other person's: undefined lets the
+    // caller create "Banco Alfa Maria" instead of settling onto his account.
+    assert.equal(
+      selectBankSyncAccountId(onlyOwner, "Banco Alfa", "Maria Souza", { personIsAdmin: false }),
+      undefined,
+    );
+  });
 });
 
 describe("recurringCardSubscriptionIds", () => {

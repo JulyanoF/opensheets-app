@@ -69,11 +69,27 @@ export const BankCardBillSchema = z.object({
 });
 export type BankCardBill = z.infer<typeof BankCardBillSchema>;
 
+/** One login's bank connection inside the shared account. */
+export const BankSyncConnectionStatusSchema = z.object({
+  /** Display name of the login that owns this connection. */
+  name: z.string(),
+  /** True for the authenticated login's own connection. */
+  mine: z.boolean(),
+  itemCount: z.number().int(),
+  lastSyncAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+export type BankSyncConnectionStatus = z.infer<typeof BankSyncConnectionStatusSchema>;
+
 export const BankSyncStatusSchema = z.object({
   connected: z.boolean(),
   itemCount: z.number().int(),
   lastSyncAt: z.string().nullable(),
   lastError: z.string().nullable(),
+  /** Every login connection feeding this account, each with its own state. */
+  connections: z.array(BankSyncConnectionStatusSchema).default([]),
+  /** The authenticated login's own connection; null when it has none yet. */
+  myConnection: BankSyncConnectionStatusSchema.nullable().default(null),
   /**
    * Saved choice for transfers between the holder's own accounts in the
    * confirmation list; null = not chosen yet, ask on first appearance.
@@ -169,6 +185,8 @@ export const BankSyncResultSchema = z.object({
   pending: z.number().int(),
   month: z.string().nullable(),
   cardExpenses: z.number().int(),
+  /** Connections that failed this reading; the others still synced. */
+  failedConnections: z.number().int().default(0),
 });
 export type BankSyncResult = z.infer<typeof BankSyncResultSchema>;
 
