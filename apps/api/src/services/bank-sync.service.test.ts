@@ -390,6 +390,57 @@ describe("bank sync service", () => {
     assert.equal(january.bill?.total, 300);
   });
 
+  it("flags a non-installment purchase repeated at the same amount in another cycle", async () => {
+    const expense = (
+      externalId: string,
+      description: string,
+      amount: number,
+      date: string,
+      dueDate: string,
+      installmentNumber: number | null = null,
+      totalInstallments: number | null = null,
+    ) => ({
+      externalId,
+      cardName: "Banco A",
+      description,
+      amount,
+      date,
+      status: "posted" as const,
+      installmentNumber,
+      totalInstallments,
+      billKey: `acc-1:ciclo-${dueDate}`,
+      billDueDate: dueDate,
+    });
+    const { service } = setup({
+      debits: [],
+      cardExpenses: [
+        expense("sub-nov", "STREAMING EXEMPLO - DOCTO: 111", 29.9, "2026-11-10", "2026-11-20"),
+        expense("sub-dec", "STREAMING EXEMPLO - DOCTO: 222", 29.9, "2026-12-10", "2026-12-20"),
+        expense("parcel-dec", "LOJA EXEMPLO", 100, "2026-12-11", "2026-12-20", 2, 3),
+        expense("parcel-nov", "LOJA EXEMPLO", 100, "2026-11-11", "2026-11-20", 1, 3),
+        expense("market-dec", "MERCADO EXEMPLO", 80, "2026-12-12", "2026-12-20"),
+        expense("market-nov", "MERCADO EXEMPLO", 95.5, "2026-11-12", "2026-11-20"),
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const december = await service.cardBill("user-1", {
+      name: "Cartão principal",
+      period: "2026-12",
+      dueDate: "2026-12-20",
+      amount: 209.9,
+      personName: "João",
+    });
+    const byDescription = new Map(
+      december.bill?.expenses.map((item) => [item.description, item.recurringSubscription]),
+    );
+    assert.equal(byDescription.get("STREAMING EXEMPLO - DOCTO: 222"), true);
+    assert.equal(byDescription.get("LOJA EXEMPLO"), false);
+    assert.equal(byDescription.get("MERCADO EXEMPLO"), false);
+  });
+
   it("never shows one person's card fatura inside the other person's card entry", async () => {
     const joao = "11111111-1111-4111-8111-111111111111";
     const maria = "22222222-2222-4222-8222-222222222222";

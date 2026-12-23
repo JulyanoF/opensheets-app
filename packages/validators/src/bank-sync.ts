@@ -48,6 +48,8 @@ export const BankCardExpenseSchema = z.object({
   status: z.enum(["posted", "pending"]),
   installmentNumber: z.number().int().nullable(),
   totalInstallments: z.number().int().nullable(),
+  /** Same establishment and amount in another bill cycle: likely subscription. */
+  recurringSubscription: z.boolean().default(false),
 });
 export type BankCardExpense = z.infer<typeof BankCardExpenseSchema>;
 

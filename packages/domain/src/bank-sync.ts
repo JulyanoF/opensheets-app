@@ -541,6 +541,65 @@ export function sameBankDescription(a: string, b: string) {
   return bankDescriptionKeysMatch(bankSyncDescriptionKey(a), bankSyncDescriptionKey(b));
 }
 
+export type BankCardExpenseHistoryItem = {
+  id: string;
+  /** Provider card account identity; history never crosses cards/people. */
+  accountKey: string;
+  description: string;
+  amount: number;
+  /** Bill cycle month (YYYY-MM), falling back to the purchase month. */
+  cycleMonth: string;
+  installmentNumber: number | null;
+  totalInstallments: number | null;
+};
+
+/**
+ * Non-installment card purchases that look like a subscription: the same
+ * establishment, for exactly the same amount, in at least two distinct
+ * bill cycles on the same card. No service list is involved — the card's
+ * own stored history is the evidence. Installment purchases never count,
+ * even when every parcel has the same amount, and a description made only
+ * of operation wording ("COMPRA CARTAO") names no establishment.
+ */
+export function recurringCardSubscriptionIds(
+  items: readonly BankCardExpenseHistoryItem[],
+): Set<string> {
+  const eligible = items.filter(
+    (item) =>
+      item.amount > 0 &&
+      item.installmentNumber === null &&
+      (item.totalInstallments === null || item.totalInstallments <= 1) &&
+      descriptionTokens(item.description).some((token) => !genericDescriptionTokens.has(token)),
+  );
+  const byAccountAndAmount = new Map<string, BankCardExpenseHistoryItem[]>();
+  for (const item of eligible) {
+    const key = `${item.accountKey}|${Math.round(item.amount * 100)}`;
+    const group = byAccountAndAmount.get(key);
+    if (group) group.push(item);
+    else byAccountAndAmount.set(key, [item]);
+  }
+  const recurring = new Set<string>();
+  for (const group of byAccountAndAmount.values()) {
+    // Cluster by establishment wording: banks rewrite the same merchant
+    // across cycles (document suffix, branch/city tail), so exact string
+    // equality would miss the repeat.
+    const clusters: BankCardExpenseHistoryItem[][] = [];
+    for (const item of group) {
+      const cluster = clusters.find((candidate) =>
+        candidate.some((other) => sameBankDescription(item.description, other.description)),
+      );
+      if (cluster) cluster.push(item);
+      else clusters.push([item]);
+    }
+    for (const cluster of clusters) {
+      const cycles = new Set(cluster.map((item) => item.cycleMonth));
+      if (cycles.size < 2) continue;
+      for (const item of cluster) recurring.add(item.id);
+    }
+  }
+  return recurring;
+}
+
 function dayDistance(a: string, b: string) {
   return Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000));
 }

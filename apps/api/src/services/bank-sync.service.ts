@@ -19,6 +19,7 @@ import {
   isVacationCredit,
   neutralOwnTransferIds,
   type OwnTransfersVisibility,
+  recurringCardSubscriptionIds,
   sameBankDescription,
 } from "@openmonetis/domain/bank-sync";
 import type {
@@ -2245,8 +2246,7 @@ export function createBankSyncService(
 
 /** Group card purchases by bill, newest bill first, capped for the mobile list. */
 function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
-  const grouped: Array<{ accountKey: string; bill: BankCardBill }> = [];
-  for (const record of records) {
+  const prepared = records.map((record) => {
     // Rows stored before the cycle inference all sit in one ":aberta" group
     // stamped with the next due date; re-bucket them by purchase date so the
     // closed fatura shows up without waiting for a re-read.
@@ -2254,7 +2254,6 @@ function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
     const dueDate = record.billKey.endsWith(":aberta")
       ? inferBillDueDate(toDateString(record.date), storedDueDate)
       : storedDueDate;
-    const billKey = dueDate ? `ciclo-${dueDate}` : record.billKey;
     // The provider account behind the bill key separates two cards that
     // share a generic name, institution and due date (one per person);
     // merging them would mix both faturas into one wrong total. Legacy
@@ -2262,6 +2261,25 @@ function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
     const accountKey = record.billKey.includes(":")
       ? record.billKey.slice(0, record.billKey.indexOf(":"))
       : record.billKey;
+    return { record, dueDate, accountKey };
+  });
+  // Subscription badge from the stored card history already loaded here:
+  // same establishment and exact amount in another bill cycle, never an
+  // installment purchase.
+  const subscriptionIds = recurringCardSubscriptionIds(
+    prepared.map(({ record, dueDate, accountKey }) => ({
+      id: record.id,
+      accountKey,
+      description: record.description,
+      amount: Number(record.amount),
+      cycleMonth: (dueDate ?? toDateString(record.date)).slice(0, 7),
+      installmentNumber: record.installmentNumber,
+      totalInstallments: record.totalInstallments,
+    })),
+  );
+  const grouped: Array<{ accountKey: string; bill: BankCardBill }> = [];
+  for (const { record, dueDate, accountKey } of prepared) {
+    const billKey = dueDate ? `ciclo-${dueDate}` : record.billKey;
     let bill = grouped.find(
       ({ accountKey: groupedAccountKey, bill: entry }) =>
         groupedAccountKey === accountKey &&
@@ -2294,6 +2312,7 @@ function groupCardBills(records: BankCardExpenseRecord[]): BankCardBill[] {
       status: record.status === "pending" ? "pending" : "posted",
       installmentNumber: record.installmentNumber,
       totalInstallments: record.totalInstallments,
+      recurringSubscription: subscriptionIds.has(record.id),
     });
   }
   return grouped

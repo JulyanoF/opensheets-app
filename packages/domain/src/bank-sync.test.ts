@@ -7,6 +7,7 @@ import {
   incomeScheduleExpectedDates,
   isOwnBankTransfer,
   neutralOwnTransferIds,
+  recurringCardSubscriptionIds,
   sameBankDescription,
   selectBankSyncAccountId,
 } from "./bank-sync";
@@ -747,5 +748,79 @@ describe("selectBankSyncAccountId", () => {
   it("single account at the institution still resolves, aggregator never does", () => {
     assert.equal(selectBankSyncAccountId(accounts, "Banco Beta"), "beta");
     assert.equal(selectBankSyncAccountId(accounts, "MeuPluggy", "Maria Souza"), undefined);
+  });
+});
+
+describe("recurringCardSubscriptionIds", () => {
+  const expense = (
+    id: string,
+    description: string,
+    amount: number,
+    cycleMonth: string,
+    extra: Partial<{
+      accountKey: string;
+      installmentNumber: number | null;
+      totalInstallments: number | null;
+    }> = {},
+  ) => ({
+    id,
+    accountKey: "card-a",
+    description,
+    amount,
+    cycleMonth,
+    installmentNumber: null,
+    totalInstallments: null,
+    ...extra,
+  });
+
+  it("marks the same establishment and amount in distinct bill cycles", () => {
+    const ids = recurringCardSubscriptionIds([
+      expense("jan", "STREAMING EXEMPLO", 29.9, "2026-01"),
+      expense("feb", "STREAMING EXEMPLO", 29.9, "2026-02"),
+      expense("once", "LIVRARIA EXEMPLO", 29.9, "2026-02"),
+    ]);
+    assert.deepEqual([...ids].sort(), ["feb", "jan"]);
+  });
+
+  it("never marks installment purchases, even with equal parcels", () => {
+    const ids = recurringCardSubscriptionIds([
+      expense("p1", "LOJA EXEMPLO", 100, "2026-01", {
+        installmentNumber: 1,
+        totalInstallments: 3,
+      }),
+      expense("p2", "LOJA EXEMPLO", 100, "2026-02", {
+        installmentNumber: 2,
+        totalInstallments: 3,
+      }),
+    ]);
+    assert.equal(ids.size, 0);
+  });
+
+  it("does not mark repeated purchases with different amounts or in one cycle", () => {
+    const ids = recurringCardSubscriptionIds([
+      expense("a", "MERCADO EXEMPLO", 80, "2026-01"),
+      expense("b", "MERCADO EXEMPLO", 95.5, "2026-02"),
+      expense("c", "PADARIA EXEMPLO", 20, "2026-02"),
+      expense("d", "PADARIA EXEMPLO", 20, "2026-02"),
+    ]);
+    assert.equal(ids.size, 0);
+  });
+
+  it("matches establishment wording variants and ignores document numbers", () => {
+    const ids = recurringCardSubscriptionIds([
+      expense("a", "COMPRA CARTAO VISA - MUSICA EXEMPLO - DOCTO: 123456", 19.9, "2026-01"),
+      expense("b", "MUSICA EXEMPLO LTDA CIDADE - DOCTO: 789", 19.9, "2026-02"),
+    ]);
+    assert.deepEqual([...ids].sort(), ["a", "b"]);
+  });
+
+  it("does not cross cards and ignores generic-only descriptions", () => {
+    const ids = recurringCardSubscriptionIds([
+      expense("a", "STREAMING EXEMPLO", 29.9, "2026-01"),
+      expense("b", "STREAMING EXEMPLO", 29.9, "2026-02", { accountKey: "card-b" }),
+      expense("c", "COMPRA CARTAO", 29.9, "2026-01"),
+      expense("d", "COMPRA CARTAO", 29.9, "2026-02"),
+    ]);
+    assert.equal(ids.size, 0);
   });
 });

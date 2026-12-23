@@ -1,6 +1,7 @@
 import type { TransactionOutput } from "@openmonetis/validators/transactions";
 import { useQuery } from "@tanstack/react-query";
-import { CreditCard } from "lucide-react";
+import { CreditCard, Repeat } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { SectionTitle } from "@/features/transactions/components/transaction-details-section";
 import { formatCurrency } from "@/lib/money-presentation";
 import { bankCardBillQueryOptions } from "../bank-sync.queries";
@@ -44,7 +45,15 @@ export function TransactionCardBill({ detail }: { detail: TransactionOutput }) {
                   className="flex min-w-0 items-baseline justify-between gap-3 text-sm"
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{expense.description}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 truncate">{expense.description}</span>
+                      {expense.recurringSubscription ? (
+                        <Badge className="shrink-0" variant="secondary">
+                          <Repeat aria-hidden="true" />
+                          Assinatura
+                        </Badge>
+                      ) : null}
+                    </span>
                     <span className="text-muted-foreground text-xs">
                       {new Date(`${expense.date}T12:00:00`).toLocaleDateString("pt-BR")}
                       {expense.installmentNumber && expense.totalInstallments

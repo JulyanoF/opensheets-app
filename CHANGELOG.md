@@ -67,6 +67,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Gastos da fatura destacam assinatura recorrente: compra não parcelada do
+  mesmo estabelecimento e mesmo valor em mais de um ciclo do cartão ganha o
+  selo **Assinatura** na lista da fatura, usando só o histórico armazenado
+  daquele cartão, sem lista fixa de serviços. Compra parcelada não recebe o
+  selo.
 - O 13º salário ficou isolado na conciliação bancária: confirmar ou cadastrar um
   crédito de folha como 13º resolve só aquela movimentação, sem propagar para
   créditos pendentes com a mesma descrição, sem aprender a descrição do extrato
