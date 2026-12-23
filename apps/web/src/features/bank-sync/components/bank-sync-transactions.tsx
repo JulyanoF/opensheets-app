@@ -294,23 +294,6 @@ function PendingMatch({
       {match.sourceBank ? (
         <p className="text-muted-foreground text-sm">Banco de origem: {match.sourceBank}</p>
       ) : null}
-      {match.ownTransfer ? (
-        <p className="text-muted-foreground text-sm">
-          Transferência entre contas próprias — só mudou de bolso. Vincule a um lançamento se ela
-          pagou alguma conta, ou ignore.
-        </p>
-      ) : match.cardBillPayment ? (
-        <p className="text-muted-foreground text-sm">
-          Pagamento de fatura do cartão — vincule ao lançamento do cartão. “Nenhum desses” ignora
-          sem criar despesa nova, para não contar a fatura duas vezes.
-        </p>
-      ) : (
-        <p className="text-muted-foreground text-sm">
-          “Nenhum desses” não apaga: cria um lançamento já{" "}
-          {match.direction === "credit" ? "recebido" : "baixado"} com o nome/descrição que veio do
-          extrato, na categoria Outros.
-        </p>
-      )}
       <p className="text-muted-foreground text-sm">
         {match.direction === "credit"
           ? "Qual receita foi essa entrada? Se adiantou dois pagamentos, divida entre os dois dias."
@@ -359,16 +342,8 @@ function PendingMatch({
         >
           Escolher outro lançamento
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={ignoring}
-          onClick={onIgnore}
-          className="h-auto whitespace-normal py-1.5 text-left"
-        >
-          {match.ownTransfer || match.cardBillPayment
-            ? "Nenhum desses — ignorar"
-            : "Nenhum desses — lançar com nome do extrato"}
+        <Button size="sm" variant="outline" disabled={ignoring} onClick={onIgnore}>
+          Nenhum desses
         </Button>
       </div>
       {namingNew ? (

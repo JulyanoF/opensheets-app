@@ -9,6 +9,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Cartões de pagamentos aguardando confirmação sem texto explicativo sobre
+  “Nenhum desses”; o botão mostra somente “Nenhum desses”, mantendo a
+  mesma ação.
 - “Nenhum desses” nos pagamentos aguardando confirmação não faz mais a
   movimentação sumir: ela vira um lançamento próprio já baixado/recebido com
   o nome/descrição que veio do extrato, valor e data reais, conta e
