@@ -703,6 +703,107 @@ describe("bank sync service", () => {
     assert.ok(result.recent.every((match) => match.matchedName === "Mercado"));
   });
 
+  it("naming one pending movement also names the same store worded differently", async () => {
+    const pendingMatch = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+    ): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "debit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled } = setup({
+      seedMatches: [
+        pendingMatch(
+          "store-debit",
+          "Compra no débito - Supermercado Exemplo",
+          "80.00",
+          "2026-12-18",
+        ),
+        pendingMatch(
+          "store-pix",
+          "Pix enviado - SUPERMERCADOS EXEMPLO LTDA",
+          "65.00",
+          "2026-12-19",
+        ),
+        pendingMatch(
+          "store-other-bank",
+          "COMPRA CARTAO DEBITO SUPERMERCADO EXEMPLO CIDADE ALTA",
+          "70.00",
+          "2026-12-20",
+        ),
+        pendingMatch(
+          "store-different",
+          "Compra no débito - Mercado Vizinho",
+          "50.00",
+          "2026-12-20",
+        ),
+      ],
+    });
+    const result = await service.confirmNamed("store-debit", "Mercado", "user-1");
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 3);
+    assert.deepEqual(
+      result.pending.map((match) => match.id),
+      ["store-different"],
+    );
+  });
+
+  it("opening status resolves a stuck pending of an already named store", async () => {
+    const base = {
+      userId: "user-1",
+      direction: "debit" as const,
+      sourceBank: null,
+      matchedName: null,
+    };
+    const { service, settled } = setup({
+      candidates: [],
+      debits: [],
+      cardExpenses: [],
+      seedRules: [{ descriptionKey: "compra cartao supermercado exemplo", targetName: "Mercado" }],
+      seedMatches: [
+        {
+          ...base,
+          id: "named-before",
+          externalId: "named-before",
+          description: "COMPRA CARTAO - SUPERMERCADO EXEMPLO",
+          amount: "80.00",
+          date: new Date("2026-12-18T12:00:00.000Z"),
+          status: "confirmed",
+          candidates: [{ namedNew: true }],
+          matchedName: "Mercado",
+        },
+        {
+          ...base,
+          id: "stuck-pending",
+          externalId: "stuck-pending",
+          description: "Pix enviado - SUPERMERCADOS EXEMPLO LTDA",
+          amount: "65.00",
+          date: new Date("2026-12-19T12:00:00.000Z"),
+          status: "pending",
+          candidates: [],
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.deepEqual(status.pending, []);
+    assert.ok(settled.includes("named:stuck-pending"));
+    assert.ok(status.recent.some((match) => match.matchedName === "Mercado"));
+  });
+
   it("naming several different stores with the same name creates one entry each", async () => {
     const pendingMatch = (
       id: string,

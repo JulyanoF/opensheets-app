@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import {
   type BankSyncCandidateKind,
+  bankDescriptionKeysMatch,
   bankSyncDescriptionKey,
   bankSyncEarlyToleranceDays,
   bankSyncLookbackDays,
@@ -18,6 +19,7 @@ import {
   isVacationCredit,
   neutralOwnTransferIds,
   type OwnTransfersVisibility,
+  sameBankDescription,
 } from "@openmonetis/domain/bank-sync";
 import type {
   BankCardBill,
@@ -763,6 +765,32 @@ export function createBankSyncService(
     );
   }
 
+  /**
+   * Learned target for a description, tolerating wording variants of the
+   * same establishment (operation prefix, corporate suffix, trailing city)
+   * and keys stored before the establishment key existed.
+   */
+  function learnedRuleFor(rules: Map<string, string>, description: string) {
+    const key = bankSyncDescriptionKey(description);
+    const exact = rules.get(key);
+    if (exact) return exact;
+    for (const [storedKey, targetName] of rules) {
+      if (bankDescriptionKeysMatch(storedKey, key)) return targetName;
+    }
+    return undefined;
+  }
+
+  /** Remove every learned rule for this establishment, legacy keys included. */
+  async function deleteLearnedRules(userId: string, description: string) {
+    const key = bankSyncDescriptionKey(description);
+    await repository.deleteRule(userId, key);
+    for (const rule of await repository.listRules(userId)) {
+      if (rule.descriptionKey !== key && bankDescriptionKeysMatch(rule.descriptionKey, key)) {
+        await repository.deleteRule(userId, rule.descriptionKey);
+      }
+    }
+  }
+
   async function status(userId: string) {
     const [storedConnection, initialPending, initialRecent, schedules] = await Promise.all([
       repository.getConnection(userId),
@@ -846,7 +874,7 @@ export function createBankSyncService(
               matchedName: ownTransferMatchedName,
               candidates: [],
             });
-            await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+            await deleteLearnedRules(userId, match.description);
           }
           [pending, recent] = await Promise.all([
             repository.listMatches(userId, ["pending"], 50),
@@ -932,7 +960,7 @@ export function createBankSyncService(
                 decision.suggested.name,
               );
             } else {
-              await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+              await deleteLearnedRules(userId, match.description);
             }
             await repository.updateMatch(userId, match.id, {
               status: "auto",
@@ -957,6 +985,89 @@ export function createBankSyncService(
           repository.listMatches(userId, ["pending"], 50),
           repository.listMatches(userId, ["auto", "confirmed"], 10),
         ]);
+      }
+    }
+    // A pending movement whose establishment the user already named must
+    // not wait for another manual tap just because propagation missed it
+    // (wording variant of the same establishment, or a settlement refused
+    // at confirmation time): opening the sync screen resolves it under the
+    // registered name, like a fresh occurrence would on the next reading.
+    if (connection) {
+      try {
+        const namedKeys = await namedDescriptionKeys(userId);
+        if (namedKeys.size) {
+          const rules = new Map(
+            (await repository.listRules(userId)).map((rule) => [
+              rule.descriptionKey,
+              rule.targetName,
+            ]),
+          );
+          const candidatesByMonth = new Map<string, Candidate[]>();
+          let changed = false;
+          for (const match of await repository.listMatches(userId, ["pending"], 500)) {
+            if (ownPendingIds.has(match.id)) continue;
+            if (isCardBillPayment(match.description) || isPayrollCredit(match.description))
+              continue;
+            const learned = learnedRuleFor(rules, match.description);
+            if (!learned || isThirteenthCredit(learned)) continue;
+            const key = bankSyncDescriptionKey(match.description);
+            if (![...namedKeys].some((namedKey) => bankDescriptionKeysMatch(namedKey, key)))
+              continue;
+            const date = toDateString(match.date);
+            const month = date.slice(0, 7);
+            if (!candidatesByMonth.has(month)) {
+              candidatesByMonth.set(month, await transactions.listUnpaid(userId, month));
+            }
+            // A same-named lançamento still waiting wins over auto-creating
+            // a new one, exactly as in a statement reading.
+            const waiting = (candidatesByMonth.get(month) ?? []).some(
+              (candidate) =>
+                candidate.settledAmount == null &&
+                normalizeSearch(candidate.name) === normalizeSearch(learned) &&
+                (match.direction === "credit"
+                  ? candidate.kind === "income"
+                  : candidate.kind !== "income"),
+            );
+            if (waiting) continue;
+            try {
+              await transactions.settle(
+                userId,
+                {
+                  id: `named:${match.id}`,
+                  name: learned,
+                  amount: Math.abs(Number(match.amount)),
+                  dueDate: date,
+                  purchaseDate: date,
+                  kind: match.direction === "credit" ? "income" : "expense",
+                  recordId: null,
+                  recurringRuleId: null,
+                  customName: true,
+                  statementDescription: match.description,
+                },
+                date,
+                Math.abs(Number(match.amount)),
+                cleanInstitutionName(match.sourceBank),
+              );
+            } catch {
+              continue;
+            }
+            await repository.updateMatch(userId, match.id, {
+              status: "auto",
+              matchedName: learned,
+              candidates: [namedNewMarker],
+            });
+            changed = true;
+          }
+          if (changed) {
+            [pending, recent] = await Promise.all([
+              repository.listMatches(userId, ["pending"], 50),
+              repository.listMatches(userId, ["auto", "confirmed"], 10),
+            ]);
+          }
+        }
+      } catch {
+        // Re-deciding must never break the sync screen; the next statement
+        // reading still auto-creates the named occurrence.
       }
     }
     return {
@@ -1178,7 +1289,7 @@ export function createBankSyncService(
       const neutralIds = neutralOwnTransferIds(debits, ownerNames);
       for (const debit of debits) {
         if (neutralIds.has(debit.externalId)) {
-          await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
+          await deleteLearnedRules(userId, debit.description);
         }
       }
       // Clear pending rows left from before these rules existed: own-account
@@ -1326,11 +1437,11 @@ export function createBankSyncService(
         // next credit: the 13º is only itself, decided by its schedule and
         // date, without touching the salary payments around it. Such a
         // legacy rule is removed instead of applied.
-        const rawLearned = rules.get(bankSyncDescriptionKey(debit.description));
+        const rawLearned = learnedRuleFor(rules, debit.description);
         const learned =
           rawLearned && canLearnBankDescription(debit.description, rawLearned) ? rawLearned : null;
         if (rawLearned && !learned) {
-          await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
+          await deleteLearnedRules(userId, debit.description);
           rules.delete(bankSyncDescriptionKey(debit.description));
         }
         let decision = decideBankSyncMatch(debit, available, learned);
@@ -1354,7 +1465,7 @@ export function createBankSyncService(
           !decision.automatic &&
           !isCardBillPayment(debit.description) &&
           learned &&
-          namedKeys.has(descriptionKey) &&
+          [...namedKeys].some((namedKey) => bankDescriptionKeysMatch(namedKey, descriptionKey)) &&
           // Only a same-named lançamento still waiting (unpaid, or settled
           // without the real amount) blocks auto-creation. One already
           // baixado with its real amount is a previous occurrence — the
@@ -1432,7 +1543,7 @@ export function createBankSyncService(
               matched.name,
             );
           } else {
-            await repository.deleteRule(userId, bankSyncDescriptionKey(debit.description));
+            await deleteLearnedRules(userId, debit.description);
           }
           await repository.insertMatch(matchData(userId, debit, "auto", [], matchedLabel(matched)));
         } else {
@@ -1516,13 +1627,12 @@ export function createBankSyncService(
     // (the 13º, say) must resolve only that movement — never the equal
     // pending salary credits, and never the next payments.
     if (isPayrollCredit(source.description) || isThirteenthCredit(targetName)) return;
-    const key = bankSyncDescriptionKey(source.description);
     const equal = (await repository.listMatches(userId, ["pending"], 500))
       .filter(
         (match) =>
           match.id !== source.id &&
           match.direction === source.direction &&
-          bankSyncDescriptionKey(match.description) === key,
+          sameBankDescription(match.description, source.description),
       )
       .sort((a, b) => a.date.getTime() - b.date.getTime());
     const reserved = new Set(reservedIds);
@@ -1684,7 +1794,7 @@ export function createBankSyncService(
         ownerNames,
       );
     if (ownTransfer || !canLearnBankDescription(match.description, chosen[0].name)) {
-      await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+      await deleteLearnedRules(userId, match.description);
     } else {
       await repository.upsertRule(
         userId,
@@ -1802,7 +1912,7 @@ export function createBankSyncService(
     // credits, so the salary payments around it are never hijacked.
     const isolated = !canLearnBankDescription(match.description, name);
     if (isolated) {
-      await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+      await deleteLearnedRules(userId, match.description);
     } else {
       await repository.upsertRule(userId, bankSyncDescriptionKey(match.description), name);
     }
@@ -1847,7 +1957,7 @@ export function createBankSyncService(
           matchedName: ownTransferMatchedName,
           candidates: [],
         });
-        await repository.deleteRule(userId, bankSyncDescriptionKey(match.description));
+        await deleteLearnedRules(userId, match.description);
       }
     } else {
       const since = shiftDate(toDateString(now()), -bankSyncLookbackDays);

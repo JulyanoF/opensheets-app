@@ -6,6 +6,7 @@ import {
   incomeScheduleExpectedDates,
   isOwnBankTransfer,
   neutralOwnTransferIds,
+  sameBankDescription,
   selectBankSyncAccountId,
 } from "./bank-sync";
 
@@ -120,8 +121,28 @@ describe("decideBankSyncMatch", () => {
     assert.equal(d.candidates[0]?.id, "tel");
   });
 
-  it("description key drops numbers", () => {
-    assert.equal(bankSyncDescriptionKey("DEB AUTOMATICO LUZ 123456 789"), "deb automatico luz");
+  it("description key drops numbers and operation wording", () => {
+    assert.equal(bankSyncDescriptionKey("DEB AUTOMATICO LUZ 123456 789"), "luz");
+    assert.equal(
+      bankSyncDescriptionKey("Compra no débito - Loja Exemplo"),
+      bankSyncDescriptionKey("Pix enviado - LOJA EXEMPLO LTDA"),
+    );
+  });
+
+  it("same establishment matches across bank wordings, different stores do not", () => {
+    assert.equal(
+      sameBankDescription(
+        "Compra no débito - Supermercado Exemplo",
+        "COMPRA CARTAO DEBITO SUPERMERCADOS EXEMPLO CIDADE ALTA",
+      ),
+      true,
+    );
+    assert.equal(
+      sameBankDescription("Compra no débito - Loja Exemplo", "Compra no débito - Outra Loja"),
+      false,
+    );
+    // A single generic word never claims every establishment containing it.
+    assert.equal(sameBankDescription("MERCADO", "MERCADO EXEMPLO"), false);
   });
 });
 

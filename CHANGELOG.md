@@ -9,6 +9,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Vincular ou cadastrar nome novo para uma movimentação aguardando confirmação
+  agora resolve também as pendentes do mesmo estabelecimento quando o banco
+  escreve a descrição de outro jeito (compra no débito, Pix, sufixo societário
+  ou cidade no fim): a chave aprendida guarda só as palavras do estabelecimento,
+  sem o vocabulário da operação. Pendente de estabelecimento já nomeado que
+  tenha ficado para trás é resolvido ao abrir o Sincronizar extrato, sem
+  precisar de nova leitura nem de outro toque manual.
 - Cadastrar vários lançamentos com o mesmo nome a partir de movimentações de
   estabelecimentos diferentes: o lançamento criado já baixado pelo extrato agora
   grava o valor real baixado, então a próxima movimentação com o mesmo nome

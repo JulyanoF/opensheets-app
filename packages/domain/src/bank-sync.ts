@@ -401,14 +401,98 @@ export function neutralOwnTransferIds(
   return neutral;
 }
 
-/** Stable key for learning: the meaningful words of a bank description, numbers removed. */
-export function bankSyncDescriptionKey(description: string) {
+/**
+ * Generic bank-operation wording that says how the money moved, never where
+ * it went. The same establishment shows up as "Compra no débito - LOJA X"
+ * in one bank, "COMPRA CARTAO DEBITO LOJA X CIDADE" in another and "Pix
+ * enviado - LOJA X LTDA" in a third; keeping those tokens in the learning
+ * key made each wording a different establishment, so naming one pending
+ * movement never resolved the equal one next to it.
+ */
+const genericDescriptionTokens = new Set([
+  "compra",
+  "compras",
+  "cartao",
+  "debito",
+  "credito",
+  "pix",
+  "enviado",
+  "enviada",
+  "recebido",
+  "recebida",
+  "transferencia",
+  "transferido",
+  "transferida",
+  "pagamento",
+  "pagto",
+  "boleto",
+  "ted",
+  "doc",
+  "docto",
+  "documento",
+  "deb",
+  "automatico",
+  "automatica",
+  "agendado",
+  "agendada",
+  "para",
+  "pelo",
+  "pela",
+  "banco",
+  "conta",
+  "corrente",
+  "ltda",
+  "eireli",
+  "epp",
+  "mei",
+]);
+
+function descriptionTokens(description: string) {
   return normalize(description)
     .replace(/[0-9]+/g, " ")
     .split(/[^a-z]+/)
     .filter((token) => token.length >= 3)
-    .slice(0, 6)
-    .join(" ");
+    .map((token) =>
+      token.length >= 5 && token.endsWith("s") && !token.endsWith("ss")
+        ? token.slice(0, -1)
+        : token,
+    );
+}
+
+function establishmentTokens(description: string) {
+  const tokens = descriptionTokens(description);
+  const meaningful = tokens.filter((token) => !genericDescriptionTokens.has(token));
+  // A description made only of operation wording ("PIX ENVIADO") has no
+  // establishment to learn; keep the original tokens instead of an empty
+  // key that would match every other generic movement.
+  return (meaningful.length ? meaningful : tokens).slice(0, 6);
+}
+
+/** Stable key for learning: the establishment words of a bank description. */
+export function bankSyncDescriptionKey(description: string) {
+  return establishmentTokens(description).join(" ");
+}
+
+/**
+ * Whether two description keys name the same establishment. Keys stored by
+ * older versions still carry the operation wording, so both sides are
+ * reduced again before comparing. Trailing branch/city tokens one bank
+ * appends and the other does not still match when the shorter key is a
+ * prefix of the longer one with at least two words — a single generic word
+ * ("mercado") never claims every establishment containing it.
+ */
+export function bankDescriptionKeysMatch(a: string, b: string) {
+  const left = establishmentTokens(a);
+  const right = establishmentTokens(b);
+  if (!left.length || !right.length) return false;
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  if (shorter.length < 2 && shorter.length !== longer.length) return false;
+  return shorter.every((token, index) => longer[index] === token);
+}
+
+/** Whether two statement descriptions name the same establishment. */
+export function sameBankDescription(a: string, b: string) {
+  return bankDescriptionKeysMatch(bankSyncDescriptionKey(a), bankSyncDescriptionKey(b));
 }
 
 function dayDistance(a: string, b: string) {
