@@ -987,21 +987,24 @@ export function createBankSyncService(
         ]);
       }
     }
-    // A pending movement whose establishment the user already named must
-    // not wait for another manual tap just because propagation missed it
-    // (wording variant of the same establishment, or a settlement refused
-    // at confirmation time): opening the sync screen resolves it under the
-    // registered name, like a fresh occurrence would on the next reading.
+    // A pending movement whose establishment the user already named or
+    // linked must not wait for another manual tap just because propagation
+    // missed it (wording variant of the same establishment, a document
+    // number suffix that changes per movement, a legacy learned key still
+    // carrying that number, or a settlement refused at confirmation time):
+    // opening the sync screen resolves it like a fresh occurrence would on
+    // the next reading — into the same-named lançamento still waiting when
+    // one exists, or auto-created under the registered name.
     if (connection) {
       try {
         const namedKeys = await namedDescriptionKeys(userId);
-        if (namedKeys.size) {
-          const rules = new Map(
-            (await repository.listRules(userId)).map((rule) => [
-              rule.descriptionKey,
-              rule.targetName,
-            ]),
-          );
+        const rules = new Map(
+          (await repository.listRules(userId)).map((rule) => [
+            rule.descriptionKey,
+            rule.targetName,
+          ]),
+        );
+        if (rules.size) {
           const candidatesByMonth = new Map<string, Candidate[]>();
           let changed = false;
           for (const match of await repository.listMatches(userId, ["pending"], 500)) {
@@ -1011,16 +1014,20 @@ export function createBankSyncService(
             const learned = learnedRuleFor(rules, match.description);
             if (!learned || isThirteenthCredit(learned)) continue;
             const key = bankSyncDescriptionKey(match.description);
-            if (![...namedKeys].some((namedKey) => bankDescriptionKeysMatch(namedKey, key)))
-              continue;
+            const named = [...namedKeys].some((namedKey) =>
+              bankDescriptionKeysMatch(namedKey, key),
+            );
             const date = toDateString(match.date);
             const month = date.slice(0, 7);
             if (!candidatesByMonth.has(month)) {
               candidatesByMonth.set(month, await transactions.listUnpaid(userId, month));
             }
+            const candidates = candidatesByMonth.get(month) ?? [];
             // A same-named lançamento still waiting wins over auto-creating
-            // a new one, exactly as in a statement reading.
-            const waiting = (candidatesByMonth.get(month) ?? []).some(
+            // a new one, exactly as in a statement reading. The learned
+            // decision still guards the amount: an implausible value stays
+            // pending for confirmation instead of settling by itself.
+            const waiting = candidates.some(
               (candidate) =>
                 candidate.settledAmount == null &&
                 normalizeSearch(candidate.name) === normalizeSearch(learned) &&
@@ -1028,7 +1035,47 @@ export function createBankSyncService(
                   ? candidate.kind === "income"
                   : candidate.kind !== "income"),
             );
-            if (waiting) continue;
+            if (waiting) {
+              const decision = decideBankSyncMatch(
+                {
+                  amount: Math.abs(Number(match.amount)),
+                  date,
+                  description: match.description,
+                  direction: match.direction === "credit" ? "credit" : "debit",
+                  sourceBank: cleanInstitutionName(match.sourceBank),
+                },
+                candidates,
+                learned,
+              );
+              if (
+                !decision.automatic ||
+                !decision.suggested ||
+                normalizeSearch(decision.suggested.name) !== normalizeSearch(learned)
+              )
+                continue;
+              try {
+                await transactions.settle(
+                  userId,
+                  decision.suggested,
+                  date,
+                  Math.abs(Number(match.amount)),
+                  cleanInstitutionName(match.sourceBank),
+                );
+              } catch {
+                continue;
+              }
+              await repository.updateMatch(userId, match.id, {
+                status: "auto",
+                matchedName: matchedLabel(decision.suggested),
+                candidates: [],
+              });
+              changed = true;
+              continue;
+            }
+            // No waiting lançamento: only a name the user registered
+            // themselves auto-creates the next occurrence. A link taught
+            // by confirming an existing entry never invents a new one.
+            if (!named) continue;
             try {
               await transactions.settle(
                 userId,

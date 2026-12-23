@@ -804,6 +804,156 @@ describe("bank sync service", () => {
     assert.ok(status.recent.some((match) => match.matchedName === "Mercado"));
   });
 
+  it("naming one pending also names the equal one with a different document number", async () => {
+    const pendingMatch = (
+      id: string,
+      description: string,
+      amount: string,
+      date: string,
+    ): BankSyncMatchRecord => ({
+      id,
+      userId: "user-1",
+      externalId: id,
+      description,
+      amount,
+      date: new Date(`${date}T12:00:00.000Z`),
+      status: "pending",
+      direction: "debit",
+      sourceBank: null,
+      candidates: [],
+      matchedName: null,
+    });
+    const { service, settled } = setup({
+      seedMatches: [
+        pendingMatch(
+          "store-docto-a",
+          "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 111111",
+          "80.00",
+          "2026-12-18",
+        ),
+        pendingMatch(
+          "store-docto-b",
+          "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 2222",
+          "65.00",
+          "2026-12-19",
+        ),
+        pendingMatch(
+          "store-docto-other",
+          "COMPRA CARTAO VISA - ATACADO EXEMPLO4 - DOCTO: 111111",
+          "50.00",
+          "2026-12-19",
+        ),
+      ],
+    });
+    const result = await service.confirmNamed("store-docto-a", "Mercado", "user-1");
+    assert.equal(settled.filter((id) => id.startsWith("named:")).length, 2);
+    assert.deepEqual(
+      result.pending.map((match) => match.id),
+      ["store-docto-other"],
+    );
+  });
+
+  it("opening status resolves a stuck pending whose legacy rule carries a document number", async () => {
+    const base = {
+      userId: "user-1",
+      direction: "debit" as const,
+      sourceBank: null,
+      matchedName: null,
+    };
+    const { service, settled } = setup({
+      candidates: [],
+      debits: [],
+      cardExpenses: [],
+      // Rule stored by an older version, document number included.
+      seedRules: [
+        {
+          descriptionKey: "compra cartao visa atacado exemplo docto 111111",
+          targetName: "Mercado",
+        },
+      ],
+      seedMatches: [
+        {
+          ...base,
+          id: "named-docto-before",
+          externalId: "named-docto-before",
+          description: "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 111111",
+          amount: "80.00",
+          date: new Date("2026-12-18T12:00:00.000Z"),
+          status: "confirmed",
+          candidates: [{ namedNew: true }],
+          matchedName: "Mercado",
+        },
+        {
+          ...base,
+          id: "stuck-docto-pending",
+          externalId: "stuck-docto-pending",
+          description: "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 2222",
+          amount: "65.00",
+          date: new Date("2026-12-19T12:00:00.000Z"),
+          status: "pending",
+          candidates: [],
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.deepEqual(status.pending, []);
+    assert.ok(settled.includes("named:stuck-docto-pending"));
+  });
+
+  it("opening status settles a stuck pending learned for a waiting entry, legacy rule included", async () => {
+    const base = {
+      userId: "user-1",
+      direction: "debit" as const,
+      sourceBank: null,
+      matchedName: null,
+    };
+    const { service, settled } = setup({
+      debits: [],
+      cardExpenses: [],
+      seedRules: [
+        {
+          descriptionKey: "compra cartao visa atacado exemplo docto 111111",
+          targetName: "Mercado",
+        },
+      ],
+      candidates: [
+        {
+          id: "mercado-esperando",
+          name: "Mercado",
+          amount: 70,
+          dueDate: "2026-12-19",
+          purchaseDate: "2026-12-19",
+          recordId: "mercado-esperando",
+          recurringRuleId: null,
+          kind: "expense" as const,
+        },
+      ],
+      seedMatches: [
+        {
+          ...base,
+          id: "stuck-learned-pending",
+          externalId: "stuck-learned-pending",
+          description: "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 2222",
+          amount: "65.00",
+          date: new Date("2026-12-19T12:00:00.000Z"),
+          status: "pending",
+          candidates: [],
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.deepEqual(status.pending, []);
+    assert.ok(settled.includes("mercado-esperando"));
+  });
+
   it("naming several different stores with the same name creates one entry each", async () => {
     const pendingMatch = (
       id: string,

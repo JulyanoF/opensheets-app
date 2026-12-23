@@ -9,6 +9,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Movimentações do mesmo estabelecimento cuja descrição só muda no sufixo de
+  documento (por exemplo, "DOCTO: 123456" em uma compra e "DOCTO: 789" na
+  seguinte) agora são reconhecidas como iguais: o número do documento e
+  números isolados saem da chave de comparação, mas dígito colado ao nome do
+  estabelecimento continua valendo, para não misturar filiais diferentes.
+  Regra aprendida antiga gravada com o número do documento também é
+  reconhecida, e a pendente que ficou para trás é resolvida ao abrir o
+  Sincronizar extrato, sem nova leitura.
 - Vincular ou cadastrar nome novo para uma movimentação aguardando confirmação
   agora resolve também as pendentes do mesmo estabelecimento quando o banco
   escreve a descrição de outro jeito (compra no débito, Pix, sufixo societário

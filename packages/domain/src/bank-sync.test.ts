@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  bankDescriptionKeysMatch,
   bankSyncDescriptionKey,
   decideBankSyncMatch,
   incomeScheduleExpectedDates,
@@ -143,6 +144,42 @@ describe("decideBankSyncMatch", () => {
     );
     // A single generic word never claims every establishment containing it.
     assert.equal(sameBankDescription("MERCADO", "MERCADO EXEMPLO"), false);
+  });
+
+  it("document number suffix is ignored, digits in the store name are kept", () => {
+    const first = "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 111111";
+    const second = "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 2222";
+    assert.equal(bankSyncDescriptionKey(first), bankSyncDescriptionKey(second));
+    assert.equal(sameBankDescription(first, second), true);
+    // The digit glued to the establishment name is part of the name: a
+    // different branch number is a different establishment.
+    assert.equal(
+      sameBankDescription(first, "COMPRA CARTAO VISA - ATACADO EXEMPLO4 - DOCTO: 111111"),
+      false,
+    );
+    // Equivalent document suffixes the provider uses.
+    assert.equal(
+      sameBankDescription(first, "COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOC 333333"),
+      true,
+    );
+    assert.equal(
+      sameBankDescription(first, "COMPRA CARTAO VISA - ATACADO EXEMPLO3 DOCUMENTO: 4444"),
+      true,
+    );
+  });
+
+  it("legacy learned key stored with a document number still matches", () => {
+    const key = bankSyncDescriptionKey("COMPRA CARTAO VISA - ATACADO EXEMPLO3 - DOCTO: 2222");
+    // Key stored by an older version: operation wording, the establishment
+    // digit stripped and the document number kept.
+    assert.equal(
+      bankDescriptionKeysMatch("compra cartao visa atacado exemplo docto 111111", key),
+      true,
+    );
+    assert.equal(
+      bankDescriptionKeysMatch("compra cartao visa atacado exemplo4 docto 111111", key),
+      false,
+    );
   });
 });
 

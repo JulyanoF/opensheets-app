@@ -415,6 +415,11 @@ const genericDescriptionTokens = new Set([
   "cartao",
   "debito",
   "credito",
+  "visa",
+  "mastercard",
+  "elo",
+  "amex",
+  "hipercard",
   "pix",
   "enviado",
   "enviada",
@@ -447,13 +452,31 @@ const genericDescriptionTokens = new Set([
   "mei",
 ]);
 
+/**
+ * Document suffix some institutions append to every purchase
+ * ("... - DOCTO: 123456", "... DOC 789", "... DOCUMENTO: 42"): the number
+ * changes per movement, so it is stripped before comparing. Only the
+ * labelled document number goes — a digit glued to the establishment name
+ * ("ATACADO EXEMPLO3") is part of the name and stays, otherwise two
+ * branches differing only by that digit would merge into one.
+ */
+const documentSuffixPattern =
+  /\b(?:docto|documento|doc)\b\.?\s*(?:n[ºo.]?\s*)?[:#-]?\s*\d[\d.\-/]*/g;
+
 function descriptionTokens(description: string) {
   return normalize(description)
-    .replace(/[0-9]+/g, " ")
-    .split(/[^a-z]+/)
-    .filter((token) => token.length >= 3)
+    .replace(documentSuffixPattern, " ")
+    .split(/[^a-z0-9]+/)
+    .filter((token) => {
+      if (!token) return false;
+      // Isolated numbers are document/authorization/branch counters that
+      // change per movement, except a short one that can be part of the
+      // name itself ("LOJA 24 HORAS").
+      if (/^\d+$/.test(token)) return token.length <= 2;
+      return token.length >= 3 || /\d/.test(token);
+    })
     .map((token) =>
-      token.length >= 5 && token.endsWith("s") && !token.endsWith("ss")
+      /^[a-z]+$/.test(token) && token.length >= 5 && token.endsWith("s") && !token.endsWith("ss")
         ? token.slice(0, -1)
         : token,
     );
@@ -481,13 +504,33 @@ export function bankSyncDescriptionKey(description: string) {
  * prefix of the longer one with at least two words — a single generic word
  * ("mercado") never claims every establishment containing it.
  */
+function establishmentTokenMatches(a: string, b: string) {
+  if (a === b) return true;
+  // Keys stored by older versions had every digit stripped, so the
+  // establishment digit is missing on that side only ("exemplo" for
+  // "exemplo3"). When both sides carry a digit and they differ, the
+  // branches are different establishments and never match.
+  const baseA = a.replace(/\d+$/, "");
+  const baseB = b.replace(/\d+$/, "");
+  if (!baseA || baseA !== baseB) return false;
+  return baseA === a || baseB === b;
+}
+
 export function bankDescriptionKeysMatch(a: string, b: string) {
-  const left = establishmentTokens(a);
-  const right = establishmentTokens(b);
+  let left = establishmentTokens(a);
+  let right = establishmentTokens(b);
+  if (!left.length || !right.length) return false;
+  // Older keys also dropped isolated numbers entirely; when only one side
+  // carries one ("loja 24 hora" vs legacy "loja hora"), it cannot decide.
+  const isolatedNumber = (tokens: string[]) => tokens.some((token) => /^\d+$/.test(token));
+  if (isolatedNumber(left) !== isolatedNumber(right)) {
+    left = left.filter((token) => !/^\d+$/.test(token));
+    right = right.filter((token) => !/^\d+$/.test(token));
+  }
   if (!left.length || !right.length) return false;
   const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
   if (shorter.length < 2 && shorter.length !== longer.length) return false;
-  return shorter.every((token, index) => longer[index] === token);
+  return shorter.every((token, index) => establishmentTokenMatches(token, longer[index]));
 }
 
 /** Whether two statement descriptions name the same establishment. */
