@@ -13,15 +13,15 @@ test("respects DB_POOL_MAX on a long-running server", () => {
   assert.equal(resolvePoolConfig({ DB_POOL_MAX: "4" }).max, 4);
 });
 
-test("caps each Vercel instance at two connections", () => {
-  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 2);
-  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "10" }).max, 2);
-  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 2);
+test("caps each Vercel instance at five connections", () => {
+  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 5);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "10" }).max, 5);
+  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 5);
 });
 
 test("DB_POOL_MAX can lower the Vercel cap further", () => {
   assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "1" }).max, 1);
-  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "2" }).max, 2);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "3" }).max, 3);
 });
 
 test("asks PostgreSQL to drop idle sessions server-side on Vercel", () => {
@@ -35,7 +35,7 @@ test("rejects a non-positive DB_POOL_MAX", () => {
   assert.throws(() => resolvePoolConfig({ DB_POOL_MAX: "0" }), /DB_POOL_MAX/);
 });
 
-test("Vercel queueing on the single connection does not time out at 5s", () => {
+test("Vercel queueing for a pool connection does not time out at 5s", () => {
   assert.equal(resolvePoolConfig({ VERCEL: "1" }).connectionTimeoutMillis, 30_000);
   assert.equal(resolvePoolConfig({}).connectionTimeoutMillis, 5_000);
 });

@@ -48,7 +48,7 @@ worker diário. Os limites são por processo, não por instalação.
 
 | Variável | Padrão | Descrição |
 | --- | --- | --- |
-| `DB_POOL_MAX` | `10` | Máximo de conexões no pool de cada processo. |
+| `DB_POOL_MAX` | `10` | Máximo de conexões no pool de cada processo. Em funções Vercel o teto por instância é 5, e esta variável só pode reduzi-lo. |
 | `DB_CONNECTION_TIMEOUT_MS` | `5000` | Tempo máximo, em milissegundos, para obter uma conexão. |
 | `DB_IDLE_TIMEOUT_MS` | `30000` | Tempo ocioso, em milissegundos, antes de remover uma conexão do pool. |
 | `DB_STATEMENT_TIMEOUT_MS` | `15000` | Limite de execução de cada comando SQL, em milissegundos. |

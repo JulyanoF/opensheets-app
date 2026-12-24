@@ -26,17 +26,17 @@ function positiveIntegerFromEnv(environment: PoolEnvironment, name: string, fall
  *   server-side after 10s, frozen instance or not, which bounds how long
  *   a frozen instance can hold connections.
  *
- *   The per-instance cap is 2: a cap of 3 exhausted a 30-connection
- *   database ("too many clients already") back when idle connections
- *   were only dropped by the frozen pool timer. With the server-side
- *   idle_session_timeout below bounding how long a frozen instance can
- *   hold connections, 2 lets a request's parallel queries (and Fluid
- *   compute's concurrent requests on one instance) overlap instead of
- *   serializing every round-trip behind a single connection, which made
- *   every screen take seconds. The app role's connection limit remains
+ *   The per-instance cap is 5: the widest parallel wave in the daily
+ *   flows (listing transactions) fires five independent reads at once,
+ *   so a smaller pool queues some of them behind a full database
+ *   round-trip. A cap of 3 exhausted a 30-connection database
+ *   ("too many clients already") back when idle connections were only
+ *   dropped by the frozen pool timer; the server-side
+ *   idle_session_timeout below now bounds how long a frozen instance
+ *   can hold connections, and the app role's connection limit remains
  *   the hard bound if many instances warm up at once.
  */
-const VERCEL_POOL_MAX = 2;
+const VERCEL_POOL_MAX = 5;
 
 export function resolvePoolConfig(environment: PoolEnvironment = process.env) {
   const isVercel = environment.VERCEL === "1" || Boolean(environment.VERCEL_ENV);
@@ -44,8 +44,9 @@ export function resolvePoolConfig(environment: PoolEnvironment = process.env) {
 
   return {
     max: isVercel ? Math.min(configuredMax, VERCEL_POOL_MAX) : configuredMax,
-    // On Vercel the single connection serializes a request's parallel
-    // queries, and pg counts queueing for that connection against this
+    // On Vercel a request's parallel queries can still queue when
+    // concurrent requests share one instance, and pg counts queueing
+    // for a pool connection against this
     // timeout: 5s expired while earlier queries were still running
     // ("timeout exceeded when trying to connect" on a healthy database).
     connectionTimeoutMillis: positiveIntegerFromEnv(

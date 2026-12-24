@@ -38,7 +38,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   baixa ou edição, o histórico de ocorrências recorrentes é lido só na
   janela necessária, autenticação e resolução da conta não se repetem na
   mesma requisição e baixar/editar agrupam as consultas em menos idas ao
-  banco. O pool por instância passou a duas conexões.
+  banco. O pool por instância passou a cinco conexões, o tamanho da
+  maior onda de consultas paralelas da listagem, para nenhuma consulta
+  esperar na fila do pool.
 
 - Recebimento nomeado ou vinculado manualmente ensina a próxima ocorrência:
   mesmo remetente e mesmo texto do extrato, desconsiderando números,
