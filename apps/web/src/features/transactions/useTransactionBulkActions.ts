@@ -97,13 +97,25 @@ export function useTransactionBulkActions(transactions: readonly TransactionOutp
       run("tag", operation === "add" ? "tagged" : "untagged", tagSelection, (ids) =>
         tagMutation.mutateAsync({ ids, operation, tagIds: [tagId] }),
       ),
-    settle: (isSettled: boolean) =>
-      run(
-        isSettled ? "settle" : "unsettle",
-        isSettled ? "settled" : "unsettled",
-        isSettled ? settleSelection : unsettleSelection,
-        (ids) => settleMutation.mutateAsync({ ids, isSettled }),
-      ),
+    settle: (isSettled: boolean) => {
+      const selection = isSettled ? settleSelection : unsettleSelection;
+      if (!selection.ids.length) {
+        toast.info("Nenhum lançamento selecionado aceita esta ação");
+        return Promise.resolve(false);
+      }
+      settleMutation.mutate(
+        { ids: selection.ids, isSettled },
+        {
+          onError: (error) =>
+            toast.error("Não foi possível concluir a ação em lote", {
+              description: getTransactionMutationErrorMessage(error),
+            }),
+        },
+      );
+      const message = formatBulkTransactionResult(isSettled ? "settled" : "unsettled", selection);
+      toast.success(message.title, { description: message.description });
+      return Promise.resolve(true);
+    },
     remove: () =>
       run("delete", "deleted", deleteSelection, (ids) => deleteMutation.mutateAsync({ ids })),
   };

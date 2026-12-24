@@ -49,12 +49,16 @@ type SettlementCacheSnapshot = Array<readonly [readonly unknown[], unknown]>;
  * server result is then reconciled by marking financial queries stale
  * instead of refetching the whole active set behind the tap.
  */
-async function applyOptimisticSettlement(
+function applyOptimisticSettlement(
   queryClient: QueryClient,
   matches: (item: TransactionOutput) => boolean,
   patch: SettlementCachePatch,
-): Promise<SettlementCacheSnapshot> {
-  await queryClient.cancelQueries({ queryKey: ["transactions"] });
+): SettlementCacheSnapshot {
+  // Synchronous on purpose: awaiting cancelQueries before patching kept the
+  // row unchanged until any in-flight list fetch settled. Cancelling is
+  // fired first so a late response cannot overwrite the flipped row, but
+  // the patch itself lands in the same tick as the tap.
+  void queryClient.cancelQueries({ queryKey: ["transactions"] });
   const snapshot = queryClient.getQueriesData({ queryKey: ["transactions"] });
   for (const [queryKey, data] of snapshot) {
     const next = applySettlementToCachedTransactions(data, matches, patch);

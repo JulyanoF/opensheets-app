@@ -218,10 +218,18 @@ export function TransactionsContainer({
             });
             return;
           }
-          try {
-            await settleTransactions.mutateAsync({ ids, isSettled, settledDate });
+          {
             const item = transactionsQuery.data?.items.find((item) =>
               ids.includes(item.recordId ?? item.id),
+            );
+            settleTransactions.mutate(
+              { ids, isSettled, settledDate },
+              {
+                onError: (error) =>
+                  toast.error("Não foi possível atualizar a situação", {
+                    description: getTransactionMutationErrorMessage(error),
+                  }),
+              },
             );
             toast.success(
               isSettled
@@ -252,10 +260,6 @@ export function TransactionsContainer({
                     : undefined,
               },
             );
-          } catch (error) {
-            toast.error("Não foi possível atualizar a situação", {
-              description: getTransactionMutationErrorMessage(error),
-            });
           }
         }}
         onSettleRecurringOccurrence={async (
@@ -282,16 +286,14 @@ export function TransactionsContainer({
             });
             return;
           }
-          try {
-            await settleRecurringOccurrence.mutateAsync({
-              recurringRuleId,
-              purchaseDate,
-              isSettled,
-              settledDate,
-            });
+          {
             const item = transactionsQuery.data?.items.find(
               (item) =>
                 item.recurringRuleId === recurringRuleId && item.purchaseDate === purchaseDate,
+            );
+            settleRecurringOccurrence.mutate(
+              { recurringRuleId, purchaseDate, isSettled, settledDate },
+              { onError: () => toast.error("Não foi possível atualizar a situação") },
             );
             toast.success(
               isSettled
@@ -304,8 +306,6 @@ export function TransactionsContainer({
                   ? "Lançamento marcado em aberto. Os juros e a multa foram removidos."
                   : "Lançamento marcado em aberto",
             );
-          } catch {
-            toast.error("Não foi possível atualizar a situação");
           }
         }}
         onRecurringAction={async (id, action, occurrenceDate) => {
@@ -387,17 +387,16 @@ export function TransactionsContainer({
             // must not wait for the server round-trips. Failure rolls the
             // row back and surfaces here as a toast.
             const callbacks = {
-              onSuccess: () =>
-                toast.success(
-                  settlementTarget.type === "income"
-                    ? "Recebimento registrado"
-                    : "Pagamento registrado",
-                ),
               onError: (error: Error) =>
                 toast.error("Não foi possível registrar a baixa.", {
                   description: getTransactionMutationErrorMessage(error),
                 }),
             };
+            toast.success(
+              settlementTarget.type === "income"
+                ? "Recebimento registrado"
+                : "Pagamento registrado",
+            );
             if (settlementTarget.ids)
               settleTransactions.mutate(
                 { ids: settlementTarget.ids, isSettled: true, ...values },

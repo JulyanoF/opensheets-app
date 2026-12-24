@@ -32,6 +32,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Marcar pago e marcar em aberto refletem no toque em todos os caminhos
+  (swipe, diálogo de baixa, ações do detalhe, lote e pagamento de conta
+  pelo dashboard), com reversão e aviso se o servidor recusar; a
+  confirmação não espera mais a ida ao servidor nem recarregamentos atrás
+  do toque. O aplicativo instalado também passa a aplicar novas versões
+  sozinho ao voltar para ele, sem interromper formulário em edição, para
+  não ficar preso numa versão antiga.
+
 - Performance das ações do dia a dia: notificações deixaram de recalcular
   quatro períodos a cada mutação (cache curto com cálculo compartilhado),
   a tela de lançamentos não refaz mais todas as consultas de apoio a cada

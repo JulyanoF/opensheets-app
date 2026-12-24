@@ -102,16 +102,20 @@ export function BillPaymentDialog({
         });
         return;
       }
-      try {
-        await payment.mutateAsync({ period: bill.period, input: parsed.data });
-        setPaymentCompleted(true);
-      } catch (error) {
-        toast.error("Não foi possível registrar o pagamento", {
-          description: isDebtBill
-            ? getDebtErrorMessage(error)
-            : getTransactionMutationErrorMessage(error),
-        });
-      }
+      setPaymentCompleted(true);
+      payment.mutate(
+        { period: bill.period, input: parsed.data },
+        {
+          onError: (error) => {
+            setPaymentCompleted(false);
+            toast.error("Não foi possível registrar o pagamento", {
+              description: isDebtBill
+                ? getDebtErrorMessage(error)
+                : getTransactionMutationErrorMessage(error),
+            });
+          },
+        },
+      );
     },
   });
 
