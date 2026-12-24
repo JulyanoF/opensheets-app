@@ -3191,37 +3191,42 @@ export function createTransactionsService(
     lateCharge?: LateChargeInput,
     amendSettledAmount?: boolean,
   ) {
-    if (settlementAccountId) {
-      const account = await findAccountByIdForUser(settlementAccountId, userId);
-      if (!account || account.isArchived) throw notFound("Account not found", "ACCOUNT_NOT_FOUND");
-    }
     if (settledDate && settledDate > getCurrentDateInBrazil())
       throw badRequest("Settlement date cannot be in the future", "SETTLEMENT_DATE_FUTURE");
     const balancePeriod = getCurrentPeriodInBrazil();
+    // The settlement-account check and the transfer probe are independent:
+    // one parallel wave instead of two serialized round-trips per settle.
     // Only transfers need a balance snapshot; one light query replaces a
     // full detail load per id on every swipe-to-settle.
-    const transferInfo = !isSettled
-      ? { hasTransfers: false, sourceAccountIds: [] as string[] }
-      : "listTransferSourceAccountIdsForUser" in dependencies &&
-          dependencies.listTransferSourceAccountIdsForUser
-        ? await dependencies.listTransferSourceAccountIdsForUser(ids, userId)
-        : await (async () => {
-            const found = await Promise.all(
-              ids.map((id) => findTransactionByIdForUser(id, userId)),
-            );
-            return {
-              hasTransfers: found.some((transaction) => transaction?.type === "transfer"),
-              sourceAccountIds: [
-                ...new Set(
-                  found.flatMap((transaction) =>
-                    transaction?.type === "transfer" && transaction.sourceAccountId
-                      ? [transaction.sourceAccountId]
-                      : [],
+    const [account, transferInfo] = await Promise.all([
+      settlementAccountId
+        ? findAccountByIdForUser(settlementAccountId, userId)
+        : Promise.resolve(null),
+      !isSettled
+        ? Promise.resolve({ hasTransfers: false, sourceAccountIds: [] as string[] })
+        : "listTransferSourceAccountIdsForUser" in dependencies &&
+            dependencies.listTransferSourceAccountIdsForUser
+          ? dependencies.listTransferSourceAccountIdsForUser(ids, userId)
+          : (async () => {
+              const found = await Promise.all(
+                ids.map((id) => findTransactionByIdForUser(id, userId)),
+              );
+              return {
+                hasTransfers: found.some((transaction) => transaction?.type === "transfer"),
+                sourceAccountIds: [
+                  ...new Set(
+                    found.flatMap((transaction) =>
+                      transaction?.type === "transfer" && transaction.sourceAccountId
+                        ? [transaction.sourceAccountId]
+                        : [],
+                    ),
                   ),
-                ),
-              ],
-            };
-          })();
+                ],
+              };
+            })(),
+    ]);
+    if (settlementAccountId && (!account || account.isArchived))
+      throw notFound("Account not found", "ACCOUNT_NOT_FOUND");
     const transferSourceAccountIds = transferInfo.sourceAccountIds;
     const balanceSnapshots = Object.fromEntries(
       await Promise.all(

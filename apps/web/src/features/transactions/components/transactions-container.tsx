@@ -383,24 +383,36 @@ export function TransactionsContainer({
           categories={categoriesQuery.data ?? []}
           onClose={() => setSettlementTarget(null)}
           onConfirm={async (values) => {
+            // The row already flipped optimistically; closing the dialog
+            // must not wait for the server round-trips. Failure rolls the
+            // row back and surfaces here as a toast.
+            const callbacks = {
+              onSuccess: () =>
+                toast.success(
+                  settlementTarget.type === "income"
+                    ? "Recebimento registrado"
+                    : "Pagamento registrado",
+                ),
+              onError: (error: Error) =>
+                toast.error("Não foi possível registrar a baixa.", {
+                  description: getTransactionMutationErrorMessage(error),
+                }),
+            };
             if (settlementTarget.ids)
-              await settleTransactions.mutateAsync({
-                ids: settlementTarget.ids,
-                isSettled: true,
-                ...values,
-              });
+              settleTransactions.mutate(
+                { ids: settlementTarget.ids, isSettled: true, ...values },
+                callbacks,
+              );
             else if (settlementTarget.recurringRuleId && settlementTarget.purchaseDate)
-              await settleRecurringOccurrence.mutateAsync({
-                recurringRuleId: settlementTarget.recurringRuleId,
-                purchaseDate: settlementTarget.purchaseDate,
-                isSettled: true,
-                ...values,
-              });
-            toast.success(
-              settlementTarget.type === "income"
-                ? "Recebimento registrado"
-                : "Pagamento registrado",
-            );
+              settleRecurringOccurrence.mutate(
+                {
+                  recurringRuleId: settlementTarget.recurringRuleId,
+                  purchaseDate: settlementTarget.purchaseDate,
+                  isSettled: true,
+                  ...values,
+                },
+                callbacks,
+              );
           }}
         />
       ) : null}

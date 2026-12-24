@@ -42,3 +42,16 @@ export function refreshFinancialQueries(
     refetchType: "active",
   });
 }
+
+/**
+ * Marks financial queries stale without refetching them now. For mutations
+ * whose result is already applied to the cache (settle/reopen), awaiting a
+ * refetch of every active root (list, accounts, cards) held the tap for
+ * seconds in production; the stale data refreshes on the next mount/focus.
+ */
+export function markFinancialQueriesStale(queryClient: QueryClient) {
+  return queryClient.invalidateQueries({
+    predicate: (query) => financialQueryRoots.has(String(query.queryKey[0])),
+    refetchType: "none",
+  });
+}

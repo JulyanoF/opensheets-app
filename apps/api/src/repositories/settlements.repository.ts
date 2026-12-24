@@ -1,11 +1,9 @@
 import {
   categories,
   db,
-  financialAccounts,
   recurringTransactionOccurrences as occurrences,
   people,
   recurringTransactionRuleTags,
-  recurringTransactionSplits,
   recurringTransactionRules as rules,
   settlementEvents,
   transactionSplits,
@@ -344,29 +342,44 @@ export async function settleRecurringTransaction(input: {
         (input.amount !== undefined && Math.abs(input.amount) !== Math.abs(Number(rule.amount))))
     )
       throw new SettlementError("SETTLEMENT_UNSUPPORTED");
-    if (input.accountId) {
-      const [account] = await tx
-        .select({ id: financialAccounts.id })
-        .from(financialAccounts)
-        .where(
-          and(
-            eq(financialAccounts.userId, input.userId),
-            eq(financialAccounts.id, input.accountId),
-            eq(financialAccounts.isArchived, false),
-          ),
-        );
-      if (!account) throw new SettlementError("SETTLEMENT_ACCOUNT_NOT_FOUND");
-    }
-    const [previous] = await tx
-      .select()
-      .from(occurrences)
-      .where(
-        and(
-          eq(occurrences.userId, input.userId),
-          eq(occurrences.recurringSeriesId, rule.seriesId),
-          eq(occurrences.purchaseDate, input.purchaseDate),
-        ),
-      );
+    // Account check, previous occurrence, split shares and owner role in
+    // one statement: each was a serialized round-trip on every recurring
+    // settle/reopen.
+    const contextResult = await tx.execute(sql`
+      select
+        ${input.accountId ? sql`exists (select 1 from financial_accounts a where a.id = ${input.accountId} and a.user_id = ${input.userId} and a.is_archived = false)` : sql`true`} as account_ok,
+        (select row_to_json(o) from (
+          select id, is_settled as "isSettled", settled_amount as "settledAmount",
+            account_id as "accountId", due_date_rule_excluded as "dueDateRuleExcluded"
+          from recurring_transaction_occurrences
+          where user_id = ${input.userId} and recurring_series_id = ${rule.seriesId}
+            and purchase_date = ${date(input.purchaseDate)}
+          limit 1
+        ) o) as previous,
+        coalesce((select jsonb_agg(jsonb_build_object(
+            'personId', s.person_id, 'amount', s.amount, 'role', p.role))
+          from recurring_transaction_splits s
+          inner join people p on p.id = s.person_id and p.user_id = ${input.userId}
+          where s.recurring_rule_id = ${rule.id} and s.user_id = ${input.userId}
+        ), '[]'::jsonb) as shares,
+        (select p.role from people p
+          where p.id = ${rule.personId} and p.user_id = ${input.userId}) as owner_role
+    `);
+    const context = contextResult.rows[0] as {
+      account_ok: boolean;
+      previous: {
+        id: string;
+        isSettled: boolean;
+        settledAmount: string | null;
+        accountId: string | null;
+        dueDateRuleExcluded: boolean;
+      } | null;
+      shares: Array<{ personId: string; amount: string; role: "admin" | "external" }>;
+      owner_role: "admin" | "external" | null;
+    };
+    if (input.accountId && !context.account_ok)
+      throw new SettlementError("SETTLEMENT_ACCOUNT_NOT_FOUND");
+    const previous = context.previous ?? undefined;
     if (
       input.isSettled &&
       previous?.isSettled &&
@@ -385,27 +398,8 @@ export async function settleRecurringTransaction(input: {
     }
     if (!input.isSettled && (previous?.isSettled ?? rule.isSettled) !== true)
       return { recurringRuleId: rule.id };
-    const shares = await tx
-      .select({
-        personId: recurringTransactionSplits.personId,
-        amount: recurringTransactionSplits.amount,
-        role: people.role,
-      })
-      .from(recurringTransactionSplits)
-      .innerJoin(
-        people,
-        and(eq(recurringTransactionSplits.personId, people.id), eq(people.userId, input.userId)),
-      )
-      .where(
-        and(
-          eq(recurringTransactionSplits.recurringRuleId, rule.id),
-          eq(recurringTransactionSplits.userId, input.userId),
-        ),
-      );
-    const [owner] = await tx
-      .select({ role: people.role })
-      .from(people)
-      .where(and(eq(people.id, rule.personId), eq(people.userId, input.userId)));
+    const shares = context.shares;
+    const owner = context.owner_role ? { role: context.owner_role } : undefined;
     const plan = input.isSettled
       ? planSettlement({
           expectedAmount: rule.amount,

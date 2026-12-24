@@ -1,11 +1,16 @@
+import { getCurrentDateInBrazil } from "@openmonetis/shared/date-time";
 import type {
   CreateTransactionRefundInput,
   ExportTransactionsQuery,
   TransactionActionScope,
+  TransactionOutput,
   UpdateTransactionInput,
 } from "@openmonetis/validators/transactions";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { refreshFinancialQueries } from "@/lib/financial-query-invalidation";
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  markFinancialQueriesStale,
+  refreshFinancialQueries,
+} from "@/lib/financial-query-invalidation";
 import {
   applyRecurringRuleAction,
   categorizeTransactions,
@@ -31,6 +36,41 @@ import {
   downloadTransactionExport,
   labelTransactionExportFileName,
 } from "./transactions.presentation";
+import {
+  applySettlementToCachedTransactions,
+  type SettlementCachePatch,
+} from "./transactions.settlement-cache";
+
+type SettlementCacheSnapshot = Array<readonly [readonly unknown[], unknown]>;
+
+/**
+ * Flips the settled state in every cached transactions payload right away
+ * and returns the snapshot that restores it if the mutation fails. The
+ * server result is then reconciled by marking financial queries stale
+ * instead of refetching the whole active set behind the tap.
+ */
+async function applyOptimisticSettlement(
+  queryClient: QueryClient,
+  matches: (item: TransactionOutput) => boolean,
+  patch: SettlementCachePatch,
+): Promise<SettlementCacheSnapshot> {
+  await queryClient.cancelQueries({ queryKey: ["transactions"] });
+  const snapshot = queryClient.getQueriesData({ queryKey: ["transactions"] });
+  for (const [queryKey, data] of snapshot) {
+    const next = applySettlementToCachedTransactions(data, matches, patch);
+    if (next !== data) queryClient.setQueryData(queryKey, next);
+  }
+  return snapshot;
+}
+
+function rollbackOptimisticSettlement(
+  queryClient: QueryClient,
+  snapshot: SettlementCacheSnapshot | undefined,
+) {
+  for (const [queryKey, data] of snapshot ?? []) {
+    queryClient.setQueryData(queryKey, data);
+  }
+}
 
 export function useExportTransactionsMutation() {
   return useMutation({
@@ -146,7 +186,22 @@ export function useSettleTransactionsMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: settleTransactions,
-    onSuccess: () => refreshFinancialQueries(queryClient),
+    onMutate: (input) =>
+      applyOptimisticSettlement(
+        queryClient,
+        (item) => item.recordId !== null && input.ids.includes(item.recordId),
+        {
+          isSettled: input.isSettled,
+          settledDate: input.settledDate ?? getCurrentDateInBrazil(),
+          settledAmount: input.settledAmount,
+          accountId: input.accountId,
+          lateChargeAmount: input.lateCharge?.amount,
+        },
+      ),
+    onError: (_error, _input, snapshot) => rollbackOptimisticSettlement(queryClient, snapshot),
+    onSuccess: () => {
+      void markFinancialQueriesStale(queryClient);
+    },
   });
 }
 export function useCategorizeTransactionsMutation() {
@@ -181,7 +236,24 @@ export function useSettleRecurringOccurrenceMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: settleRecurringOccurrence,
-    onSuccess: () => refreshFinancialQueries(queryClient),
+    onMutate: (input) =>
+      applyOptimisticSettlement(
+        queryClient,
+        (item) =>
+          item.recurringRuleId === input.recurringRuleId &&
+          item.purchaseDate === input.purchaseDate,
+        {
+          isSettled: input.isSettled,
+          settledDate: input.settledDate ?? getCurrentDateInBrazil(),
+          settledAmount: input.settledAmount,
+          accountId: input.accountId,
+          lateChargeAmount: input.lateCharge?.amount,
+        },
+      ),
+    onError: (_error, _input, snapshot) => rollbackOptimisticSettlement(queryClient, snapshot),
+    onSuccess: () => {
+      void markFinancialQueriesStale(queryClient);
+    },
   });
 }
 export function useRecurringRuleActionMutation() {

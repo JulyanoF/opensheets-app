@@ -40,7 +40,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
   mesma requisição e baixar/editar agrupam as consultas em menos idas ao
   banco. O pool por instância passou a cinco conexões, o tamanho da
   maior onda de consultas paralelas da listagem, para nenhuma consulta
-  esperar na fila do pool.
+  esperar na fila do pool. Marcar como pago e marcar em aberto agora
+  refletem na lista no toque e o diálogo de baixa fecha sem esperar o
+  servidor; se a baixa falhar, a linha volta ao estado anterior e o erro
+  aparece em aviso. As consultas financeiras são marcadas para atualizar
+  na próxima abertura/foco em vez de recarregar atrás de cada toque.
 
 - Recebimento nomeado ou vinculado manualmente ensina a próxima ocorrência:
   mesmo remetente e mesmo texto do extrato, desconsiderando números,
