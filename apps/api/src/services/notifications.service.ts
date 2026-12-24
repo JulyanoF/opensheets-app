@@ -28,6 +28,7 @@ export type NotificationsRepository = {
 type NotificationSources = {
   bills: {
     get(period: string, userId: string): Promise<DashboardBillsOutput>;
+    getMany?(periods: string[], userId: string): Promise<DashboardBillsOutput[]>;
   };
   budgets: {
     list(userId: string, query: { period: string }): Promise<BudgetOverviewOutput>;
@@ -37,6 +38,7 @@ type NotificationSources = {
   };
   invoices: {
     get(period: string, userId: string): Promise<DashboardInvoicesOutput>;
+    getMany?(periods: string[], userId: string): Promise<DashboardInvoicesOutput[]>;
   };
   externalExpenses: {
     summary(userId: string): Promise<ExternalExpenseSummaryOutput>;
@@ -67,32 +69,64 @@ export function createNotificationsService(
   const today = options.today ?? getCurrentDateInBrazil;
   const currentPeriod = options.currentPeriod ?? getCurrentPeriodInBrazil;
 
+  // The snapshot fans out to bills/invoices/budgets/inbox; even batched it
+  // is the heaviest read in the app and the shell requests it on every
+  // screen. Cache per process for 30s with single-flight so concurrent
+  // badge/panel requests share one computation. Mutations no longer
+  // invalidate notifications on the client, so a badge can lag a settle by
+  // up to this window; opening the panel after it expires recomputes.
+  const cache = new Map<string, { at: number; value: NotificationsOutput }>();
+  const inflight = new Map<string, Promise<NotificationsOutput>>();
+  const CACHE_TTL_MS = 30_000;
+
   async function list(userId: string): Promise<NotificationsOutput> {
+    const key = `${userId}:${currentPeriod()}:${today()}`;
+    const cached = cache.get(key);
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
+    const pending = inflight.get(key);
+    if (pending) return pending;
+    const promise = compute(userId)
+      .then((value) => {
+        cache.set(key, { at: Date.now(), value });
+        return value;
+      })
+      .finally(() => inflight.delete(key));
+    inflight.set(key, promise);
+    return promise;
+  }
+
+  async function compute(userId: string): Promise<NotificationsOutput> {
     const period = currentPeriod();
     const businessDate = today();
     const sourcePeriods = Array.from(
       { length: notificationLookbackMonths + notificationLookaheadMonths + 1 },
       (_item, index) => addMonthsToPeriod(period, index - notificationLookbackMonths),
     );
-    const userPreferences = await preferences.get(userId);
     const [
+      userPreferences,
       billSnapshots,
       invoiceSnapshots,
       budgetSnapshot,
       inboxSnapshot,
       externalExpenseSummary,
-      tasks,
     ] = await Promise.all([
-      Promise.all(sourcePeriods.map((sourcePeriod) => sources.bills.get(sourcePeriod, userId))),
-      Promise.all(sourcePeriods.map((sourcePeriod) => sources.invoices.get(sourcePeriod, userId))),
+      preferences.get(userId),
+      sources.bills.getMany
+        ? sources.bills.getMany(sourcePeriods, userId)
+        : Promise.all(sourcePeriods.map((sourcePeriod) => sources.bills.get(sourcePeriod, userId))),
+      sources.invoices.getMany
+        ? sources.invoices.getMany(sourcePeriods, userId)
+        : Promise.all(
+            sourcePeriods.map((sourcePeriod) => sources.invoices.get(sourcePeriod, userId)),
+          ),
       sources.budgets.list(userId, { period }),
       sources.inbox.snapshot(userId, 1),
       sources.externalExpenses.summary(userId),
-      sources.notes.listTaskReminders(
-        userId,
-        getAttentionDueThroughDate(businessDate, userPreferences.notificationDueSoonDays),
-      ),
     ]);
+    const tasks = await sources.notes.listTaskReminders(
+      userId,
+      getAttentionDueThroughDate(businessDate, userPreferences.notificationDueSoonDays),
+    );
     const notificationSources = {
       bills: billSnapshots.flatMap((snapshot) => snapshot.items),
       invoices: invoiceSnapshots.flatMap((snapshot) => snapshot.items),
@@ -135,7 +169,7 @@ export function createNotificationsService(
     list,
 
     async update(notificationKey: string, input: UpdateNotificationStateInput, userId: string) {
-      const snapshot = await list(userId);
+      const snapshot = await compute(userId);
       const notification = snapshot.items.find((item) => item.notificationKey === notificationKey);
       if (!notification) throw notFound("Notification not found", "notification_not_found");
       if (notification.fingerprint !== input.fingerprint) {
@@ -159,6 +193,7 @@ export function createNotificationsService(
         now().toISOString(),
       );
       await repository.save(userId, state);
+      cache.delete(`${userId}:${currentPeriod()}:${today()}`);
       return {
         notificationKey,
         isRead: state.readAt !== null,

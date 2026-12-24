@@ -88,6 +88,7 @@ export type ExternalExpensesRepository = {
     ownerUserId?: string,
   ): Promise<RecurringExternalExpenseSourceRecord[]>;
   listActiveConnections(ownerUserId?: string): Promise<RecurringExternalExpenseConnectionRecord[]>;
+  hasRecurringExternalExpensesForPeriod?(period: string, ownerUserId?: string): Promise<boolean>;
   reconcileRecurringPeriod(input: {
     occurrencePeriod: string;
     ownerUserId?: string;
@@ -171,10 +172,22 @@ export async function synchronizeRecurringExternalExpenses(
   if (period > getCurrentPeriodInBrazil(changedAt)) {
     return { created: 0, updated: 0, deleted: 0 };
   }
-  const [sources, connections] = await Promise.all([
-    repository.listRecurringSourcesForPeriod(period, input.ownerUserId),
+  // Without an active connection nothing can be drafted; only stale
+  // pending rows from a revoked connection would need reconcile cleanup.
+  // Checking connections first keeps every recurring edit/settle from
+  // scanning all rules and opening a reconcile transaction for nothing.
+  // Both gate reads are independent: one round-trip, not two, on every
+  // recurring edit/settle for accounts without a connection.
+  const [connections, hasExisting] = await Promise.all([
     repository.listActiveConnections(input.ownerUserId),
+    repository.hasRecurringExternalExpensesForPeriod
+      ? repository.hasRecurringExternalExpensesForPeriod(period, input.ownerUserId)
+      : Promise.resolve(true),
   ]);
+  if (connections.length === 0 && !hasExisting) {
+    return { created: 0, updated: 0, deleted: 0 };
+  }
+  const sources = await repository.listRecurringSourcesForPeriod(period, input.ownerUserId);
   const sourceByRuleId = new Map(sources.map((source) => [source.id, source]));
   const connectionByOwnerPerson = new Map(
     connections.map((connection) => [

@@ -2860,7 +2860,7 @@ export function createBankSyncService(
     const match = await repository.findMatch(userId, matchId);
     if (!match || match.status !== "pending")
       throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
-    const existing = await transactions.listUnpaid(userId, toDateString(match.date).slice(0, 7));
+    const existing = await cachedCandidates(userId, toDateString(match.date).slice(0, 7));
     const slots =
       match.direction === "credit"
         ? slotCandidates(

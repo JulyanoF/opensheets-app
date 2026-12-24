@@ -6,6 +6,6 @@ const categoryKeys = {
   detail: (id: string) => ["categories", id] as const,
 };
 export const categoriesQueryOptions = () =>
-  queryOptions({ queryKey: categoryKeys.all, queryFn: getCategories });
+  queryOptions({ queryKey: categoryKeys.all, queryFn: getCategories, staleTime: 5 * 60_000 });
 export const categoryQueryOptions = (id: string) =>
   queryOptions({ queryKey: categoryKeys.detail(id), queryFn: () => getCategory(id) });

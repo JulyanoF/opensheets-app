@@ -51,6 +51,7 @@ type InvoiceCardRecord = {
 };
 type InvoiceAccountRecord = { id: string; name: string; logo: string | null };
 type InvoiceMovementRecord = {
+  period?: string;
   cardId: string | null;
   personId: string;
   personName: string;
@@ -58,14 +59,21 @@ type InvoiceMovementRecord = {
   personRole: "admin" | "external";
   amount: string;
 };
-type InvoiceAllocationRecord = { cardId: string; personId: string; amount: string };
+type InvoiceAllocationRecord = {
+  period?: string;
+  cardId: string;
+  personId: string;
+  amount: string;
+};
 type InvoicePaymentRecord = {
+  period?: string;
   id: string;
   cardId: string;
   amount: string;
   paidAt: string;
 };
 type InvoiceDateRecord = {
+  period?: string;
   cardId: string;
   closingDate: string | null;
   dueDate: string | null;
@@ -92,13 +100,20 @@ export type InvoicesRepository = {
   listCards(userId: string): Promise<InvoiceCardRecord[]>;
   listAccounts(userId: string): Promise<InvoiceAccountRecord[]>;
   listMovements(userId: string, period: string): Promise<InvoiceMovementRecord[]>;
+  listMovementsForPeriods?(userId: string, periods: string[]): Promise<InvoiceMovementRecord[]>;
   listRecurringMovements(
     userId: string,
     periodEnd: Date,
   ): Promise<InvoiceRecurringMovementRecord[]>;
   listPaymentAllocations(userId: string, period: string): Promise<InvoiceAllocationRecord[]>;
+  listPaymentAllocationsForPeriods?(
+    userId: string,
+    periods: string[],
+  ): Promise<InvoiceAllocationRecord[]>;
   listPayments(userId: string, period: string): Promise<InvoicePaymentRecord[]>;
+  listPaymentsForPeriods?(userId: string, periods: string[]): Promise<InvoicePaymentRecord[]>;
   listDates(userId: string, period: string): Promise<InvoiceDateRecord[]>;
+  listDatesForPeriods?(userId: string, periods: string[]): Promise<InvoiceDateRecord[]>;
   findOwnedContext(
     userId: string,
     cardId: string,
@@ -189,20 +204,68 @@ export function createInvoicesService(
   today = getCurrentDateInBrazil,
   dueDateRules: DueDateRulesReader = emptyDueDateRulesReader,
 ) {
-  async function get(period: string, userId: string): Promise<DashboardInvoicesOutput> {
+  type InvoicesData = {
+    dueDateRuleVersions: Awaited<ReturnType<DueDateRulesReader["listVersions"]>>;
+    cards: InvoiceCardRecord[];
+    accounts: InvoiceAccountRecord[];
+    persistedMovements: InvoiceMovementRecord[];
+    recurringMovements: InvoiceRecurringMovementRecord[];
+    allocations: InvoiceAllocationRecord[];
+    payments: InvoicePaymentRecord[];
+    dates: InvoiceDateRecord[];
+  };
+
+  // One load for a span of periods (notifications read four at once);
+  // per-period builds filter records by their period, so union rows
+  // cannot leak into another period's invoice.
+  async function load(periods: string[], userId: string): Promise<InvoicesData> {
+    const first = periods[0] as string;
+    const last = periods[periods.length - 1] as string;
+    const multi = periods.length > 1;
     const dueDateRuleVersions = await dueDateRules.listVersions(userId);
     const [cards, accounts, persistedMovements, recurringMovements, allocations, payments, dates] =
       await Promise.all([
         repository.listCards(userId),
         repository.listAccounts(userId),
-        repository.listMovements(userId, period),
-        repository.listRecurringMovements(userId, getPeriodEndDate(period)),
-        repository.listPaymentAllocations(userId, period),
-        repository.listPayments(userId, period),
-        repository.listDates(userId, period),
+        multi && repository.listMovementsForPeriods
+          ? repository.listMovementsForPeriods(userId, periods)
+          : repository.listMovements(userId, first),
+        repository.listRecurringMovements(userId, getPeriodEndDate(last)),
+        multi && repository.listPaymentAllocationsForPeriods
+          ? repository.listPaymentAllocationsForPeriods(userId, periods)
+          : repository.listPaymentAllocations(userId, first),
+        multi && repository.listPaymentsForPeriods
+          ? repository.listPaymentsForPeriods(userId, periods)
+          : repository.listPayments(userId, first),
+        multi && repository.listDatesForPeriods
+          ? repository.listDatesForPeriods(userId, periods)
+          : repository.listDates(userId, first),
       ]);
+    return {
+      dueDateRuleVersions,
+      cards,
+      accounts,
+      persistedMovements,
+      recurringMovements,
+      allocations,
+      payments,
+      dates,
+    };
+  }
+
+  function build(period: string, data: InvoicesData): DashboardInvoicesOutput {
+    const { dueDateRuleVersions, cards, accounts, recurringMovements } = data;
+    const allocations = data.allocations.filter(
+      (item) => item.period === undefined || item.period === period,
+    );
+    const payments = data.payments.filter(
+      (item) => item.period === undefined || item.period === period,
+    );
+    const dates = data.dates.filter((item) => item.period === undefined || item.period === period);
     const movements = [
-      ...persistedMovements,
+      ...data.persistedMovements.filter(
+        (item) => item.period === undefined || item.period === period,
+      ),
       ...expandRecurringMovements(recurringMovements, period),
     ];
     const items = cards.flatMap((card) => {
@@ -309,8 +372,21 @@ export function createInvoicesService(
     };
   }
 
+  async function get(period: string, userId: string): Promise<DashboardInvoicesOutput> {
+    return build(period, await load([period], userId));
+  }
+
+  async function getMany(periods: string[], userId: string): Promise<DashboardInvoicesOutput[]> {
+    if (periods.length > 1 && !repository.listMovementsForPeriods) {
+      return Promise.all(periods.map((period) => get(period, userId)));
+    }
+    const data = await load(periods, userId);
+    return periods.map((period) => build(period, data));
+  }
+
   return {
     get,
+    getMany,
     async pay(
       cardId: string,
       period: string,

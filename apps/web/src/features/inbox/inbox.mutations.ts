@@ -46,7 +46,7 @@ export function useConfirmInboxItemMutation() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: TransactionInput }) =>
       confirmInboxItem(id, data),
-    onSuccess: () => refreshFinancialQueries(queryClient),
+    onSuccess: () => refreshFinancialQueries(queryClient, ["categories", "tags", "people"]),
   });
 }
 
@@ -55,7 +55,7 @@ export function useConfirmSuggestedInboxItemsMutation() {
   return useMutation({
     mutationFn: ({ ids, idempotencyKey }: { ids: string[]; idempotencyKey?: string }) =>
       confirmSuggestedInboxItems(ids, idempotencyKey),
-    onSuccess: () => refreshFinancialQueries(queryClient),
+    onSuccess: () => refreshFinancialQueries(queryClient, ["categories", "tags", "people"]),
   });
 }
 

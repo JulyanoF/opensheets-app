@@ -23,7 +23,11 @@ import {
   useNameBankSyncMatchMutation,
   useSyncBankMutation,
 } from "../bank-sync.mutations";
-import { bankSyncMatchOptionsQueryOptions, bankSyncQueryOptions } from "../bank-sync.queries";
+import {
+  bankSyncKeys,
+  bankSyncMatchOptionsQueryOptions,
+  bankSyncQueryOptions,
+} from "../bank-sync.queries";
 import { OwnTransfersPrompt } from "./own-transfers-visibility";
 
 /**
@@ -57,7 +61,12 @@ export function BankSyncTransactionsButton() {
     setOpen(nextOpen);
     // Opening the sync screen can resolve old "Nenhum desses" movements
     // into lançamentos on the server; refresh the list behind the dialog.
-    if (nextOpen) void queryClient.invalidateQueries({ queryKey: ["transactions"] });
+    // Status itself is cached for a minute for the auto-sync check, so
+    // opening the dialog forces the fresh pending list.
+    if (nextOpen) {
+      void queryClient.invalidateQueries({ queryKey: bankSyncKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ["transactions"] });
+    }
   }
 
   async function run(action: () => Promise<unknown>, success: string) {

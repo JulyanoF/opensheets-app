@@ -60,6 +60,7 @@ function persistedTransaction(source: TransactionWithRelations) {
     frozenDueDate: source.frozenDueDate ?? null,
     dueDateAdjustment: source.dueDateAdjustment ?? null,
     categoryName: source.categoryName ?? "Category",
+    hasAttachments: source.hasAttachments ?? false,
   };
 }
 
@@ -279,6 +280,13 @@ for (const [label, method, result, input, code] of [
           ? original(id, userId)
           : result,
     });
+    if (label === "missing split participant")
+      Object.assign(f.dependencies, {
+        listPeopleByIdsForUser: async (ids: string[]) =>
+          ids
+            .filter((id) => id === firstPersonId)
+            .map((id) => ({ id, name: "Person", status: "active", role: "admin" })),
+      });
     if (label === "archived source")
       Object.assign(f.dependencies, {
         findAccountByIdForUser: async (id: string) => ({
@@ -958,11 +966,7 @@ test("transaction details expose attachments and effective/planned shares withou
     amount: "-54.01",
     plannedAmount: "-60.01",
   });
-  f.dependencies.listTransactionIdsWithAttachmentsForUser = async (ids, owner) => {
-    assert.deepEqual(ids, [transactionId]);
-    assert.equal(owner, userId);
-    return [{ transactionId }];
-  };
+  Object.assign(f.source, { hasAttachments: true });
   const output = await f.service.getTransactionById(transactionId, userId);
   assert.equal(output.hasAttachments, true);
   assert.equal(output.isDivided, true);
@@ -1800,6 +1804,7 @@ function transactionFixture(
     lateChargeSourceOccurrenceDate: null,
     anticipationId: null,
     installmentOriginalPeriod: null,
+    hasAttachments: false,
     ...overrides,
   };
 }
@@ -2134,6 +2139,8 @@ test("editing a recurring boleto preserves the rule settlement state", async () 
             ]
           : [],
       listRecurringSplitsForUser: async () => [],
+      listPeopleByIdsForUser: async (ids: string[]) =>
+        ids.map((id) => ({ id, name: "Person", status: "active", role: "admin" })),
     },
     {
       get(target, property) {
@@ -2493,6 +2500,8 @@ test("installment series reallocates divided shares proportionally for each targ
         return updates.map((update) => update.id);
       },
       listTransactionIdsWithAttachmentsForUser: async () => [],
+      listPeopleByIdsForUser: async (ids: string[]) =>
+        ids.map((id) => ({ id, name: "Pessoa", status: "active", role: "admin" })),
     },
     {
       get(target, property) {
@@ -2888,6 +2897,9 @@ test("transactions reject tags belonging to another user before writing", async 
     new Proxy(
       {
         listTagsByIdsForUser: async () => [],
+        findPersonByIdForUser: async (id: string) => ({ id, status: "active" }),
+        findCategoryByIdForUser: async (id: string) => ({ id, type: "expense", name: "Category" }),
+        findAccountByIdForUser: async (id: string) => ({ id, isArchived: false }),
         insertTransactionsWithSplits: async () => {
           wrote = true;
           return [];
@@ -2972,6 +2984,11 @@ function copyFixture(overrides: Partial<TransactionWithRelations> = {}) {
         assert.equal(owner, userId);
         return ids.map((id) => ({ id }));
       },
+      listPeopleByIdsForUser: async (ids: string[], owner: string) => {
+        assert.equal(owner, userId);
+        return ids.map((id) => ({ id, name: "Person", status: "active", role: "admin" }));
+      },
+      listTransactionIdsWithAttachmentsForUser: async () => [],
       listPaidInvoicePeriodsForUser: async () => [],
       getCardExpenseTotalForUser: async () => 0,
       listTransactionSplitsForUser: async (ids: string[], owner: string) => {
@@ -3344,6 +3361,7 @@ test("copying an installment purchase creates an independent series with conserv
       frozenDueDate: null,
       dueDateAdjustment: null,
       categoryName: "Category",
+      hasAttachments: false,
       id: `e0000000-0000-4000-8000-00000000000${index}`,
     }));
   };
@@ -3426,6 +3444,7 @@ for (const selectedAmount of ["-33.34", "-33.33"]) {
         frozenDueDate: null,
         dueDateAdjustment: null,
         categoryName: "Category",
+        hasAttachments: false,
         id: `e0000000-0000-4000-8000-00000000000${index}`,
       }));
     };

@@ -83,7 +83,7 @@ export const findAdminPersonByUserId = (userId: string) =>
 export function listPeopleByIdsForUser(ids: string[], userId: string) {
   if (!ids.length) return [];
   return db
-    .select({ id: people.id, status: people.status })
+    .select({ id: people.id, status: people.status, role: people.role })
     .from(people)
     .where(and(eq(people.userId, userId), inArray(people.id, ids)));
 }

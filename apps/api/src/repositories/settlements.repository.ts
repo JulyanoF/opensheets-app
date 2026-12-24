@@ -1,7 +1,6 @@
 import {
   categories,
   db,
-  dueDateRuleVersions,
   financialAccounts,
   recurringTransactionOccurrences as occurrences,
   people,
@@ -24,7 +23,8 @@ import {
   SettlementError,
 } from "@openmonetis/domain/settlements";
 import { getCurrentDateInBrazil } from "@openmonetis/shared/date-time";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { dueDateRulesRepository } from "./due-date-rules.repository";
 import { synchronizePendingExternalExpensesForTransactions } from "./external-expenses.repository";
 import { lockRecurringVersionsForUser } from "./recurring-transactions.repository";
 
@@ -34,11 +34,20 @@ export const effectiveTransactionAmountSql = sql<string>`case when ${transaction
 // which would make them resolve to the subquery's own rows.
 export const lateChargeAmountSql = sql<string>`coalesce((select sum(abs(late_charge.amount)) from transactions late_charge where late_charge.late_charge_source_transaction_id = "transactions"."id" and late_charge.user_id = "transactions"."user_id"), 0)`;
 export const effectiveSplitAmountSql = sql<string>`coalesce(${transactionSplits.settledAmount}, ${transactionSplits.amount})`;
-export const recurringOccurrenceOverridesSql = sql<
-  Record<string, OccurrenceOverride>
->`coalesce((select jsonb_object_agg(to_char(o.purchase_date, 'YYYY-MM-DD'), jsonb_build_object('isSettled', o.is_settled, 'frozenDueDate', to_char(o.frozen_due_date, 'YYYY-MM-DD'), 'dueDateAdjustment', o.due_date_adjustment, 'dueDateRuleExcluded', o.due_date_rule_excluded, 'amount', o.settled_amount, 'settledDate', to_char(o.settled_date, 'YYYY-MM-DD'), 'accountId', o.account_id, 'allocations', o.settled_allocations, 'lateChargeAmount', (select sum(abs(late_charge.amount)) from transactions late_charge where late_charge.late_charge_source_occurrence_id = o.id and late_charge.user_id = o.user_id))) from recurring_transaction_occurrences o where o.user_id = ${rules.userId} and o.recurring_series_id = ${rules.seriesId}), '{}'::jsonb)`.as(
-  "occurrence_overrides",
-);
+export function recurringOccurrenceOverridesSqlBetween(from: string | null, to: string | null) {
+  // Bounding the aggregate matters once a series has years of settled
+  // occurrences: unbounded, every rule row carries its whole history as
+  // JSON on every list/bills/invoices read.
+  const range = sql`${from ? sql` and o.purchase_date >= ${from}` : sql``}${
+    to ? sql` and o.purchase_date <= ${to}` : sql``
+  }`;
+  return sql<
+    Record<string, OccurrenceOverride>
+  >`coalesce((select jsonb_object_agg(to_char(o.purchase_date, 'YYYY-MM-DD'), jsonb_build_object('isSettled', o.is_settled, 'frozenDueDate', to_char(o.frozen_due_date, 'YYYY-MM-DD'), 'dueDateAdjustment', o.due_date_adjustment, 'dueDateRuleExcluded', o.due_date_rule_excluded, 'amount', o.settled_amount, 'settledDate', to_char(o.settled_date, 'YYYY-MM-DD'), 'accountId', o.account_id, 'allocations', o.settled_allocations, 'lateChargeAmount', (select sum(abs(late_charge.amount)) from transactions late_charge where late_charge.late_charge_source_occurrence_id = o.id and late_charge.user_id = o.user_id))) from recurring_transaction_occurrences o where o.user_id = ${rules.userId} and o.recurring_series_id = ${rules.seriesId}${range}), '{}'::jsonb)`.as(
+    "occurrence_overrides",
+  );
+}
+export const recurringOccurrenceOverridesSql = recurringOccurrenceOverridesSqlBetween(null, null);
 
 /** Interest and fines paid together with a bill, recorded as their own expense. */
 export type LateChargeInput = { amount: number; categoryId: string };
@@ -54,13 +63,43 @@ export async function settlePersistedTransactions(input: {
   /** Amend an already-settled amount (accumulating card bill payments). */
   amendSettledAmount?: boolean;
 }) {
+  // Cached reader: rule versions change only on explicit edits, and the
+  // frozen due date written below tolerates the same short window every
+  // read path already uses.
+  const dueDateVersions = await dueDateRulesRepository.listVersions(input.userId);
   return db.transaction(async (tx) => {
-    const dueDateVersions = await tx
-      .select()
-      .from(dueDateRuleVersions)
-      .where(eq(dueDateRuleVersions.userId, input.userId));
+    // One read for the rows, their splits, the owner role, the settlement
+    // account check and external-expense relevance: each extra statement
+    // is a serialized round-trip in production (~125ms), and swipe-to-
+    // settle is the most frequent mutation in the app.
     const rows = await tx
-      .select()
+      .select({
+        ...getTableColumns(transactions),
+        shares: sql<
+          Array<{
+            id: string;
+            personId: string;
+            amount: string;
+            role: "admin" | "external";
+          }>
+        >`coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'personId', s.person_id, 'amount', s.amount, 'role', p.role)) from transaction_splits s inner join people p on p.id = s.person_id and p.user_id = ${input.userId} where s.transaction_id = "transactions"."id" and s.user_id = ${input.userId}), '[]'::jsonb)`.as(
+          "shares",
+        ),
+        ownerRole: sql<
+          "admin" | "external" | null
+        >`(select p.role from people p where p.id = "transactions"."person_id" and p.user_id = ${input.userId})`.as(
+          "owner_role",
+        ),
+        accountOk: input.accountId
+          ? sql<boolean>`exists (select 1 from financial_accounts a where a.id = ${input.accountId} and a.user_id = ${input.userId} and a.is_archived = false)`.as(
+              "account_ok",
+            )
+          : sql<boolean>`true`.as("account_ok"),
+        externalRelevant:
+          sql<boolean>`exists (select 1 from person_connections pc where pc.owner_user_id = ${input.userId} and pc.status = 'active') or exists (select 1 from external_expenses ee where ee.owner_user_id = ${input.userId} and (ee.source_transaction_id = "transactions"."id" or (ee.source_series_id is not null and ee.source_series_id = "transactions"."series_id")))`.as(
+            "external_relevant",
+          ),
+      })
       .from(transactions)
       .where(and(eq(transactions.userId, input.userId), inArray(transactions.id, input.ids)))
       .orderBy(asc(transactions.id))
@@ -72,19 +111,16 @@ export async function settlePersistedTransactions(input: {
       throw new SettlementError("LATE_CHARGE_REQUIRES_SINGLE");
     if (rows.some((row) => row.cardId || row.type === "transfer" || row.origin !== "regular"))
       throw new SettlementError("SETTLEMENT_UNSUPPORTED");
-    if (input.accountId) {
-      const [account] = await tx
-        .select({ id: financialAccounts.id })
-        .from(financialAccounts)
-        .where(
-          and(
-            eq(financialAccounts.userId, input.userId),
-            eq(financialAccounts.id, input.accountId),
-            eq(financialAccounts.isArchived, false),
-          ),
-        );
-      if (!account) throw new SettlementError("SETTLEMENT_ACCOUNT_NOT_FOUND");
-    }
+    if (input.accountId && !rows[0]?.accountOk)
+      throw new SettlementError("SETTLEMENT_ACCOUNT_NOT_FOUND");
+
+    type WritePlan = {
+      row: (typeof rows)[number];
+      plan: ReturnType<typeof planSettlement> | null;
+      originalAccount: string | null | undefined;
+      resolution: ReturnType<typeof resolveDueDate> | null;
+    };
+    const writes: WritePlan[] = [];
     for (const row of rows) {
       if (!input.isSettled && row.isSettled !== true) continue;
       // A bill settled before the bank was connected has no real amount yet:
@@ -118,56 +154,17 @@ export async function settlePersistedTransactions(input: {
       const originalAccount = (
         lastConfirm?.snapshot as { before?: { accountId?: string | null } } | undefined
       )?.before?.accountId;
-      const shares = await tx
-        .select({
-          id: transactionSplits.id,
-          personId: transactionSplits.personId,
-          amount: transactionSplits.amount,
-          role: people.role,
-        })
-        .from(transactionSplits)
-        .innerJoin(
-          people,
-          and(eq(transactionSplits.personId, people.id), eq(people.userId, input.userId)),
-        )
-        .where(
-          and(
-            eq(transactionSplits.transactionId, row.id),
-            eq(transactionSplits.userId, input.userId),
-          ),
-        );
-      const owner = await tx
-        .select({ role: people.role })
-        .from(people)
-        .where(and(eq(people.id, row.personId), eq(people.userId, input.userId)));
       const plan = input.isSettled
         ? planSettlement({
             expectedAmount: row.amount,
             amount: input.amount,
             date: date(input.date),
             today: getCurrentDateInBrazil(),
-            allocations: shares.length
-              ? shares
-              : [{ personId: row.personId, amount: row.amount, role: owner[0]?.role }],
+            allocations: row.shares.length
+              ? row.shares
+              : [{ personId: row.personId, amount: row.amount, role: row.ownerRole ?? undefined }],
           })
         : null;
-      await tx.insert(settlementEvents).values({
-        userId: input.userId,
-        transactionId: row.id,
-        action: input.isSettled ? "confirm" : "undo",
-        snapshot: {
-          target: {
-            id: row.id,
-            name: row.name,
-            type: row.type,
-            purchaseDate: date(row.purchaseDate),
-          },
-          before: { amount: row.settledAmount, date: row.settledDate, accountId: row.accountId },
-          after: plan,
-          expectedAmount: row.amount,
-          lateCharge: input.lateCharge ?? null,
-        },
-      });
       const resolution = input.isSettled
         ? resolveDueDate(
             {
@@ -181,27 +178,81 @@ export async function settlePersistedTransactions(input: {
             dueDateVersions,
           )
         : null;
-      await tx
-        .update(transactions)
-        .set({
-          frozenDueDate: resolution?.dueDate
-            ? new Date(`${resolution.dueDate}T00:00:00.000Z`)
-            : null,
-          dueDateAdjustment: resolution?.dueDateAdjustment ?? null,
-          isSettled: input.isSettled,
-          settledAmount: plan?.amount ?? null,
-          settledDate: plan ? input.date : null,
-          ...(input.isSettled
-            ? input.accountId
-              ? { accountId: input.accountId }
-              : {}
-            : originalAccount !== undefined
-              ? { accountId: originalAccount }
-              : {}),
-          boletoPaymentDate: input.isSettled && row.paymentMethod === "boleto" ? input.date : null,
-          updatedAt: new Date(),
-        })
-        .where(and(eq(transactions.id, row.id), eq(transactions.userId, input.userId)));
+      writes.push({ row, plan, originalAccount, resolution });
+    }
+
+    if (writes.length) {
+      // Event insert, transaction update and split updates for every row
+      // in a single statement (data-modifying CTEs), instead of three
+      // serialized round-trips per row.
+      const ctes = writes.flatMap(({ row, plan, originalAccount, resolution }, index) => {
+        const snapshot = JSON.stringify({
+          target: {
+            id: row.id,
+            name: row.name,
+            type: row.type,
+            purchaseDate: date(row.purchaseDate),
+          },
+          before: { amount: row.settledAmount, date: row.settledDate, accountId: row.accountId },
+          after: plan,
+          expectedAmount: row.amount,
+          lateCharge: input.lateCharge ?? null,
+        });
+        const accountAssignment = input.isSettled
+          ? input.accountId
+            ? sql`, account_id = ${input.accountId}`
+            : sql``
+          : originalAccount !== undefined
+            ? sql`, account_id = ${originalAccount}`
+            : sql``;
+        const parts = [
+          sql`event_${sql.raw(String(index))} as (
+            insert into settlement_events (user_id, transaction_id, action, snapshot)
+            values (${input.userId}, ${row.id}, ${input.isSettled ? "confirm" : "undo"}, ${snapshot}::jsonb)
+            returning id
+          )`,
+          sql`tx_${sql.raw(String(index))} as (
+            update transactions set
+              frozen_due_date = ${resolution?.dueDate ?? null},
+              due_date_adjustment = ${resolution?.dueDateAdjustment ? JSON.stringify(resolution.dueDateAdjustment) : null}::jsonb,
+              is_settled = ${input.isSettled},
+              settled_amount = ${plan?.amount ?? null}::numeric,
+              settled_date = ${plan ? input.date.toISOString() : null},
+              boleto_payment_date = ${
+                input.isSettled && row.paymentMethod === "boleto" ? input.date.toISOString() : null
+              },
+              updated_at = now()
+              ${accountAssignment}
+            where id = ${row.id} and user_id = ${input.userId}
+            returning id
+          )`,
+        ];
+        if (row.shares.length) {
+          const cases = row.shares.map(
+            (share) =>
+              sql`when id = ${share.id} then ${
+                plan?.allocations.find((allocation) => allocation.personId === share.personId)
+                  ?.amount ?? null
+              }::numeric`,
+          );
+          parts.push(
+            sql`splits_${sql.raw(String(index))} as (
+              update transaction_splits
+              set settled_amount = case ${sql.join(cases, sql` `)} end
+              where id in (${sql.join(
+                row.shares.map((share) => sql`${share.id}`),
+                sql`, `,
+              )}) and user_id = ${input.userId}
+              returning id
+            )`,
+          );
+        }
+        return parts;
+      });
+      await tx.execute(sql`with ${sql.join(ctes, sql`, `)} select 1`);
+    }
+
+    for (const { row } of writes) {
       if (input.isSettled && input.lateCharge) {
         const tagIds = await tx
           .select({ tagId: transactionTags.tagId })
@@ -231,24 +282,15 @@ export async function settlePersistedTransactions(input: {
               eq(transactions.lateChargeSourceTransactionId, row.id),
             ),
           );
-      for (const share of shares)
-        await tx
-          .update(transactionSplits)
-          .set({
-            settledAmount:
-              plan?.allocations.find((allocation) => allocation.personId === share.personId)
-                ?.amount ?? null,
-          })
-          .where(
-            and(eq(transactionSplits.id, share.id), eq(transactionSplits.userId, input.userId)),
-          );
     }
-    await synchronizePendingExternalExpensesForTransactions(
-      tx,
-      input.userId,
-      rows.map((row) => row.id),
-      new Set(),
-    );
+    if (rows.some((row) => row.externalRelevant))
+      await synchronizePendingExternalExpensesForTransactions(
+        tx,
+        input.userId,
+        rows.map((row) => row.id),
+        new Set(),
+        rows.map((row) => ({ id: row.id, seriesId: row.seriesId })),
+      );
     return rows.map(({ id }) => ({ id }));
   });
 }
@@ -394,10 +436,7 @@ export async function settleRecurringTransaction(input: {
         lateCharge: input.lateCharge ?? null,
       },
     });
-    const dueDateVersions = await tx
-      .select()
-      .from(dueDateRuleVersions)
-      .where(eq(dueDateRuleVersions.userId, input.userId));
+    const dueDateVersions = await dueDateRulesRepository.listVersions(input.userId);
     const originalDueDate = getRecurringDueDate(
       rule.dueDate ? date(rule.dueDate) : null,
       date(input.purchaseDate),

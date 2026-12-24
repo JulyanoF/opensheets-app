@@ -23,7 +23,7 @@ import { effectiveRecurringEndDateSql } from "./recurring-transactions.repositor
 import {
   effectiveSplitAmountSql,
   effectiveTransactionAmountSql,
-  recurringOccurrenceOverridesSql,
+  recurringOccurrenceOverridesSqlBetween,
 } from "./settlements.repository";
 
 const transactionPeople = alias(people, "invoice_transaction_people");
@@ -62,8 +62,12 @@ export const invoicesRepository = {
       .orderBy(asc(financialAccounts.name));
   },
   listMovements(userId, period) {
+    return this.listMovementsForPeriods?.(userId, [period]) ?? Promise.resolve([]);
+  },
+  listMovementsForPeriods(userId, periods) {
     return db
       .select({
+        period: transactions.period,
         cardId: transactions.cardId,
         personId:
           sql<string>`case when ${transactionSplits.id} is not null then ${transactionSplits.personId} else ${transactions.personId} end`.as(
@@ -107,13 +111,17 @@ export const invoicesRepository = {
       .where(
         and(
           eq(transactions.userId, userId),
-          eq(transactions.period, period),
+          inArray(transactions.period, periods),
           isNotNull(transactions.cardId),
           or(isNull(transactionSplits.id), isNotNull(splitPeople.id)),
         ),
       );
   },
   async listRecurringMovements(userId, periodEnd) {
+    const overridesFrom = new Date(periodEnd);
+    overridesFrom.setUTCMonth(overridesFrom.getUTCMonth() - 8);
+    const overridesTo = new Date(periodEnd);
+    overridesTo.setUTCMonth(overridesTo.getUTCMonth() + 1);
     const rows = await db
       .select({
         cardId: recurringTransactionRules.cardId,
@@ -148,7 +156,10 @@ export const invoicesRepository = {
         >`to_char(${recurringTransactionRules.recurrenceEndDate}, 'YYYY-MM-DD')`.as(
           "configured_end_date",
         ),
-        occurrenceOverrides: recurringOccurrenceOverridesSql,
+        occurrenceOverrides: recurringOccurrenceOverridesSqlBetween(
+          overridesFrom.toISOString().slice(0, 10),
+          overridesTo.toISOString().slice(0, 10),
+        ),
         allocationPersonId:
           sql<string>`coalesce(${recurringTransactionSplits.personId}, ${recurringTransactionRules.personId})`.as(
             "allocation_person_id",
@@ -206,8 +217,12 @@ export const invoicesRepository = {
     }));
   },
   listPaymentAllocations(userId, period) {
+    return this.listPaymentAllocationsForPeriods?.(userId, [period]) ?? Promise.resolve([]);
+  },
+  listPaymentAllocationsForPeriods(userId, periods) {
     return db
       .select({
+        period: invoicePayments.period,
         cardId: invoicePayments.cardId,
         personId: invoicePaymentAllocations.personId,
         amount: invoicePaymentAllocations.amount,
@@ -220,27 +235,37 @@ export const invoicesRepository = {
           eq(invoicePayments.userId, userId),
         ),
       )
-      .where(and(eq(invoicePaymentAllocations.userId, userId), eq(invoicePayments.period, period)));
+      .where(
+        and(eq(invoicePaymentAllocations.userId, userId), inArray(invoicePayments.period, periods)),
+      );
   },
-  async listPayments(userId, period) {
+  listPayments(userId, period) {
+    return this.listPaymentsForPeriods?.(userId, [period]) ?? Promise.resolve([]);
+  },
+  async listPaymentsForPeriods(userId, periods) {
     const rows = await db
       .select({
+        period: invoicePayments.period,
         id: invoicePayments.id,
         cardId: invoicePayments.cardId,
         amount: invoicePayments.amount,
         paidAt: invoicePayments.paidAt,
       })
       .from(invoicePayments)
-      .where(and(eq(invoicePayments.userId, userId), eq(invoicePayments.period, period)))
+      .where(and(eq(invoicePayments.userId, userId), inArray(invoicePayments.period, periods)))
       .orderBy(desc(invoicePayments.createdAt));
     return rows.map((row) => ({
       ...row,
       paidAt: row.paidAt.toISOString().slice(0, 10),
     }));
   },
-  async listDates(userId, period) {
+  listDates(userId, period) {
+    return this.listDatesForPeriods?.(userId, [period]) ?? Promise.resolve([]);
+  },
+  async listDatesForPeriods(userId, periods) {
     const rows = await db
       .select({
+        period: invoices.period,
         cardId: invoices.cardId,
         closingDate: invoices.closingDate,
         dueDate: invoices.dueDate,
@@ -250,8 +275,9 @@ export const invoicesRepository = {
         datesCustomized: invoices.datesCustomized,
       })
       .from(invoices)
-      .where(and(eq(invoices.userId, userId), eq(invoices.period, period)));
+      .where(and(eq(invoices.userId, userId), inArray(invoices.period, periods)));
     return rows.map((row) => ({
+      period: row.period,
       cardId: row.cardId,
       closingDate: row.closingDate?.toISOString().slice(0, 10) ?? null,
       dueDate: row.dueDate?.toISOString().slice(0, 10) ?? null,

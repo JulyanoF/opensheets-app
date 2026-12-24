@@ -31,15 +31,19 @@ export async function replaceRecurringRuleTags(
   recurringRuleId: string,
   userId: string,
   tagIds: string[],
+  options?: { skipDelete?: boolean },
 ) {
-  await transaction
-    .delete(recurringTransactionRuleTags)
-    .where(
-      and(
-        eq(recurringTransactionRuleTags.recurringRuleId, recurringRuleId),
-        eq(recurringTransactionRuleTags.userId, userId),
-      ),
-    );
+  // A brand-new rule version has no tags yet; deleting is a wasted
+  // round-trip on every versioned edit.
+  if (!options?.skipDelete)
+    await transaction
+      .delete(recurringTransactionRuleTags)
+      .where(
+        and(
+          eq(recurringTransactionRuleTags.recurringRuleId, recurringRuleId),
+          eq(recurringTransactionRuleTags.userId, userId),
+        ),
+      );
   if (tagIds.length)
     await transaction
       .insert(recurringTransactionRuleTags)

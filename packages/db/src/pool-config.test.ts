@@ -13,15 +13,15 @@ test("respects DB_POOL_MAX on a long-running server", () => {
   assert.equal(resolvePoolConfig({ DB_POOL_MAX: "4" }).max, 4);
 });
 
-test("caps each Vercel instance at one connection", () => {
-  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 1);
-  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "10" }).max, 1);
-  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 1);
+test("caps each Vercel instance at two connections", () => {
+  assert.equal(resolvePoolConfig({ VERCEL: "1" }).max, 2);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "10" }).max, 2);
+  assert.equal(resolvePoolConfig({ VERCEL_ENV: "production" }).max, 2);
 });
 
 test("DB_POOL_MAX can lower the Vercel cap further", () => {
   assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "1" }).max, 1);
-  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "2" }).max, 1);
+  assert.equal(resolvePoolConfig({ VERCEL: "1", DB_POOL_MAX: "2" }).max, 2);
 });
 
 test("asks PostgreSQL to drop idle sessions server-side on Vercel", () => {

@@ -6,7 +6,7 @@ export const personKeys = {
   summary: (id: string, period: string) => ["people", id, "summary", period] as const,
 };
 export const peopleQueryOptions = () =>
-  queryOptions({ queryKey: personKeys.all, queryFn: getPeople });
+  queryOptions({ queryKey: personKeys.all, queryFn: getPeople, staleTime: 5 * 60_000 });
 export const personQueryOptions = (id: string) =>
   queryOptions({ queryKey: personKeys.detail(id), queryFn: () => getPerson(id) });
 export const personFinancialSummaryQueryOptions = (id: string, period: string) =>

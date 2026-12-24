@@ -15,6 +15,13 @@ import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { DueDateRulesRepository } from "../services/due-date-rules.service";
 
 const dateString = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
+
+// Rule versions change only when the user edits due-date rules, but every
+// list/detail/bills/invoices read loads them: one serialized round-trip per
+// request in production. Cache per process for a minute; appending a
+// version clears the entry, and other warm instances converge within TTL.
+const versionsCache = new Map<string, { at: number; versions: unknown }>();
+const VERSIONS_CACHE_TTL_MS = 60_000;
 export const dueDateRulesRepository: DueDateRulesRepository = {
   async setException(userId, input, assertEditable) {
     return db.transaction(async (tx) => {
@@ -151,6 +158,10 @@ export const dueDateRulesRepository: DueDateRulesRepository = {
     });
   },
   async listVersions(userId) {
+    const cached = versionsCache.get(userId);
+    if (cached && Date.now() - cached.at < VERSIONS_CACHE_TTL_MS) {
+      return cached.versions as Awaited<ReturnType<DueDateRulesRepository["listVersions"]>>;
+    }
     const rows = await db
       .select({
         revision: dueDateRuleVersions.revision,
@@ -161,7 +172,12 @@ export const dueDateRulesRepository: DueDateRulesRepository = {
       .from(dueDateRuleVersions)
       .where(eq(dueDateRuleVersions.userId, userId))
       .orderBy(desc(dueDateRuleVersions.revision));
-    return rows.map((row) => ({ ...row, calendar: normalizeBusinessCalendar(row.calendar) }));
+    const versions = rows.map((row) => ({
+      ...row,
+      calendar: normalizeBusinessCalendar(row.calendar),
+    }));
+    versionsCache.set(userId, { at: Date.now(), versions });
+    return versions;
   },
   async listTargets(userId) {
     const [cardRows, payableRows, recurringRows] = await Promise.all([
@@ -212,6 +228,7 @@ export const dueDateRulesRepository: DueDateRulesRepository = {
       if ((latest?.revision ?? 0) !== input.revision) return null;
       const version = { ...input, revision: input.revision + 1 };
       await tx.insert(dueDateRuleVersions).values({ userId, ...version });
+      versionsCache.delete(userId);
       return version;
     });
   },

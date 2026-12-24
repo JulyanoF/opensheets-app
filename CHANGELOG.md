@@ -32,6 +32,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Performance das ações do dia a dia: notificações deixaram de recalcular
+  quatro períodos a cada mutação (cache curto com cálculo compartilhado),
+  a tela de lançamentos não refaz mais todas as consultas de apoio a cada
+  baixa ou edição, o histórico de ocorrências recorrentes é lido só na
+  janela necessária, autenticação e resolução da conta não se repetem na
+  mesma requisição e baixar/editar agrupam as consultas em menos idas ao
+  banco. O pool por instância passou a duas conexões.
+
 - Recebimento nomeado ou vinculado manualmente ensina a próxima ocorrência:
   mesmo remetente e mesmo texto do extrato, desconsiderando números,
   documento e códigos, com valor parecido e data parecida no ciclo

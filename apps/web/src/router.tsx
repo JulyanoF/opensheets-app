@@ -27,6 +27,12 @@ export function getRouter() {
             // releases) fired 4 requests and queued behind the single
             // pooled DB connection per instance, cascading 500s.
             retry: 1,
+            // Default staleTime is 0: every mount, focus and reconnect
+            // refetched every active query, and each one is several
+            // serialized database round-trips in production. Mutations
+            // invalidate what they change, so 30s of freshness only delays
+            // changes made by the other login on the shared account.
+            staleTime: 30_000,
           },
         },
       }),

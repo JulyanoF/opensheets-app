@@ -533,6 +533,25 @@ export const externalExpensesRepository: ExternalExpensesRepository = {
       );
   },
 
+  async hasRecurringExternalExpensesForPeriod(period, ownerUserId) {
+    const start = new Date(`${period}-01T00:00:00.000Z`);
+    const [year, month] = period.split("-").map(Number);
+    const end = new Date(Date.UTC(year, month, 0));
+    const rows = await db
+      .select({ id: externalExpenses.id })
+      .from(externalExpenses)
+      .where(
+        and(
+          eq(externalExpenses.sourceKind, "recurringOccurrence"),
+          gte(externalExpenses.sourceOccurrenceDate, start),
+          lte(externalExpenses.sourceOccurrenceDate, end),
+          ownerUserId ? eq(externalExpenses.ownerUserId, ownerUserId) : undefined,
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  },
+
   async reconcileRecurringPeriod(input) {
     const occurrencePeriodStart = new Date(`${input.occurrencePeriod}-01T00:00:00.000Z`);
     const [occurrenceYear, occurrenceMonth] = input.occurrencePeriod.split("-").map(Number);
@@ -663,14 +682,54 @@ export async function synchronizePendingExternalExpensesForTransactions(
   ownerUserId: string,
   transactionIds: string[],
   allowCreateKeys: ReadonlySet<string> | "all",
+  knownTouched?: Array<{ id: string; seriesId: string | null }>,
 ) {
   if (!transactionIds.length) return;
 
-  const touched = await transaction
-    .select({ id: transactions.id, seriesId: transactions.seriesId })
-    .from(transactions)
-    .where(and(eq(transactions.userId, ownerUserId), inArray(transactions.id, transactionIds)));
+  const touched =
+    knownTouched ??
+    (await transaction
+      .select({ id: transactions.id, seriesId: transactions.seriesId })
+      .from(transactions)
+      .where(and(eq(transactions.userId, ownerUserId), inArray(transactions.id, transactionIds))));
   if (!touched.length) return;
+
+  // Most accounts never share expenses with another login: without an
+  // active person connection nothing can become eligible, and without an
+  // existing external expense for these sources nothing needs cleanup.
+  // One exists-check replaces the four scans below on every settle/edit.
+  const relevance = await transaction.execute(sql`
+    select
+      exists (
+        select 1 from ${personConnections}
+        where ${personConnections.ownerUserId} = ${ownerUserId}
+          and ${personConnections.status} = 'active'
+      ) as has_connection,
+      exists (
+        select 1 from ${externalExpenses}
+        where ${externalExpenses.ownerUserId} = ${ownerUserId}
+          and (
+            ${externalExpenses.sourceTransactionId} in (${sql.join(
+              touched.map((row) => sql`${row.id}`),
+              sql`, `,
+            )})
+            ${
+              touched.some((row) => row.seriesId)
+                ? sql`or ${externalExpenses.sourceSeriesId} in (${sql.join(
+                    [
+                      ...new Set(touched.flatMap((row) => (row.seriesId ? [row.seriesId] : []))),
+                    ].map((seriesId) => sql`${seriesId}`),
+                    sql`, `,
+                  )})`
+                : sql``
+            }
+          )
+      ) as has_existing
+  `);
+  const relevanceRow = relevance.rows[0] as
+    | { has_connection: boolean; has_existing: boolean }
+    | undefined;
+  if (!relevanceRow?.has_connection && !relevanceRow?.has_existing) return;
 
   const seriesIds = [...new Set(touched.flatMap((row) => (row.seriesId ? [row.seriesId] : [])))];
   const standaloneIds = touched.flatMap((row) => (row.seriesId ? [] : [row.id]));
@@ -902,6 +961,17 @@ export async function findExternalExpenseAssignmentKeys(
   transactionIds: string[],
 ) {
   if (!transactionIds.length) return new Set<string>();
+  // Assignment keys only matter when expenses are shared with another
+  // login; without an active connection both scans below are waste.
+  const relevance = await transaction.execute(sql`
+    select exists (
+      select 1 from ${personConnections}
+      where ${personConnections.ownerUserId} = ${userId}
+        and ${personConnections.status} = 'active'
+    ) as has_connection
+  `);
+  if (!(relevance.rows[0] as { has_connection: boolean } | undefined)?.has_connection)
+    return new Set<string>();
   const touched = await transaction
     .select({ id: transactions.id, seriesId: transactions.seriesId })
     .from(transactions)

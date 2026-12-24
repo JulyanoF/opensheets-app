@@ -186,12 +186,11 @@ for (const scenario of ["missing", "stale", "required action"] as const)
 test("archived notification states are excluded from active and unread counts", async () => {
   const f = fixture();
   const item = (await f.service.list("owner")).items[0];
-  f.states.push({
-    notificationKey: item.notificationKey,
-    fingerprint: item.fingerprint,
-    readAt: "2020-01-10T12:00:00Z",
-    archivedAt: "2020-01-10T12:00:00Z",
-  });
+  await f.service.update(
+    item.notificationKey,
+    { fingerprint: item.fingerprint, isRead: true, isArchived: true },
+    "owner",
+  );
   const result = await f.service.list("owner");
   assert.equal(result.archivedCount, 1);
   assert.equal(result.activeCount, 1);

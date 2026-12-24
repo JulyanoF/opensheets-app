@@ -1,5 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 
+// Roots whose data a financial mutation can actually change. Reference data
+// (categories, tags, people) and notifications are deliberately absent:
+// invalidating them after every settle/edit refetched the whole support set
+// plus the notification snapshot (dozens of serialized database round-trips
+// in production) behind every tap. Their own mutations pass their root via
+// `alsoRefresh`; everything else relies on staleTime.
 const financialQueryRoots = new Set([
   "accounts",
   "attachments",
@@ -8,8 +14,6 @@ const financialQueryRoots = new Set([
   "budget-rule",
   "calendar",
   "cards",
-  "categories",
-  "tags",
   "category-trends",
   "commitments",
   "debts",
@@ -19,8 +23,6 @@ const financialQueryRoots = new Set([
   "installments",
   "inbox",
   "invoices",
-  "notifications",
-  "people",
   "person-reports",
   "person-settlements",
   "recurring-expenses",
@@ -30,9 +32,13 @@ const financialQueryRoots = new Set([
   "transactions",
 ]);
 
-export function refreshFinancialQueries(queryClient: QueryClient) {
+export function refreshFinancialQueries(
+  queryClient: QueryClient,
+  alsoRefresh: readonly string[] = [],
+) {
+  const roots = new Set([...financialQueryRoots, ...alsoRefresh]);
   return queryClient.invalidateQueries({
-    predicate: (query) => financialQueryRoots.has(String(query.queryKey[0])),
+    predicate: (query) => roots.has(String(query.queryKey[0])),
     refetchType: "active",
   });
 }

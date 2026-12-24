@@ -176,6 +176,11 @@ export type TransactionsServiceDependencies = Pick<
   dueDateRules?: DueDateRulesReader;
   transitionRecurringRuleForUser: typeof import("../repositories/recurring-transactions.repository").transitionRecurringRuleForUser;
   listTagsByIdsForUser?: (ids: string[], userId: string) => Promise<Array<{ id: string }>>;
+  findOwnershipContextForUser?: typeof import("../repositories/ownership.repository").findOwnershipContextForUser;
+  listTransferSourceAccountIdsForUser?: (
+    ids: string[],
+    userId: string,
+  ) => Promise<{ hasTransfers: boolean; sourceAccountIds: string[] }>;
   updateTransactionsBudgetBucketForUser?: TransactionsRepositoryModule["updateTransactionsBudgetBucketForUser"];
   getAccountBalanceSnapshotForUser: (
     accountId: string,
@@ -749,24 +754,116 @@ export function createTransactionsService(
     data: TransactionInput,
     userId: string,
   ): Promise<OwnershipContext> {
-    if (data.tagIds?.length) {
-      const ownedTags = await dependencies.listTagsByIdsForUser?.(data.tagIds, userId);
-      if (!ownedTags || ownedTags.length !== data.tagIds.length)
+    if ("findOwnershipContextForUser" in dependencies && dependencies.findOwnershipContextForUser) {
+      const lookup = await dependencies.findOwnershipContextForUser({
+        userId,
+        isTransfer: data.type === "transfer",
+        personId: data.personId ?? null,
+        categoryId: data.categoryId ?? null,
+        systemCategoryName: internalTransferCategoryName,
+        accountId: data.accountId ?? null,
+        sourceAccountId: data.sourceAccountId ?? null,
+        destinationAccountId: data.destinationAccountId ?? null,
+        cardId: data.cardId ?? null,
+        tagIds: data.tagIds ?? [],
+        splitPersonIds: (data.splitShares ?? []).map((share) => share.personId),
+      });
+      if (data.tagIds?.length && lookup.ownedTagCount !== data.tagIds.length)
         throw notFound("Tag not found", "tag_not_found");
+      const person = lookup.person;
+      if (!person || person.status === "inactive")
+        throw notFound("Person not found", "PERSON_NOT_FOUND");
+      const category = lookup.category;
+      if (
+        !category ||
+        (data.type !== "transfer" &&
+          (category.type !== data.type ||
+            (category.name === invoicePaymentCategoryName && category.isSystem !== false)))
+      )
+        throw notFound("Category not found", "CATEGORY_NOT_FOUND");
+      if (data.accountId && !lookup.accountOk)
+        throw notFound("Account not found", "ACCOUNT_NOT_FOUND");
+      if (data.sourceAccountId && !lookup.sourceAccountOk)
+        throw notFound("Source account not found", "SOURCE_ACCOUNT_NOT_FOUND");
+      if (data.destinationAccountId && !lookup.destinationAccountOk)
+        throw notFound("Destination account not found", "DESTINATION_ACCOUNT_NOT_FOUND");
+      const card = lookup.card;
+      if (data.cardId && (!card || card.status === "inactive"))
+        throw notFound("Card not found", "CARD_NOT_FOUND");
+      const hasSplits = Boolean(data.splitShares?.length);
+      let includesAdmin = data.type === "transfer" || (!hasSplits && person.role !== "external");
+      const splitPeopleById = new Map(
+        lookup.splitPeople.map((splitPerson) => [splitPerson.id, splitPerson]),
+      );
+      for (const share of data.splitShares ?? []) {
+        const splitPerson = splitPeopleById.get(share.personId);
+        if (!splitPerson || splitPerson.status === "inactive")
+          throw notFound("Split person not found", "SPLIT_PERSON_NOT_FOUND");
+        if (splitPerson.role !== "external") includesAdmin = true;
+      }
+      return {
+        person: { id: person.id, name: person.name },
+        includesAdmin,
+        card: card
+          ? {
+              id: card.id,
+              name: card.name,
+              closingDay: card.closingDay,
+              closingRuleType: card.closingRuleType as CardClosingRuleType,
+              closingOffsetDays: card.closingOffsetDays,
+              closingOffsetMode: card.closingOffsetMode as CardClosingOffsetMode | null,
+              closingDayPurchasesNextInvoice: card.closingDayPurchasesNextInvoice,
+              dueDay: card.dueDay,
+              limit: card.limit,
+            }
+          : null,
+        category: { id: category.id, type: category.type as "income" | "expense" },
+      };
     }
-    const person =
+    // Every lookup is independent: run them together instead of paying a
+    // serialized database round-trip per field on create/edit. Validation
+    // order (and therefore which error surfaces first) is unchanged.
+    const [
+      ownedTags,
+      person,
+      category,
+      account,
+      sourceAccount,
+      destinationAccount,
+      card,
+      splitPeople,
+    ] = await Promise.all([
+      data.tagIds?.length
+        ? dependencies.listTagsByIdsForUser?.(data.tagIds, userId)
+        : Promise.resolve(undefined),
       data.type === "transfer"
-        ? await findAdminPersonByUserId(userId)
-        : await findPersonByIdForUser(data.personId, userId);
+        ? findAdminPersonByUserId(userId)
+        : findPersonByIdForUser(data.personId, userId),
+      data.type === "transfer"
+        ? findSystemCategoryByNameForUser(internalTransferCategoryName, userId)
+        : findCategoryByIdForUser(data.categoryId as string, userId),
+      data.accountId ? findAccountByIdForUser(data.accountId, userId) : Promise.resolve(null),
+      data.sourceAccountId
+        ? findAccountByIdForUser(data.sourceAccountId, userId)
+        : Promise.resolve(null),
+      data.destinationAccountId
+        ? findAccountByIdForUser(data.destinationAccountId, userId)
+        : Promise.resolve(null),
+      data.cardId ? findCardByIdForUser(data.cardId, userId) : Promise.resolve(null),
+      data.splitShares?.length
+        ? listPeopleByIdsForUser(
+            data.splitShares.map((share) => share.personId),
+            userId,
+          )
+        : Promise.resolve([]),
+    ]);
+
+    if (data.tagIds?.length && (!ownedTags || ownedTags.length !== data.tagIds.length))
+      throw notFound("Tag not found", "tag_not_found");
 
     if (!person || person.status === "inactive") {
       throw notFound("Person not found", "PERSON_NOT_FOUND");
     }
-
-    const category =
-      data.type === "transfer"
-        ? await findSystemCategoryByNameForUser(internalTransferCategoryName, userId)
-        : await findCategoryByIdForUser(data.categoryId as string, userId);
 
     if (
       !category ||
@@ -777,32 +874,15 @@ export function createTransactionsService(
       throw notFound("Category not found", "CATEGORY_NOT_FOUND");
     }
 
-    if (data.accountId) {
-      const account = await findAccountByIdForUser(data.accountId, userId);
-
-      if (!account || account.isArchived) {
-        throw notFound("Account not found", "ACCOUNT_NOT_FOUND");
-      }
+    if (data.accountId && (!account || account.isArchived)) {
+      throw notFound("Account not found", "ACCOUNT_NOT_FOUND");
     }
-
-    if (data.sourceAccountId) {
-      const account = await findAccountByIdForUser(data.sourceAccountId, userId);
-
-      if (!account || account.isArchived) {
-        throw notFound("Source account not found", "SOURCE_ACCOUNT_NOT_FOUND");
-      }
+    if (data.sourceAccountId && (!sourceAccount || sourceAccount.isArchived)) {
+      throw notFound("Source account not found", "SOURCE_ACCOUNT_NOT_FOUND");
     }
-
-    if (data.destinationAccountId) {
-      const account = await findAccountByIdForUser(data.destinationAccountId, userId);
-
-      if (!account || account.isArchived) {
-        throw notFound("Destination account not found", "DESTINATION_ACCOUNT_NOT_FOUND");
-      }
+    if (data.destinationAccountId && (!destinationAccount || destinationAccount.isArchived)) {
+      throw notFound("Destination account not found", "DESTINATION_ACCOUNT_NOT_FOUND");
     }
-
-    const card = data.cardId ? await findCardByIdForUser(data.cardId, userId) : null;
-
     if (data.cardId && (!card || card.status === "inactive")) {
       throw notFound("Card not found", "CARD_NOT_FOUND");
     }
@@ -811,8 +891,11 @@ export function createTransactionsService(
     let includesAdmin =
       data.type === "transfer" ||
       (!hasSplits && (!("role" in person) || person.role !== "external"));
+    const splitPeopleById = new Map(
+      splitPeople.map((splitPerson) => [splitPerson.id, splitPerson]),
+    );
     for (const share of data.splitShares ?? []) {
-      const splitPerson = await findPersonByIdForUser(share.personId, userId);
+      const splitPerson = splitPeopleById.get(share.personId);
       if (!splitPerson || splitPerson.status === "inactive") {
         throw notFound("Split person not found", "SPLIT_PERSON_NOT_FOUND");
       }
@@ -1900,6 +1983,24 @@ export function createTransactionsService(
       listRecurringRulesForPeriod(
         userId,
         query.payables ? getPeriodEndDate(addMonthsToPeriod(period, 13)) : periodEnd,
+        // Overrides are only read for occurrence dates this query can
+        // generate; bounding keeps years of settled history out of the row.
+        query.payables && !query.dateStart && !query.dateEnd
+          ? {
+              from: `${addMonthsToPeriod(period, -13)}-01`,
+              to: toDateString(getPeriodEndDate(addMonthsToPeriod(period, 13))),
+            }
+          : query.dateStart || query.dateEnd
+            ? {
+                from: toDateString(periodStart),
+                to: toDateString(
+                  getPeriodEndDate(addMonthsToPeriod(getPeriodFromDate(periodEnd), 1)),
+                ),
+              }
+            : {
+                from: `${getEarlierPeriod(period)}-01`,
+                to: toDateString(getPeriodEndDate(addMonthsToPeriod(period, 1))),
+              },
       ),
       accountStatement
         ? listSettledRecurringBoletoOccurrencesByPaymentDateForUser(
@@ -2150,13 +2251,12 @@ export function createTransactionsService(
         hasAttachments: item.recordId ? attachedTransactions.has(item.recordId) : false,
       };
     });
+    const persistedById = new Map(transactions.map((row) => [row.id, row]));
     const presentedTransactions = hydratedTransactions.map((item) => {
       const occurrence = item.recurringRuleId
         ? occurrenceStates.get(`${seriesByRuleId.get(item.recurringRuleId)}:${item.purchaseDate}`)
         : undefined;
-      const persisted = item.recordId
-        ? transactions.find((row) => row.id === item.recordId)
-        : undefined;
+      const persisted = item.recordId ? persistedById.get(item.recordId) : undefined;
       return {
         ...item,
         dueDateRuleExcluded: occurrence?.dueDateRuleExcluded ?? item.dueDateRuleExcluded,
@@ -2444,16 +2544,14 @@ export function createTransactionsService(
   }
 
   async function getTransactionById(id: string, userId: string) {
-    const transaction = await findTransactionByIdForUser(id, userId);
+    const [transaction, splits] = await Promise.all([
+      findTransactionByIdForUser(id, userId),
+      listTransactionSplitsForUser([id], userId),
+    ]);
 
     if (!transaction) {
       throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
     }
-
-    const [splits, attached] = await Promise.all([
-      listTransactionSplitsForUser([id], userId),
-      listTransactionIdsWithAttachmentsForUser([id], userId),
-    ]);
     const output = await presentTransaction(
       toTransactionOutput(transaction),
       userId,
@@ -2471,7 +2569,7 @@ export function createTransactionsService(
         plannedAmount: Math.abs(Number(split.plannedAmount ?? split.amount)),
       })),
       isDivided: splits.length > 0,
-      hasAttachments: attached.length > 0,
+      hasAttachments: transaction.hasAttachments ?? false,
     };
   }
 
@@ -2579,7 +2677,10 @@ export function createTransactionsService(
     data: UpdateTransactionInput,
     scope: TransactionActionScope = "single",
   ) {
-    const current = await findTransactionByIdForUser(id, userId);
+    const [current, currentSplits] = await Promise.all([
+      findTransactionByIdForUser(id, userId),
+      listTransactionSplitsForUser([id], userId),
+    ]);
 
     if (!current) {
       throw notFound("Transaction not found", "TRANSACTION_NOT_FOUND");
@@ -2597,7 +2698,6 @@ export function createTransactionsService(
       );
     }
 
-    const currentSplits = await listTransactionSplitsForUser([id], userId);
     // Changing only who is responsible (personId, or the people in the
     // split with the same amounts) is not a financial change: it stays
     // allowed on a settled entry, preserving amount/date/account.
@@ -3098,26 +3198,39 @@ export function createTransactionsService(
     if (settledDate && settledDate > getCurrentDateInBrazil())
       throw badRequest("Settlement date cannot be in the future", "SETTLEMENT_DATE_FUTURE");
     const balancePeriod = getCurrentPeriodInBrazil();
-    const balanceSnapshots = isSettled
-      ? Object.fromEntries(
-          await Promise.all(
-            [
-              ...new Set(
-                (
-                  await Promise.all(ids.map((id) => findTransactionByIdForUser(id, userId)))
-                ).flatMap((transaction) =>
-                  transaction?.type === "transfer" && transaction.sourceAccountId
-                    ? [transaction.sourceAccountId]
-                    : [],
+    // Only transfers need a balance snapshot; one light query replaces a
+    // full detail load per id on every swipe-to-settle.
+    const transferInfo = !isSettled
+      ? { hasTransfers: false, sourceAccountIds: [] as string[] }
+      : "listTransferSourceAccountIdsForUser" in dependencies &&
+          dependencies.listTransferSourceAccountIdsForUser
+        ? await dependencies.listTransferSourceAccountIdsForUser(ids, userId)
+        : await (async () => {
+            const found = await Promise.all(
+              ids.map((id) => findTransactionByIdForUser(id, userId)),
+            );
+            return {
+              hasTransfers: found.some((transaction) => transaction?.type === "transfer"),
+              sourceAccountIds: [
+                ...new Set(
+                  found.flatMap((transaction) =>
+                    transaction?.type === "transfer" && transaction.sourceAccountId
+                      ? [transaction.sourceAccountId]
+                      : [],
+                  ),
                 ),
-              ),
-            ].map(async (accountId) => [
-              accountId,
-              await getAccountBalanceSnapshotForUser(accountId, userId, balancePeriod),
-            ]),
-          ),
-        )
-      : {};
+              ],
+            };
+          })();
+    const transferSourceAccountIds = transferInfo.sourceAccountIds;
+    const balanceSnapshots = Object.fromEntries(
+      await Promise.all(
+        transferSourceAccountIds.map(async (accountId) => [
+          accountId,
+          await getAccountBalanceSnapshotForUser(accountId, userId, balancePeriod),
+        ]),
+      ),
+    );
     const settled = await translateTransferBalanceError(() =>
       settleTransactionsForUser(
         ids,
@@ -3130,6 +3243,9 @@ export function createTransactionsService(
         settlementAccountId,
         lateCharge,
         amendSettledAmount,
+        {
+          knownNoTransfers: isSettled && !transferInfo.hasTransfers,
+        },
       ),
     );
     if (settled.length !== new Set(ids).size)
@@ -3303,7 +3419,15 @@ export function createTransactionsService(
         frequency: current.frequency,
         period: getPeriodFromDate(validated.purchaseDate),
       }).includes(validated.purchaseDate);
-    const versions = await listRecurringRulesBySeriesForUser(current.seriesId, userId);
+    const [versions, selectedOccurrenceRows] = await Promise.all([
+      listRecurringRulesBySeriesForUser(current.seriesId, userId),
+      listRecurringOccurrencesForUser(
+        [current.seriesId],
+        toDate(selectedDate),
+        toDate(selectedDate),
+        userId,
+      ),
+    ]);
     const scheduleChanged = !keepsCurrentSchedule || validated.purchaseDate !== selectedDate;
     if (
       scheduleChanged &&
@@ -3314,12 +3438,7 @@ export function createTransactionsService(
         "RECURRING_SCHEDULE_SCOPE_UNSUPPORTED",
       );
     }
-    const [selectedOccurrence] = await listRecurringOccurrencesForUser(
-      [current.seriesId],
-      toDate(selectedDate),
-      toDate(selectedDate),
-      userId,
-    );
+    const [selectedOccurrence] = selectedOccurrenceRows;
     // The edit form resends the selected occurrence's effective values:
     // its own due date (the template day shifted to that month), the
     // account that settled it and its due-date exception. Those are not
@@ -3433,18 +3552,20 @@ export function createTransactionsService(
       derivePeriod(validated, context, validated.purchaseDate),
       getRecurringDueDate(rule.dueDate ? toDateString(rule.dueDate) : null, validated.purchaseDate),
     );
-    const occurrenceStates = await listRecurringOccurrencesForUser(
-      [rule.seriesId],
-      toDate(validated.purchaseDate),
-      toDate(validated.purchaseDate),
-      userId,
-    );
+    const [occurrenceStates, savedSplits] = await Promise.all([
+      listRecurringOccurrencesForUser(
+        [rule.seriesId],
+        toDate(validated.purchaseDate),
+        toDate(validated.purchaseDate),
+        userId,
+      ),
+      listRecurringSplitsForUser([rule.id], userId),
+    ]);
     const occurrenceState = occurrenceStates.find(
       (occurrence) => toDateString(occurrence.purchaseDate) === validated.purchaseDate,
     );
     output.isSettled = occurrenceState?.isSettled ?? output.isSettled;
     output.dueDateRuleExcluded = occurrenceState?.dueDateRuleExcluded ?? output.dueDateRuleExcluded;
-    const savedSplits = await listRecurringSplitsForUser([rule.id], userId);
     output.splitShares = savedSplits.map((share) => ({
       personId: share.personId,
       personName: share.personName,

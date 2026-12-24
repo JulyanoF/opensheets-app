@@ -20,6 +20,7 @@ export function accountsQueryOptions(period = getCurrentAccountPeriod()) {
   return queryOptions({
     queryKey: accountKeys.list(period),
     queryFn: () => getAccounts(period),
+    staleTime: 5 * 60_000,
   });
 }
 

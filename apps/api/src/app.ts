@@ -61,6 +61,7 @@ import { invoicesRepository } from "./repositories/invoices.repository";
 import { mobilePairingRepository } from "./repositories/mobile-pairing.repository";
 import { notesRepository } from "./repositories/notes.repository";
 import { notificationsRepository } from "./repositories/notifications.repository";
+import { findOwnershipContextForUser } from "./repositories/ownership.repository";
 import {
   findAdminPersonByUserId,
   findPersonByIdForUser,
@@ -270,6 +271,7 @@ const transactionsService = createTransactionsService(
     listCategoriesByIdsForUser,
     listCategoryFamilyIdsForUser,
     listTagsByIdsForUser,
+    findOwnershipContextForUser,
     listPeopleByIdsForUser,
   },
   attachmentsService,
@@ -497,16 +499,27 @@ const bankSyncRoute = createBankSyncRoute(
           date.setUTCMonth(date.getUTCMonth() + offset);
           return date.toISOString().slice(0, 7);
         });
-        const pages = await Promise.all(
-          periods.map((period) =>
-            transactionsService.listTransactions(
-              userId,
-              ListTransactionsQuerySchema.parse({ period, pageSize: 100 }),
-              false,
-            ),
-          ),
+        // One date-range listing instead of three period listings: each
+        // listing is ~7 serialized round-trips, and candidates are
+        // filtered by due-date proximity downstream anyway. The range
+        // covers the same three months of purchase dates; card-invoice
+        // period shifts stay inside it because the neighbours are
+        // included on both sides.
+        const rangeStart = `${periods[0]}-01`;
+        const rangeEndDate = new Date(`${periods[2]}-01T00:00:00.000Z`);
+        rangeEndDate.setUTCMonth(rangeEndDate.getUTCMonth() + 1);
+        rangeEndDate.setUTCDate(0);
+        const page = await transactionsService.listTransactions(
+          userId,
+          ListTransactionsQuerySchema.parse({
+            period: periods[1],
+            dateStart: rangeStart,
+            dateEnd: rangeEndDate.toISOString().slice(0, 10),
+            pageSize: 100,
+          }),
+          false,
         );
-        return pages.flatMap((page) =>
+        return [page].flatMap((page) =>
           page.items
             .filter(
               (item) =>

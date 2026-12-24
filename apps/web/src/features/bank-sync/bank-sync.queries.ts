@@ -10,7 +10,16 @@ import {
 export const bankSyncKeys = { all: ["bank-sync"] as const };
 
 export function bankSyncQueryOptions() {
-  return queryOptions({ queryKey: bankSyncKeys.all, queryFn: getBankSyncStatus });
+  // Status is a heavy read (pending resolution phases on the server) and
+  // both the auto-sync check and the sync button mount it on the
+  // lançamentos screen. A short freshness window keeps screen opens and
+  // focus returns from recomputing it; opening the sync dialog and every
+  // confirm/name/ignore still force fresh data.
+  return queryOptions({
+    queryKey: bankSyncKeys.all,
+    queryFn: getBankSyncStatus,
+    staleTime: 60_000,
+  });
 }
 
 /**

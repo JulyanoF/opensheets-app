@@ -16,16 +16,27 @@ export type RequireAuthDependencies = {
 };
 
 export function createRequireAuth({ getSession, resolveDataOwnerId }: RequireAuthDependencies) {
+  const scope = resolveDataOwnerId ? "shared" : "personal";
   return createMiddleware<{ Variables: ApiVariables }>(async (context, next) => {
-    const session = await getSession(context.req.raw.headers);
-
-    if (!session) {
-      return context.json(fail("Authentication required", "unauthorized"), 401);
+    // Routes are mounted as both "/categories" and "/categories/*", so
+    // this middleware runs twice for the collection path. Resolving the
+    // session again costs two database round-trips per request whenever
+    // the cookie cache is absent or expired.
+    if (context.get("authScope") === scope && context.get("authUserId")) {
+      await next();
+      return;
     }
-
-    const authUserId = session.user.id;
-    context.set("authUserId", authUserId);
+    let authUserId = context.get("authUserId");
+    if (!authUserId) {
+      const session = await getSession(context.req.raw.headers);
+      if (!session) {
+        return context.json(fail("Authentication required", "unauthorized"), 401);
+      }
+      authUserId = session.user.id;
+      context.set("authUserId", authUserId);
+    }
     context.set("userId", resolveDataOwnerId ? await resolveDataOwnerId(authUserId) : authUserId);
+    context.set("authScope", scope);
     await next();
   });
 }

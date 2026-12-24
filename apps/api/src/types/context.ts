@@ -3,6 +3,8 @@ export type ApiVariables = {
   userId: string;
   /** The authenticated login itself, before shared-account resolution. */
   authUserId: string;
+  /** Which auth middleware already resolved this request (dedupe double mounts). */
+  authScope: "personal" | "shared";
   deviceTokenId: string;
   deviceTokenName: string;
   deviceTokenExpiresAt: Date;

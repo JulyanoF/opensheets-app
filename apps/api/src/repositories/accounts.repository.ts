@@ -22,7 +22,7 @@ import { effectiveRecurringEndDateSql } from "./recurring-transactions.repositor
 import {
   effectiveSplitAmountSql,
   effectiveTransactionAmountSql,
-  recurringOccurrenceOverridesSql,
+  recurringOccurrenceOverridesSqlBetween,
 } from "./settlements.repository";
 
 const transactionPeople = alias(people, "account_balance_transaction_people");
@@ -441,7 +441,10 @@ export const accountsRepository = {
         >`to_char(${recurringTransactionRules.recurrenceEndDate}, 'YYYY-MM-DD')`.as(
           "configured_end_date",
         ),
-        occurrenceOverrides: recurringOccurrenceOverridesSql,
+        occurrenceOverrides: recurringOccurrenceOverridesSqlBetween(
+          null,
+          new Date(periodEnd.getTime() + 32 * 86_400_000).toISOString().slice(0, 10),
+        ),
         allocationPersonId:
           sql<string>`coalesce(${recurringTransactionSplits.personId}, ${recurringTransactionRules.personId})`.as(
             "allocation_person_id",

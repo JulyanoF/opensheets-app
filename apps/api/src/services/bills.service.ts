@@ -132,10 +132,21 @@ export type DebtInstallmentPayer = {
 
 export type BillsRepository = {
   listPersisted(userId: string, period: string): Promise<PersistedBillRecord[]>;
+  /** Same rows as listPersisted for every period in [startPeriod, endPeriod], one load. */
+  listPersistedRange?(
+    userId: string,
+    startPeriod: string,
+    endPeriod: string,
+  ): Promise<PersistedBillRecord[]>;
   listRecurring(userId: string, periodEnd: Date): Promise<RecurringBillRecord[]>;
   listDebtAgreementInstallments?(
     userId: string,
     period: string,
+  ): Promise<DebtAgreementBillRecord[]>;
+  listDebtAgreementInstallmentsRange?(
+    userId: string,
+    startPeriod: string,
+    endPeriod: string,
   ): Promise<DebtAgreementBillRecord[]>;
   listOccurrenceStates(
     userId: string,
@@ -169,30 +180,61 @@ export function createBillsService(
   dueDateRules: DueDateRulesReader = emptyDueDateRulesReader,
   debtInstallmentPayer?: DebtInstallmentPayer,
 ) {
-  async function get(
-    period: string,
-    userId: string,
-    byOriginalDueDate = false,
-  ): Promise<DashboardBillsOutput> {
+  type BillsData = {
+    dueDateVersions: Awaited<ReturnType<DueDateRulesReader["listVersions"]>>;
+    persisted: PersistedBillRecord[];
+    recurring: RecurringBillRecord[];
+    accounts: BillAccountRecord[];
+    debtInstallments: DebtAgreementBillRecord[];
+    states: Map<string, BillOccurrenceStateRecord>;
+  };
+
+  // One load for a span of periods: notifications read four periods at
+  // once, and loading each separately repeated the same ±13-month scans
+  // four times (dozens of serialized round-trips in production). The
+  // per-period build below filters by due month, so union-range rows
+  // cannot leak into a period they do not belong to.
+  async function load(periods: string[], userId: string): Promise<BillsData> {
+    const first = periods[0] as string;
+    const last = periods[periods.length - 1] as string;
     const dueDateVersions = await dueDateRules.listVersions(userId);
     const [persisted, recurring, accounts, debtInstallments] = await Promise.all([
-      repository.listPersisted(userId, period),
+      periods.length > 1 && repository.listPersistedRange
+        ? repository.listPersistedRange(userId, first, last)
+        : repository.listPersisted(userId, first),
       repository.listRecurring(
         userId,
-        new Date(`${getPeriodEndDateString(addMonthsToPeriod(period, 13))}T23:59:59.999Z`),
+        new Date(`${getPeriodEndDateString(addMonthsToPeriod(last, 13))}T23:59:59.999Z`),
       ),
       repository.listAccounts(userId),
-      repository.listDebtAgreementInstallments?.(userId, period) ?? Promise.resolve([]),
+      periods.length > 1
+        ? (repository.listDebtAgreementInstallmentsRange?.(userId, first, last) ??
+          Promise.resolve([]))
+        : (repository.listDebtAgreementInstallments?.(userId, first) ?? Promise.resolve([])),
     ]);
     const occurrenceStates = await repository.listOccurrenceStates(
       userId,
       [...new Set(recurring.map((rule) => rule.seriesId))],
-      `${addMonthsToPeriod(period, -13)}-01`,
-      getPeriodEndDateString(addMonthsToPeriod(period, 13)),
+      `${addMonthsToPeriod(first, -13)}-01`,
+      getPeriodEndDateString(addMonthsToPeriod(last, 13)),
     );
-    const states = new Map(
-      occurrenceStates.map((state) => [`${state.recurringSeriesId}:${state.purchaseDate}`, state]),
-    );
+    return {
+      dueDateVersions,
+      persisted,
+      recurring,
+      accounts,
+      debtInstallments,
+      states: new Map(
+        occurrenceStates.map((state) => [
+          `${state.recurringSeriesId}:${state.purchaseDate}`,
+          state,
+        ]),
+      ),
+    };
+  }
+
+  function build(period: string, data: BillsData, byOriginalDueDate = false): DashboardBillsOutput {
+    const { dueDateVersions, persisted, recurring, accounts, debtInstallments, states } = data;
     const persistedItems: DashboardBill[] = persisted.map((bill) =>
       buildBill({
         ...bill,
@@ -330,8 +372,25 @@ export function createBillsService(
     };
   }
 
+  async function get(
+    period: string,
+    userId: string,
+    byOriginalDueDate = false,
+  ): Promise<DashboardBillsOutput> {
+    return build(period, await load([period], userId), byOriginalDueDate);
+  }
+
+  async function getMany(periods: string[], userId: string): Promise<DashboardBillsOutput[]> {
+    if (periods.length > 1 && !repository.listPersistedRange) {
+      return Promise.all(periods.map((period) => get(period, userId)));
+    }
+    const data = await load(periods, userId);
+    return periods.map((period) => build(period, data));
+  }
+
   return {
     get,
+    getMany,
     async pay(period: string, input: CreateBillPaymentInput, userId: string) {
       if (input.paidAt > today()) {
         throw badRequest("Payment date cannot be in the future", "bill_payment_date_future");

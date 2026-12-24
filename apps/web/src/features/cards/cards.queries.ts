@@ -13,7 +13,11 @@ const cardKeys = {
 };
 
 export function cardsQueryOptions(period = getCurrentCardPeriod()) {
-  return queryOptions({ queryKey: cardKeys.list(period), queryFn: () => getCards(period) });
+  return queryOptions({
+    queryKey: cardKeys.list(period),
+    queryFn: () => getCards(period),
+    staleTime: 5 * 60_000,
+  });
 }
 
 export function cardInvoicePeriodQueryOptions(id: string, purchaseDate: string) {

@@ -11,7 +11,7 @@ export function useCreateCategoryMutation() {
       client.setQueryData(categoriesQueryOptions().queryKey, (current) =>
         current ? [...current.filter((item) => item.id !== category.id), category] : [category],
       );
-      return refreshFinancialQueries(client);
+      return refreshFinancialQueries(client, ["categories"]);
     },
   });
 }
@@ -20,13 +20,13 @@ export function useReplaceCategoryMutation() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: ReplaceCategoryInput }) =>
       replaceCategory(id, input),
-    onSuccess: () => refreshFinancialQueries(client),
+    onSuccess: () => refreshFinancialQueries(client, ["categories"]),
   });
 }
 export function useDeleteCategoryMutation() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: deleteCategory,
-    onSuccess: () => refreshFinancialQueries(client),
+    onSuccess: () => refreshFinancialQueries(client, ["categories"]),
   });
 }

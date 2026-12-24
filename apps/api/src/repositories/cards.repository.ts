@@ -21,7 +21,7 @@ type MovementShare = { personId: string; amount: string };
 import { effectiveRecurringEndDateSql } from "./recurring-transactions.repository";
 import {
   effectiveTransactionAmountSql,
-  recurringOccurrenceOverridesSql,
+  recurringOccurrenceOverridesSqlBetween,
 } from "./settlements.repository";
 
 export const cardsRepository = {
@@ -261,7 +261,10 @@ export const cardsRepository = {
         >`to_char(${recurringTransactionRules.recurrenceEndDate}, 'YYYY-MM-DD')`.as(
           "configured_end_date",
         ),
-        occurrenceOverrides: recurringOccurrenceOverridesSql,
+        occurrenceOverrides: recurringOccurrenceOverridesSqlBetween(
+          new Date(periodEnd.getTime() - 100 * 86_400_000).toISOString().slice(0, 10),
+          new Date(periodEnd.getTime() + 32 * 86_400_000).toISOString().slice(0, 10),
+        ),
         frequency: recurringTransactionRules.frequency,
         paymentMethod: recurringTransactionRules.paymentMethod,
         dueDate: recurringTransactionRules.dueDate,

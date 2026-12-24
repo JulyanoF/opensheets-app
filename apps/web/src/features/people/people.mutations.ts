@@ -8,7 +8,7 @@ export function useCreatePersonMutation() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: createPerson,
-    onSuccess: () => refreshFinancialQueries(client),
+    onSuccess: () => refreshFinancialQueries(client, ["people"]),
   });
 }
 export function useReplacePersonMutation() {
@@ -18,7 +18,7 @@ export function useReplacePersonMutation() {
       replacePerson(id, input),
     onSuccess: async (person) => {
       client.setQueryData(personKeys.detail(person.id), person);
-      await refreshFinancialQueries(client);
+      await refreshFinancialQueries(client, ["people"]);
       if (person.role === "admin") authClient.$store.notify("$sessionSignal");
     },
   });
@@ -27,6 +27,6 @@ export function useDeletePersonMutation() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: deletePerson,
-    onSuccess: () => refreshFinancialQueries(client),
+    onSuccess: () => refreshFinancialQueries(client, ["people"]),
   });
 }

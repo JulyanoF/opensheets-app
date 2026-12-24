@@ -47,6 +47,7 @@ import {
   desc,
   eq,
   exists,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
@@ -74,15 +75,12 @@ import {
   type LateChargeInput,
   lateChargeAmountSql,
   recurringOccurrenceOverridesSql,
+  recurringOccurrenceOverridesSqlBetween,
   settlePersistedTransactions,
   settleRecurringTransaction,
 } from "./settlements.repository";
 
-import {
-  readRecurringRuleTagIds,
-  replaceRecurringRuleTags,
-  replaceTransactionTags,
-} from "./tags.repository";
+import { replaceRecurringRuleTags, replaceTransactionTags } from "./tags.repository";
 
 function withoutTagIds<T extends { tagIds?: string[] }>({ tagIds: _tagIds, ...record }: T) {
   return record;
@@ -477,6 +475,7 @@ export type TransactionWithRelations = Omit<
   refundedAmount: string;
   anticipationId: string | null;
   installmentOriginalPeriod: string | null;
+  hasAttachments?: boolean;
 };
 
 export type RecurringRuleWithRelations = Omit<
@@ -626,66 +625,77 @@ const transactionColumns = {
       and ${installmentAnticipationItems.userId} = ${transactions.userId}
     limit 1
   )`.as("installment_original_period"),
+  // In the same read: a separate attachments query cost a whole extra
+  // round-trip on every detail/edit response (pool of 2, ~125ms RTT).
+  hasAttachments: sql<boolean | undefined>`exists (
+    select 1 from ${transactionAttachments}
+    where ${transactionAttachments.transactionId} = ${transactions.id}
+      and ${transactionAttachments.userId} = ${transactions.userId}
+  )`.as("has_attachments"),
 };
 
-const recurringRuleColumns = {
-  tagIds: sql<
-    string[]
-  >`array(select ${recurringTransactionRuleTags.tagId} from ${recurringTransactionRuleTags} where ${recurringTransactionRuleTags.recurringRuleId} = ${recurringTransactionRules.id} and ${recurringTransactionRuleTags.userId} = ${recurringTransactionRules.userId} order by ${recurringTransactionRuleTags.tagId})`.as(
-    "tag_ids",
-  ),
-  id: recurringTransactionRules.id,
-  userId: recurringTransactionRules.userId,
-  seriesId: recurringTransactionRules.seriesId,
-  personId: recurringTransactionRules.personId,
-  type: recurringTransactionRules.type,
-  paymentMethod: recurringTransactionRules.paymentMethod,
-  name: recurringTransactionRules.name,
-  amount: recurringTransactionRules.amount,
-  anchorDate: recurringTransactionRules.anchorDate,
-  startDate: recurringTransactionRules.startDate,
-  endDate: effectiveRecurringEndDateSql,
+function recurringRuleColumns(overridesRange?: { from: string; to: string }) {
+  return {
+    tagIds: sql<
+      string[]
+    >`array(select ${recurringTransactionRuleTags.tagId} from ${recurringTransactionRuleTags} where ${recurringTransactionRuleTags.recurringRuleId} = ${recurringTransactionRules.id} and ${recurringTransactionRuleTags.userId} = ${recurringTransactionRules.userId} order by ${recurringTransactionRuleTags.tagId})`.as(
+      "tag_ids",
+    ),
+    id: recurringTransactionRules.id,
+    userId: recurringTransactionRules.userId,
+    seriesId: recurringTransactionRules.seriesId,
+    personId: recurringTransactionRules.personId,
+    type: recurringTransactionRules.type,
+    paymentMethod: recurringTransactionRules.paymentMethod,
+    name: recurringTransactionRules.name,
+    amount: recurringTransactionRules.amount,
+    anchorDate: recurringTransactionRules.anchorDate,
+    startDate: recurringTransactionRules.startDate,
+    endDate: effectiveRecurringEndDateSql,
 
-  configuredEndDate: sql<
-    string | null
-  >`to_char(${recurringTransactionRules.recurrenceEndDate}, 'YYYY-MM-DD')`.as(
-    "configured_end_date",
-  ),
-  occurrenceOverrides: recurringOccurrenceOverridesSql,
-  recurrenceEndDate: recurringTransactionRules.recurrenceEndDate,
-  frequency: recurringTransactionRules.frequency,
-  accountId: recurringTransactionRules.accountId,
-  cardId: recurringTransactionRules.cardId,
-  categoryId: recurringTransactionRules.categoryId,
-  sourceAccountId: recurringTransactionRules.sourceAccountId,
-  destinationAccountId: recurringTransactionRules.destinationAccountId,
-  dueDate: recurringTransactionRules.dueDate,
-  dueDateRuleExcluded: recurringTransactionRules.dueDateRuleExcluded,
-  isSettled: recurringTransactionRules.isSettled,
-  budgetBucket: recurringTransactionRules.budgetBucket,
-  note: recurringTransactionRules.note,
-  status: recurringTransactionRules.status,
-  createdAt: recurringTransactionRules.createdAt,
-  updatedAt: recurringTransactionRules.updatedAt,
-  personName: people.name,
-  personAvatarUrl: people.avatarUrl,
-  accountName: transactionAccounts.name,
-  accountLogo: transactionAccounts.logo,
-  cardName: cards.name,
-  cardLogo: cards.logo,
-  categoryName: categoryLabelSql(categories),
-  categoryIcon: categories.icon,
-  sourceAccountName: sourceAccounts.name,
-  sourceAccountLogo: sourceAccounts.logo,
-  destinationAccountName: destinationAccounts.name,
-  destinationAccountLogo: destinationAccounts.logo,
-  cardClosingDay: cards.closingDay,
-  cardClosingRuleType: cards.closingRuleType,
-  cardClosingOffsetDays: cards.closingOffsetDays,
-  cardClosingOffsetMode: cards.closingOffsetMode,
-  cardClosingDayPurchasesNextInvoice: cards.closingDayPurchasesNextInvoice,
-  cardDueDay: cards.dueDay,
-};
+    configuredEndDate: sql<
+      string | null
+    >`to_char(${recurringTransactionRules.recurrenceEndDate}, 'YYYY-MM-DD')`.as(
+      "configured_end_date",
+    ),
+    occurrenceOverrides: overridesRange
+      ? recurringOccurrenceOverridesSqlBetween(overridesRange.from, overridesRange.to)
+      : recurringOccurrenceOverridesSql,
+    recurrenceEndDate: recurringTransactionRules.recurrenceEndDate,
+    frequency: recurringTransactionRules.frequency,
+    accountId: recurringTransactionRules.accountId,
+    cardId: recurringTransactionRules.cardId,
+    categoryId: recurringTransactionRules.categoryId,
+    sourceAccountId: recurringTransactionRules.sourceAccountId,
+    destinationAccountId: recurringTransactionRules.destinationAccountId,
+    dueDate: recurringTransactionRules.dueDate,
+    dueDateRuleExcluded: recurringTransactionRules.dueDateRuleExcluded,
+    isSettled: recurringTransactionRules.isSettled,
+    budgetBucket: recurringTransactionRules.budgetBucket,
+    note: recurringTransactionRules.note,
+    status: recurringTransactionRules.status,
+    createdAt: recurringTransactionRules.createdAt,
+    updatedAt: recurringTransactionRules.updatedAt,
+    personName: people.name,
+    personAvatarUrl: people.avatarUrl,
+    accountName: transactionAccounts.name,
+    accountLogo: transactionAccounts.logo,
+    cardName: cards.name,
+    cardLogo: cards.logo,
+    categoryName: categoryLabelSql(categories),
+    categoryIcon: categories.icon,
+    sourceAccountName: sourceAccounts.name,
+    sourceAccountLogo: sourceAccounts.logo,
+    destinationAccountName: destinationAccounts.name,
+    destinationAccountLogo: destinationAccounts.logo,
+    cardClosingDay: cards.closingDay,
+    cardClosingRuleType: cards.closingRuleType,
+    cardClosingOffsetDays: cards.closingOffsetDays,
+    cardClosingOffsetMode: cards.closingOffsetMode,
+    cardClosingDayPurchasesNextInvoice: cards.closingDayPurchasesNextInvoice,
+    cardDueDay: cards.dueDay,
+  };
+}
 
 export async function insertTransactionRefundForUser(data: {
   userId: string;
@@ -1751,9 +1761,12 @@ export async function listRecentEstablishmentNamesForUser(
     .limit(limit);
 }
 
-function selectRecurringRulesForUser(userId: string) {
+function selectRecurringRulesForUser(
+  userId: string,
+  overridesRange?: { from: string; to: string },
+) {
   return db
-    .select(recurringRuleColumns)
+    .select(recurringRuleColumns(overridesRange))
     .from(recurringTransactionRules)
     .innerJoin(
       people,
@@ -1787,8 +1800,12 @@ function selectRecurringRulesForUser(userId: string) {
     );
 }
 
-export async function listRecurringRulesForPeriod(userId: string, periodEnd: Date) {
-  return selectRecurringRulesForUser(userId).where(
+export async function listRecurringRulesForPeriod(
+  userId: string,
+  periodEnd: Date,
+  overridesRange?: { from: string; to: string },
+) {
+  return selectRecurringRulesForUser(userId, overridesRange).where(
     and(
       eq(recurringTransactionRules.userId, userId),
       eq(recurringTransactionRules.status, "active"),
@@ -1843,7 +1860,7 @@ export async function findTransactionByIdForUser(id: string, userId: string) {
 
 export async function findRecurringRuleByIdForUser(id: string, userId: string) {
   const [rule] = await db
-    .select(recurringRuleColumns)
+    .select(recurringRuleColumns())
     .from(recurringTransactionRules)
     .innerJoin(
       people,
@@ -1912,7 +1929,20 @@ export async function updateTransactionWithSplitsForUser(
 ) {
   const updatedId = await db.transaction(async (transaction) => {
     const [current] = await transaction
-      .select()
+      .select({
+        ...getTableColumns(transactions),
+        // External-expense relevance in the same read: without an active
+        // connection or an existing external expense, the assignment
+        // scans and sync below are three wasted round-trips per edit.
+        hasConnection:
+          sql<boolean>`exists (select 1 from person_connections pc where pc.owner_user_id = ${userId} and pc.status = 'active')`.as(
+            "has_connection",
+          ),
+        hasExistingExternal:
+          sql<boolean>`exists (select 1 from external_expenses ee where ee.owner_user_id = ${userId} and (ee.source_transaction_id = "transactions"."id" or (ee.source_series_id is not null and ee.source_series_id = "transactions"."series_id")))`.as(
+            "has_existing_external",
+          ),
+      })
       .from(transactions)
       .where(and(eq(transactions.userId, userId), eq(transactions.id, id)))
       .for("update");
@@ -1951,7 +1981,9 @@ export async function updateTransactionWithSplitsForUser(
         ))
     )
       throw new SettlementError("SETTLEMENT_REQUIRES_UNDO");
-    const beforeAssignments = await findExternalExpenseAssignmentKeys(transaction, userId, [id]);
+    const beforeAssignments = current.hasConnection
+      ? await findExternalExpenseAssignmentKeys(transaction, userId, [id])
+      : new Set<string>();
     const [row] = await transaction
       .update(transactions)
       .set({ ...withoutTagIds(data), updatedAt: new Date() })
@@ -1963,17 +1995,22 @@ export async function updateTransactionWithSplitsForUser(
     if (splits !== undefined) {
       await replaceTransactionSplits(transaction, id, userId, splits);
     }
-    const afterAssignments = await findExternalExpenseAssignmentKeys(transaction, userId, [id]);
-    await synchronizePendingExternalExpensesForTransactions(
-      transaction,
-      userId,
-      [id],
-      selectNewExternalExpenseAssignmentKeys(beforeAssignments, afterAssignments),
-    );
+    if (current.hasConnection || current.hasExistingExternal) {
+      const afterAssignments = current.hasConnection
+        ? await findExternalExpenseAssignmentKeys(transaction, userId, [id])
+        : new Set<string>();
+      await synchronizePendingExternalExpensesForTransactions(
+        transaction,
+        userId,
+        [id],
+        selectNewExternalExpenseAssignmentKeys(beforeAssignments, afterAssignments),
+        [{ id, seriesId: current.seriesId }],
+      );
+    }
     return row.id;
   });
 
-  return updatedId ? findTransactionByIdForUser(updatedId, userId) : null;
+  return updatedId ? { id: updatedId } : null;
 }
 
 export async function updateTransferPairForUser(
@@ -2489,6 +2526,27 @@ export async function deleteTransactionSeriesRangeForUser(
   });
 }
 
+/** Whether any of `ids` is a transfer, and their source accounts. */
+export async function listTransferSourceAccountIdsForUser(ids: string[], userId: string) {
+  if (!ids.length) return { hasTransfers: false, sourceAccountIds: [] as string[] };
+  const rows = await db
+    .select({ sourceAccountId: transactions.sourceAccountId })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        inArray(transactions.id, ids),
+        eq(transactions.type, "transfer"),
+      ),
+    );
+  return {
+    hasTransfers: rows.length > 0,
+    sourceAccountIds: [
+      ...new Set(rows.flatMap((row) => (row.sourceAccountId ? [row.sourceAccountId] : []))),
+    ],
+  };
+}
+
 export async function settleTransactionsForUser(
   ids: string[],
   userId: string,
@@ -2500,12 +2558,15 @@ export async function settleTransactionsForUser(
   accountId?: string,
   lateCharge?: LateChargeInput,
   amendSettledAmount?: boolean,
+  options?: { knownNoTransfers?: boolean },
 ) {
   if (!ids.length) return [];
-  const targetRows = await db
-    .select({ type: transactions.type })
-    .from(transactions)
-    .where(and(eq(transactions.userId, userId), inArray(transactions.id, ids)));
+  const targetRows = options?.knownNoTransfers
+    ? []
+    : await db
+        .select({ type: transactions.type })
+        .from(transactions)
+        .where(and(eq(transactions.userId, userId), inArray(transactions.id, ids)));
   if (!targetRows.some((row) => row.type === "transfer"))
     return settlePersistedTransactions({
       ids,
@@ -2619,42 +2680,26 @@ export async function updateRecurringRuleWithSplitsForUser(
   },
 ) {
   const updatedId = await db.transaction(async (transaction) => {
-    const [initial] = await transaction
-      .select({ seriesId: recurringTransactionRules.seriesId })
+    // Series lock + every version in one statement (was three reads).
+    const series = await transaction
+      .select(getTableColumns(recurringTransactionRules))
       .from(recurringTransactionRules)
-      .where(
-        and(eq(recurringTransactionRules.id, id), eq(recurringTransactionRules.userId, userId)),
-      );
-    if (!initial) return null;
-    await transaction
-      .select({ id: recurringTransactionSeries.id })
-      .from(recurringTransactionSeries)
-      .where(
+      .innerJoin(
+        recurringTransactionSeries,
         and(
-          eq(recurringTransactionSeries.id, initial.seriesId),
+          eq(recurringTransactionSeries.id, recurringTransactionRules.seriesId),
           eq(recurringTransactionSeries.userId, userId),
         ),
       )
-      .for("update");
-    const [current] = await transaction
-      .select()
-      .from(recurringTransactionRules)
-      .where(
-        and(eq(recurringTransactionRules.id, id), eq(recurringTransactionRules.userId, userId)),
-      )
-      .for("update");
-    if (!current) return null;
-
-    const series = await transaction
-      .select()
-      .from(recurringTransactionRules)
       .where(
         and(
-          eq(recurringTransactionRules.seriesId, current.seriesId),
           eq(recurringTransactionRules.userId, userId),
+          sql`${recurringTransactionRules.seriesId} = (select series_id from recurring_transaction_rules where id = ${id} and user_id = ${userId})`,
         ),
       )
-      .for("update");
+      .for("update", { of: [recurringTransactionRules, recurringTransactionSeries] });
+    const current = series.find((rule) => rule.id === id);
+    if (!current) return null;
     const expectedVersions = new Map(
       options.expectedVersions.map((version) => [version.id, version.updatedAt.getTime()]),
     );
@@ -2695,20 +2740,41 @@ export async function updateRecurringRuleWithSplitsForUser(
     // values (its own due date, settlement account and due-date
     // exception), not the rule template's. Preserve the template when
     // the payload merely echoes the selected occurrence.
-    const [selectedOccurrence] = await transaction
-      .select({
-        accountId: recurringTransactionOccurrences.accountId,
-        dueDateRuleExcluded: recurringTransactionOccurrences.dueDateRuleExcluded,
-      })
-      .from(recurringTransactionOccurrences)
-      .where(
-        and(
-          eq(recurringTransactionOccurrences.userId, userId),
-          eq(recurringTransactionOccurrences.recurringSeriesId, current.seriesId),
-          eq(recurringTransactionOccurrences.purchaseDate, options.occurrenceDate),
-        ),
-      )
-      .limit(1);
+    // Selected occurrence, original splits/tags and settled-in-scope in
+    // one statement: each was a serialized round-trip on every edit.
+    const metadataResult = await transaction.execute(sql`
+      select
+        (select row_to_json(o) from (
+          select account_id as "accountId", due_date_rule_excluded as "dueDateRuleExcluded"
+          from recurring_transaction_occurrences
+          where user_id = ${userId} and recurring_series_id = ${current.seriesId}
+            and purchase_date = ${options.occurrenceDate.toISOString().slice(0, 10)}
+          limit 1
+        ) o) as selected,
+        coalesce((select jsonb_agg(jsonb_build_object('personId', person_id, 'amount', amount))
+          from recurring_transaction_splits
+          where recurring_rule_id = ${id} and user_id = ${userId}), '[]'::jsonb) as splits,
+        coalesce((select jsonb_agg(tag_id) from recurring_transaction_rule_tags
+          where recurring_rule_id = ${id} and user_id = ${userId}), '[]'::jsonb) as "tagIds",
+        exists (select 1 from recurring_transaction_occurrences
+          where user_id = ${userId} and recurring_series_id = ${current.seriesId}
+            and is_settled = true
+            ${
+              options.scope === "series"
+                ? sql``
+                : options.scope === "single"
+                  ? sql`and purchase_date = ${options.occurrenceDate.toISOString().slice(0, 10)}`
+                  : sql`and purchase_date >= ${boundaryDate.toISOString().slice(0, 10)}`
+            }
+        ) as confirmed
+    `);
+    const metadata = metadataResult.rows[0] as {
+      selected: { accountId: string | null; dueDateRuleExcluded: boolean | null } | null;
+      splits: Array<{ personId: string; amount: string }>;
+      tagIds: string[];
+      confirmed: boolean;
+    };
+    const selectedOccurrence = metadata.selected;
     if (
       data.dueDate &&
       current.dueDate &&
@@ -2745,15 +2811,7 @@ export async function updateRecurringRuleWithSplitsForUser(
       "anchorDate",
       "recurrenceEndDate",
     ] as const;
-    const originalSplitAmounts = await transaction
-      .select({ amount: recurringTransactionSplits.amount })
-      .from(recurringTransactionSplits)
-      .where(
-        and(
-          eq(recurringTransactionSplits.recurringRuleId, id),
-          eq(recurringTransactionSplits.userId, userId),
-        ),
-      );
+    const originalSplitAmounts = metadata.splits;
     // personId (responsável) is not financial: changing only who is
     // responsible — including the people in the split, with the same
     // amounts — stays allowed on settled occurrences in every scope.
@@ -2763,38 +2821,10 @@ export async function updateRecurringRuleWithSplitsForUser(
         (key) =>
           data[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(current[key]),
       );
-    if (financialChange) {
-      const [confirmed] = await transaction
-        .select({ id: recurringTransactionOccurrences.id })
-        .from(recurringTransactionOccurrences)
-        .where(
-          and(
-            eq(recurringTransactionOccurrences.userId, userId),
-            eq(recurringTransactionOccurrences.recurringSeriesId, current.seriesId),
-            eq(recurringTransactionOccurrences.isSettled, true),
-            ...(options.scope === "series"
-              ? []
-              : options.scope === "single"
-                ? [eq(recurringTransactionOccurrences.purchaseDate, options.occurrenceDate)]
-                : [gte(recurringTransactionOccurrences.purchaseDate, boundaryDate)]),
-          ),
-        )
-        .limit(1);
-      if (confirmed) throw new SettlementError("SETTLEMENT_REQUIRES_UNDO");
-    }
-    const originalTagIds = await readRecurringRuleTagIds(transaction, id, userId);
-    const originalSplits = await transaction
-      .select({
-        personId: recurringTransactionSplits.personId,
-        amount: recurringTransactionSplits.amount,
-      })
-      .from(recurringTransactionSplits)
-      .where(
-        and(
-          eq(recurringTransactionSplits.recurringRuleId, id),
-          eq(recurringTransactionSplits.userId, userId),
-        ),
-      );
+    if (financialChange && metadata.confirmed)
+      throw new SettlementError("SETTLEMENT_REQUIRES_UNDO");
+    const originalTagIds = metadata.tagIds;
+    const originalSplits = metadata.splits;
     const replaceSplits = async (
       ruleId: string,
       shares: Array<{ personId: string; amount: string }>,
@@ -2832,6 +2862,7 @@ export async function updateRecurringRuleWithSplitsForUser(
         version.id,
         userId,
         values.tagIds ?? originalTagIds,
+        { skipDelete: true },
       );
       return version.id;
     };
@@ -2991,29 +3022,30 @@ export async function updateRecurringRuleWithSplitsForUser(
       if (data.tagIds !== undefined)
         await replaceRecurringRuleTags(transaction, id, userId, data.tagIds);
     }
-    if (options.nextDate) {
-      const followingRuleId = await insertVersion({ startDate: options.nextDate }, originalSplits);
-      await transaction
-        .update(recurringTransactionOccurrences)
-        .set({ recurringRuleId: followingRuleId, updatedAt: new Date() })
-        .where(
-          and(
-            eq(recurringTransactionOccurrences.userId, userId),
-            eq(recurringTransactionOccurrences.recurringRuleId, id),
-            gte(recurringTransactionOccurrences.purchaseDate, options.nextDate),
-          ),
-        );
-    }
-    await transaction
-      .update(recurringTransactionOccurrences)
-      .set({ recurringRuleId: selectedRuleId, updatedAt: new Date() })
-      .where(
-        and(
-          eq(recurringTransactionOccurrences.userId, userId),
-          eq(recurringTransactionOccurrences.recurringSeriesId, current.seriesId),
-          eq(recurringTransactionOccurrences.purchaseDate, options.occurrenceDate),
-        ),
-      );
+    const followingRuleId = options.nextDate
+      ? await insertVersion({ startDate: options.nextDate }, originalSplits)
+      : null;
+    // Reassign the selected occurrence and the following ones in one
+    // statement instead of two.
+    await transaction.execute(sql`
+      update recurring_transaction_occurrences
+      set recurring_rule_id = case
+            when purchase_date = ${options.occurrenceDate.toISOString().slice(0, 10)}
+              then ${selectedRuleId}::uuid
+            else ${followingRuleId}::uuid
+          end,
+          updated_at = now()
+      where user_id = ${userId}
+        and (
+          (recurring_series_id = ${current.seriesId}
+            and purchase_date = ${options.occurrenceDate.toISOString().slice(0, 10)})
+          ${
+            followingRuleId && options.nextDate
+              ? sql`or (recurring_rule_id = ${id} and purchase_date >= ${options.nextDate.toISOString().slice(0, 10)})`
+              : sql``
+          }
+        )
+    `);
     return selectedRuleId;
   });
 
