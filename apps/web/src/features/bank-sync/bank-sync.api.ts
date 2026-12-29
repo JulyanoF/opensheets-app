@@ -84,6 +84,12 @@ export function nameBankSyncMatch(id: string, name: string) {
     body: JSON.stringify({ name }),
   });
 }
+export function oneOffBankSyncMatch(id: string, groupName?: string) {
+  return request<BankSyncStatus>(`/bank-sync/matches/${id}/one-off`, {
+    method: "POST",
+    body: JSON.stringify(groupName ? { groupName } : {}),
+  });
+}
 export function ignoreBankSyncMatch(id: string) {
   return request<BankSyncStatus>(`/bank-sync/matches/${id}/ignore`, { method: "POST" });
 }

@@ -9,6 +9,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Pendentes do extrato podem ser marcados como avulso, com ou sem nome de
+  grupo (por exemplo, gastos de uma viagem): vira lançamento único já
+  baixado/recebido, sem criar recorrência, sem aprender a descrição e sem
+  propagar para movimentações iguais. Avulsos do mesmo grupo somam, com o
+  total do grupo visível em Sincronizar extrato.
+
 - Conta compartilhada com uma conexão bancária por login: cada usuário
   vinculado cadastra e mantém as próprias credenciais e bancos em Ajustes →
   Integrações, sem substituir nem apagar a conexão da outra pessoa. A

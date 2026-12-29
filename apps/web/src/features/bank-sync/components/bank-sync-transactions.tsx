@@ -21,6 +21,7 @@ import {
   useConfirmBankSyncMatchMutation,
   useIgnoreBankSyncMatchMutation,
   useNameBankSyncMatchMutation,
+  useOneOffBankSyncMatchMutation,
   useSyncBankMutation,
 } from "../bank-sync.mutations";
 import {
@@ -42,6 +43,7 @@ export function BankSyncTransactionsButton() {
   const confirm = useConfirmBankSyncMatchMutation();
   const ignore = useIgnoreBankSyncMatchMutation();
   const nameMatch = useNameBankSyncMatchMutation();
+  const oneOff = useOneOffBankSyncMatchMutation();
   const [open, setOpen] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(true);
   const [month, setMonth] = useState(() => {
@@ -203,6 +205,8 @@ export function BankSyncTransactionsButton() {
                           match={match}
                           confirming={confirm.isPending}
                           naming={nameMatch.isPending}
+                          oneOffing={oneOff.isPending}
+                          groups={status.oneOffGroups}
                           ignoring={ignore.isPending}
                           onConfirm={(candidateId: string | string[]) =>
                             run(
@@ -216,6 +220,12 @@ export function BankSyncTransactionsButton() {
                             run(
                               () => nameMatch.mutateAsync({ id: match.id, name }),
                               "Nome cadastrado. As próximas já entram com esse nome.",
+                            )
+                          }
+                          onOneOff={(groupName?: string) =>
+                            run(
+                              () => oneOff.mutateAsync({ id: match.id, groupName }),
+                              groupName ? `Avulso em ${groupName}.` : "Lançamento avulso criado.",
                             )
                           }
                           onIgnore={() =>
@@ -235,6 +245,17 @@ export function BankSyncTransactionsButton() {
                   Nenhum pagamento aguardando confirmação.
                 </p>
               )}
+              {status.oneOffGroups.length ? (
+                <div className="grid gap-1">
+                  <h3 className="font-medium text-sm">Avulsos</h3>
+                  {status.oneOffGroups.map((group) => (
+                    <p key={group.id} className="text-muted-foreground text-sm">
+                      {group.name} — {formatCurrency(group.total)} · {group.count} lançamento
+                      {group.count > 1 ? "s" : ""}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
               {status.recent.length ? (
                 <div className="grid gap-1">
                   <h3 className="font-medium text-sm">Marcados como pagos pelo banco</h3>
@@ -259,21 +280,29 @@ function PendingMatch({
   match,
   confirming,
   naming,
+  oneOffing,
+  groups,
   ignoring,
   onConfirm,
   onName,
+  onOneOff,
   onIgnore,
 }: {
   match: BankSyncMatch;
   confirming: boolean;
   naming: boolean;
+  oneOffing: boolean;
+  groups: Array<{ id: string; name: string; total: number; count: number }>;
   ignoring: boolean;
   onConfirm: (candidateId: string | string[]) => void;
   onName: (name: string) => void;
+  onOneOff: (groupName?: string) => void;
   onIgnore: () => void;
 }) {
   const [choosingOther, setChoosingOther] = useState(false);
   const [namingNew, setNamingNew] = useState(false);
+  const [oneOffOpen, setOneOffOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search.trim(), 300);
@@ -374,10 +403,53 @@ function PendingMatch({
         >
           Escolher outro lançamento
         </Button>
+        {match.ownTransfer || match.cardBillPayment ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={oneOffOpen}
+            onClick={() => setOneOffOpen((value) => !value)}
+          >
+            Avulso
+          </Button>
+        )}
         <Button size="sm" variant="outline" disabled={ignoring} onClick={onIgnore}>
           Nenhum desses
         </Button>
       </div>
+      {oneOffOpen ? (
+        <div className="grid gap-2">
+          {groups.length ? (
+            <div className="flex flex-wrap gap-2">
+              {groups.map((group) => (
+                <Button
+                  key={group.id}
+                  size="sm"
+                  variant={groupName === group.name ? "default" : "outline"}
+                  onClick={() => setGroupName(group.name)}
+                >
+                  {group.name}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              id={`bank-sync-one-off-group-${match.id}`}
+              value={groupName}
+              onChange={(event) => setGroupName(event.target.value)}
+              placeholder="Ex.: Viagem"
+              autoComplete="off"
+              maxLength={80}
+              aria-label="Nome do grupo"
+            />
+            <Button disabled={oneOffing} onClick={() => onOneOff(groupName.trim() || undefined)}>
+              {oneOffing ? <LoaderCircle className="animate-spin" /> : null}
+              Marcar avulso
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {namingNew ? (
         <div className="grid gap-2">
           <Label htmlFor={`bank-sync-new-name-${match.id}`}>Nome desse gasto</Label>

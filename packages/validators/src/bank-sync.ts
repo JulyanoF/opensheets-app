@@ -102,6 +102,17 @@ export const BankSyncStatusSchema = z.object({
   ownTransfersPendingCount: z.number().int().default(0),
   pending: z.array(BankSyncMatchSchema),
   recent: z.array(BankSyncMatchSchema),
+  /** One-off groups (tags) with their all-time total, for the sync screen. */
+  oneOffGroups: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        name: z.string(),
+        total: z.number(),
+        count: z.number().int(),
+      }),
+    )
+    .default([]),
   incomeSchedules: z.array(
     z.object({
       id: z.string().uuid(),
@@ -217,6 +228,16 @@ export const NameBankSyncMatchInputSchema = z
   })
   .openapi("NameBankSyncMatchInput");
 export type NameBankSyncMatchInput = z.infer<typeof NameBankSyncMatchInputSchema>;
+
+/** Mark a pending movement as one-off ("avulso"), optionally in a named
+ * group (a tag, e.g. a trip) whose entries sum together. One-off entries
+ * never teach the description and never propagate. */
+export const OneOffBankSyncMatchInputSchema = z
+  .object({
+    groupName: z.string().trim().min(1).max(80).nullable().optional(),
+  })
+  .openapi("OneOffBankSyncMatchInput");
+export type OneOffBankSyncMatchInput = z.infer<typeof OneOffBankSyncMatchInputSchema>;
 
 /** "Dias de pagamento": fixed days or nth business day. */
 export const SaveIncomeScheduleInputSchema = z

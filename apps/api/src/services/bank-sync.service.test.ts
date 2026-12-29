@@ -1727,6 +1727,50 @@ describe("bank sync service", () => {
     assert.deepEqual(rules, []);
   });
 
+  it("one-off launches only itself in the named group, without learning or propagation", async () => {
+    const { service, settledCandidates, rules } = setup({
+      candidates: [],
+      debits: [
+        {
+          externalId: "tx-trip-1",
+          description: "COMPRA HOTEL EXEMPLO",
+          amount: 300,
+          date: "2026-12-10",
+          sourceBank: "Banco Alfa",
+        },
+        {
+          externalId: "tx-trip-2",
+          description: "COMPRA HOTEL EXEMPLO",
+          amount: 320,
+          date: "2026-12-12",
+          sourceBank: "Banco Alfa",
+        },
+      ],
+    });
+    await service.connect(
+      { clientId: "client-id-123", clientSecret: "client-secret-123", itemIds: ["item-123456"] },
+      "user-1",
+    );
+    const status = await service.status("user-1");
+    assert.equal(status.pending.length, 2);
+    const first = status.pending.find((match) => match.amount === 300)!;
+    const resolved = await service.confirmOneOff(first.id, "Viagem", "user-1");
+    // The equal pending stays pending: one-off never propagates.
+    assert.equal(resolved.pending.length, 1);
+    assert.equal(resolved.pending[0]?.amount, 320);
+    assert.equal(settledCandidates.length, 1);
+    assert.equal(settledCandidates[0]?.name, "COMPRA HOTEL EXEMPLO");
+    assert.equal(settledCandidates[0]?.oneOffGroupName, "Viagem");
+    assert.deepEqual(rules, []);
+    // Without a group name it is still a single one-off entry.
+    const second = resolved.pending[0]!;
+    const done = await service.confirmOneOff(second.id, undefined, "user-1");
+    assert.equal(done.pending.length, 0);
+    assert.equal(settledCandidates.length, 2);
+    assert.equal(settledCandidates[1]?.oneOffGroupName, null);
+    assert.deepEqual(rules, []);
+  });
+
   it("old none-of-these rows become statement entries, automatic ignores do not", async () => {
     const legacy = (
       id: string,

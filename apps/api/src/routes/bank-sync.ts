@@ -11,6 +11,7 @@ import {
   ConfirmBankSyncMatchInputSchema,
   ConnectBankSyncInputSchema,
   NameBankSyncMatchInputSchema,
+  OneOffBankSyncMatchInputSchema,
   SaveIncomeScheduleInputSchema,
   SetOwnTransfersVisibilityInputSchema,
   SyncBankSyncInputSchema,
@@ -217,6 +218,33 @@ export function createBankSyncRoute(service: BankSyncService) {
           await service.confirmNamed(
             c.req.valid("param").id,
             c.req.valid("json").name,
+            c.get("userId"),
+            c.get("authUserId"),
+          ),
+        ),
+        200,
+      ),
+  );
+  route.openapi(
+    createRoute({
+      method: "post",
+      path: "/matches/{id}/one-off",
+      tags: ["Bank sync"],
+      request: {
+        params: idParams,
+        body: {
+          required: false,
+          content: { "application/json": { schema: OneOffBankSyncMatchInputSchema } },
+        },
+      },
+      responses: statusResponse,
+    }),
+    async (c) =>
+      c.json(
+        ok(
+          await service.confirmOneOff(
+            c.req.valid("param").id,
+            c.req.valid("json")?.groupName,
             c.get("userId"),
             c.get("authUserId"),
           ),

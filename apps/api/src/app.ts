@@ -6,6 +6,7 @@ import {
   otherCategoryNameForType,
   selectBankEntryCategory,
 } from "@openmonetis/domain/categories";
+import { getTagNameKey, normalizeTagName } from "@openmonetis/domain/tags";
 import { addMonthsToPeriod } from "@openmonetis/domain/transactions";
 import { ok } from "@openmonetis/shared/api";
 import { ListTransactionsQuerySchema } from "@openmonetis/validators/transactions";
@@ -85,7 +86,11 @@ import { applicationVersion, releasesRepository } from "./repositories/releases.
 import { settingsRepository } from "./repositories/settings.repository";
 import { sharedAccountRepository } from "./repositories/shared-account.repository";
 import { sharedAccountInviteRepository } from "./repositories/shared-account-invite.repository";
-import { listTagsByIdsForUser, tagsRepository } from "./repositories/tags.repository";
+import {
+  listTagGroupTotals,
+  listTagsByIdsForUser,
+  tagsRepository,
+} from "./repositories/tags.repository";
 import * as transactionsRepository from "./repositories/transactions.repository";
 import { createAccountsRoute } from "./routes/accounts";
 import { createAiChatsRoute } from "./routes/ai-chats";
@@ -590,6 +595,9 @@ const bankSyncRoute = createBankSyncRoute(
           role: person.role,
         }));
       },
+      async listOneOffGroups(userId) {
+        return listTagGroupTotals(userId);
+      },
       async listCategoryNames(userId) {
         const categories = await categoriesRepository.listByUser(userId);
         return categories
@@ -635,6 +643,24 @@ const bankSyncRoute = createBankSyncRoute(
               parentCategoryNames: candidate.parentCategoryNames,
             }));
           const description = candidate.statementDescription ?? "";
+          // One-off group ("avulso"): reuse the tag with that name or
+          // create it, so several one-off entries sum under one group.
+          let tagIds: string[] | undefined;
+          if (candidate.oneOffGroupName) {
+            const groupName = candidate.oneOffGroupName.trim().slice(0, 80);
+            const existingTag = (await tagsRepository.listForUser(userId)).find(
+              (tag) => tag.nameKey === getTagNameKey(groupName),
+            );
+            const tag =
+              existingTag ??
+              (await tagsRepository.createForUser(
+                userId,
+                normalizeTagName(groupName),
+                getTagNameKey(groupName),
+                "neutral",
+              ));
+            if (tag) tagIds = [tag.id];
+          }
           // Created já baixado with the real amount: createTransaction records
           // settledAmount itself, so settling again would throw
           // SETTLEMENT_ALREADY_CONFIRMED and duplicate on every retry.
@@ -658,6 +684,7 @@ const bankSyncRoute = createBankSyncRoute(
             personId,
             accountId,
             categoryId,
+            tagIds,
             note: description
               ? `Como veio no extrato: ${description}`
               : "Lançamento criado pelo extrato do banco",

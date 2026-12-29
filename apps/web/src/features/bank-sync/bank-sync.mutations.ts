@@ -6,6 +6,7 @@ import {
   disconnectBankSync,
   ignoreBankSyncMatch,
   nameBankSyncMatch,
+  oneOffBankSyncMatch,
   saveIncomeSchedule,
   setOwnTransfersVisibility,
   syncBank,
@@ -59,6 +60,10 @@ export const useSaveIncomeScheduleMutation = () =>
 export const useDeleteIncomeScheduleMutation = () => useBankSyncMutation(deleteIncomeSchedule);
 export const useNameBankSyncMatchMutation = () =>
   useBankSyncMutation(({ id, name }: { id: string; name: string }) => nameBankSyncMatch(id, name));
+export const useOneOffBankSyncMatchMutation = () =>
+  useBankSyncMutation(({ id, groupName }: { id: string; groupName?: string }) =>
+    oneOffBankSyncMatch(id, groupName),
+  );
 export const useIgnoreBankSyncMatchMutation = () => useBankSyncMutation(ignoreBankSyncMatch);
 export const useDisconnectBankSyncMutation = () => useBankSyncMutation(disconnectBankSync);
 export const useSetOwnTransfersVisibilityMutation = () =>

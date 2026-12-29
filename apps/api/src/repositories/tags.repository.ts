@@ -1,5 +1,11 @@
-import { db, recurringTransactionRuleTags, tags, transactionTags } from "@openmonetis/db";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import {
+  db,
+  recurringTransactionRuleTags,
+  tags,
+  transactions,
+  transactionTags,
+} from "@openmonetis/db";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { TagsRepository } from "../services/tags.service";
 
 type DatabaseTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -64,6 +70,38 @@ export async function readRecurringRuleTagIds(
       ),
     );
   return rows.map((row) => row.tagId);
+}
+/**
+ * All-time totals per tag (one-off groups): settled expenses add,
+ * settled income subtracts, so a group of travel expenses shows what
+ * the trip cost. Only groups with entries are returned.
+ */
+export async function listTagGroupTotals(userId: string) {
+  const rows = await db
+    .select({
+      id: tags.id,
+      name: tags.name,
+      total: sql<string>`coalesce(sum(case when ${transactions.type} = 'expense' then coalesce(${transactions.settledAmount}, ${transactions.amount}) when ${transactions.type} = 'income' then -coalesce(${transactions.settledAmount}, ${transactions.amount}) else 0 end), 0)`,
+      count: sql<number>`count(${transactions.id})::int`,
+    })
+    .from(tags)
+    .innerJoin(
+      transactionTags,
+      and(eq(transactionTags.tagId, tags.id), eq(transactionTags.userId, userId)),
+    )
+    .innerJoin(
+      transactions,
+      and(eq(transactions.id, transactionTags.transactionId), eq(transactions.userId, userId)),
+    )
+    .where(eq(tags.userId, userId))
+    .groupBy(tags.id, tags.name)
+    .orderBy(asc(tags.name));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    total: Math.round(Number(row.total) * 100) / 100,
+    count: row.count,
+  }));
 }
 export const tagsRepository: TagsRepository = {
   listForUser(userId) {

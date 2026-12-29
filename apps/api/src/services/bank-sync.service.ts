@@ -279,6 +279,8 @@ type Candidate = BankSyncCandidate & {
   identityNames?: string[];
   personId?: string | null;
   personName?: string | null;
+  /** One-off group name (tag) chosen by the user; entry joins that group. */
+  oneOffGroupName?: string | null;
   categoryId?: string | null;
   categoryName?: string | null;
 };
@@ -299,6 +301,10 @@ export type BankSyncTransactions = {
   ): Promise<Array<{ id: string; name: string; email?: string | null; role?: string }>>;
   /** Existing expense category/subcategory names, for name suggestions. */
   listCategoryNames?(userId: string): Promise<string[]>;
+  /** One-off groups (tags) with all-time totals, for the sync screen. */
+  listOneOffGroups?(
+    userId: string,
+  ): Promise<Array<{ id: string; name: string; total: number; count: number }>>;
 };
 
 const pluggyBaseUrl = "https://api.pluggy.ai";
@@ -390,6 +396,10 @@ const ownTransferMarker = { ownTransfer: true } as const;
  * name it teaches nothing — the next occurrence waits for confirmation again.
  */
 const statementEntryMarker = { statementEntry: true } as const;
+/** candidates marker on a match the user marked one-off ("avulso"): it
+ * became its own lançamento, optionally in a named group (tag). Like
+ * "Nenhum desses" it teaches nothing and propagates nowhere. */
+const oneOffMarker = { oneOff: true } as const;
 
 function isNamedNewMatch(match: BankSyncMatchRecord) {
   return match.candidates.some(
@@ -416,6 +426,7 @@ function isMarkerCandidate(candidate: unknown) {
     ((candidate as { namedNew?: unknown }).namedNew === true ||
       (candidate as { ownTransfer?: unknown }).ownTransfer === true ||
       (candidate as { statementEntry?: unknown }).statementEntry === true ||
+      (candidate as { oneOff?: unknown }).oneOff === true ||
       typeof (candidate as { senderKey?: unknown }).senderKey === "string")
   );
 }
@@ -785,6 +796,7 @@ export function createBankSyncService(
     userId: string,
     match: BankSyncMatchRecord,
     owners?: Array<{ id: string; name: string }>,
+    oneOffGroupName?: string | null,
   ) {
     const date = toDateString(match.date);
     const amount = Math.abs(Number(match.amount));
@@ -808,6 +820,7 @@ export function createBankSyncService(
         statementDescription: match.description,
         personId: match.personId,
         personName,
+        oneOffGroupName: oneOffGroupName ?? null,
       },
       date,
       amount,
@@ -2098,6 +2111,9 @@ export function createBankSyncService(
         .filter((match) => ownTransfersVisibility !== null || !ownPendingIds.has(match.id))
         .map((match) => present(match, ownPendingIds, categoryNames)),
       recent: recent.map((match) => present(match)),
+      oneOffGroups: await (transactions.listOneOffGroups?.(userId) ?? Promise.resolve([])).catch(
+        () => [],
+      ),
       incomeSchedules: schedules.map((schedule) => presentSchedule(schedule, toDateString(now()))),
     };
   }
@@ -3378,6 +3394,59 @@ export function createBankSyncService(
   }
 
   /**
+   * "Avulso": the movement becomes its own já baixado/recebido lançamento
+   * named after the statement description, optionally inside a named
+   * group (tag) so several one-off entries sum together — travel
+   * expenses under one name, for example. Unlike a registered name it
+   * teaches nothing: no learned rule, no propagation to equal pendings
+   * or future readings, and no recurrence is created. Neutral
+   * exceptions (own-account transfer, card bill payment) stay neutral.
+   */
+  async function confirmOneOff(
+    matchId: string,
+    rawGroupName: string | null | undefined,
+    userId: string,
+    authUserId: string = userId,
+  ) {
+    const groupName = rawGroupName?.trim().slice(0, 80) || null;
+    const match = await repository.findMatch(userId, matchId);
+    if (!match) throw notFound("Pending match not found", "BANK_SYNC_MATCH_NOT_FOUND");
+    if (match.status !== "pending") return status(userId, authUserId);
+    const ownerNames = (await transactions.listOwnerNames?.(userId)) ?? [];
+    const neutral = neutralStatementException(match, ownerNames);
+    if (neutral) {
+      await repository.updateMatch(userId, matchId, {
+        status: "ignored",
+        matchedName: neutral,
+        candidates: [],
+      });
+      await deleteLearnedRules(userId, match.description, undefined, senderMarkerOf(match));
+      return status(userId, authUserId);
+    }
+    const name = statementEntryName(match.description);
+    const originalCandidates = match.candidates;
+    const originalMatchedName = match.matchedName;
+    const claimed = await claimMatch(userId, match, "pending", {
+      status: "confirmed",
+      matchedName: name,
+      candidates: [oneOffMarker],
+    });
+    if (!claimed) return status(userId, authUserId);
+    try {
+      await settleStatementEntry(userId, match, undefined, groupName);
+    } catch (error) {
+      await repository.updateMatch(userId, matchId, {
+        status: "pending",
+        matchedName: originalMatchedName,
+        candidates: originalCandidates,
+      });
+      throw error;
+    }
+    await deleteLearnedRules(userId, match.description, undefined, senderMarkerOf(match));
+    return status(userId, authUserId);
+  }
+
+  /**
    * Save the show/hide choice for own-account transfers and apply it at
    * once: "hide" clears the ones waiting for confirmation; "show" brings
    * back the recently neutralized ones (inside the reading window) as
@@ -3438,6 +3507,7 @@ export function createBankSyncService(
     options: listOptions,
     confirm,
     confirmNamed,
+    confirmOneOff,
     ignore,
     disconnect,
     saveIncomeSchedule,
